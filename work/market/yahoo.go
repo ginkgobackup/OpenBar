@@ -183,6 +183,9 @@ func InstrumentOf(id string) (Instrument, bool) {
 	if in, ok := cnFutureOf(id); ok {
 		return in, true
 	}
+	if code, ok := mt5Code(id); ok {
+		return mt5MarketOf(code)
+	}
 	if i := slices.IndexFunc(Forex, func(f Instrument) bool { return f.ID == id }); i >= 0 {
 		return Forex[i], true
 	}

@@ -25,10 +25,11 @@ func (a *application) dayStart(now time.Time) int64 {
 
 // change is sym's move as a fraction: a Binance market's since the day
 // began, false until that price is in; another's since the last close, as
-// Yahoo and Eastmoney tell it.
+// Yahoo and Eastmoney tell it. A close of 0 is one the feed has not sent:
+// there is no move to show rather than one from nothing.
 func (a *application) change(sym string, q market.Ticker) (float64, bool) {
 	if market.IsListed(sym) {
-		return q.Change(), true
+		return q.Change(), q.Open > 0
 	}
 	o := a.dayOpens[sym]
 	if o.price <= 0 || o.day != a.dayStart(time.Now()) {

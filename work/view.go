@@ -572,6 +572,11 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		a.paperBar(c, t, k)
 		a.realTradingBar(c, t, k)
 		a.realTradingOverlay(c, t, k)
+		a.mt5TradingBar(c, t, k)
+		a.mt5AccountPanel(c, t, k)
+		a.mt5ConfirmDialog(c, t, k)
+		a.mt5StopsDialog(c, t, k)
+		a.mt5PositionOverlay(c, t, k)
 	}
 	if a.older {
 		ui.Text(c, lang.T("正在加载更早的 K 线…")).Absolute().Left(14).Bottom(timeH + 10).FontSize(12).TextColor(t.TextMuted).PassThrough()
@@ -1262,6 +1267,9 @@ func (a *application) results(c *ui.Context, t *ui.Theme, k palette) {
 	a.loadUS() // asked again a while after it did not come
 	a.searchUS(q)
 	a.searchZh(q)
+	if q != "" {
+		a.askMT5() // the terminal's own markets, for MT5: its broker's, that is
+	}
 	if a.allState == 3 {
 		ui.Row(c).Padding(4, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, lang.T("币安的交易对列表没加载上")).FontSize(12).TextColor(t.TextMuted)

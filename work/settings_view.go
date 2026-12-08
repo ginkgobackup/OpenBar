@@ -66,6 +66,7 @@ func (ch *choice[T]) bind(current T) (p *T, picked T, changed bool) {
 func (a *application) openSettings() {
 	a.before, a.editing, a.dialog = a.set.Chart, true, true
 	a.beforeTq = [2]string{a.set.TqUser, a.set.TqPass}
+	a.mt5SettingsOpened()
 	a.beforeAPI, a.beforeAPIPort = a.set.LocalAPI, a.set.LocalAPIPort
 	a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
 	c := a.set.OrderConfirm
@@ -118,12 +119,14 @@ func (a *application) closeSettings(keep bool) {
 				}
 			}
 		}
+		a.mt5SettingsKept()
 	} else {
 		if a.set.Chart.Theme != a.before.Theme {
 			applyTheme(a.before.Theme)
 		}
 		a.set.Chart = a.before
 		a.set.TqUser, a.set.TqPass = a.beforeTq[0], a.beforeTq[1]
+		a.mt5SettingsCancelled()
 		a.set.LocalAPI, a.set.LocalAPIPort = a.beforeAPI, a.beforeAPIPort
 		a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
 		a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = a.signalHookBefore, a.signalWebhookBefore
@@ -502,6 +505,11 @@ func (a *application) dataPage(c *ui.Context, t *ui.Theme, k palette) {
 		ui.Text(c, lang.T("账号和密码原样存在这台电脑的 OpenBar 设置文件里，只用来登录天勤行情。")).FontSize(12).TextColor(t.TextMuted)
 		ui.Link(c, lang.T("没有账号？到信易科技免费注册"), "https://www.shinnytech.com/register-intro/")
 	})
+
+	// Upstream moved the local HTTP API into a page of its own (apiPage), so
+	// all that is left of ours here is the one call that puts MetaTrader 5 on
+	// this page.
+	a.mt5SettingsSection(c, t, k)
 }
 
 // apiPage is the local HTTP API that AI assistants and scripts on this

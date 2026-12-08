@@ -19,6 +19,14 @@ import (
 )
 
 func main() {
+	// A panic on this goroutine is re-raised, so the process still dies as it
+	// would; it is only written down first, since nothing else records it.
+	defer func() {
+		if r := recover(); r != nil {
+			logCrash("main", r)
+			panic(r)
+		}
+	}()
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}

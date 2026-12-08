@@ -36,6 +36,7 @@ var (
 	screenerIcon   = svg("<circle cx='8' cy='8' r='5.8'/><circle cx='8' cy='8' r='2.6'/><path d='M8 8l4-3.2'/>")
 	strategyIcon   = svg("<path d='M2.5 12.5 6 8.5l2.8 2.2L13.5 4.5'/><path d='M10.5 4.5h3v3'/>")
 	liveTradeIcon  = svg("<path d='M9.2 1.5 3.4 8.8h3.5L6.4 14.5 12.6 7.1H9.1z'/>")
+	mt5TradeIcon   = svg("<path d='M3 12.5V7.2L6.2 4l3.2 3.2V12.5'/><path d='M9.4 12.5V8.6l2-2 2.2 2.2v3.7'/><path d='M2.2 13.2h11.6'/>")
 	exchangeAPIcon = svg("<circle cx='5' cy='5.2' r='2.7'/><path d='M6.9 7.1 13.2 13.4M10.2 10.2l1.7-1.7M12 12l1.6-1.6'/>")
 )
 
@@ -163,6 +164,7 @@ func (a *application) toolsButton(c *ui.Context, t *ui.Theme, k palette) {
 			{key: "tool-strategy", label: "策略回测", shortcut: "Alt+B", icon: strategyIcon, active: a.stratOpen, do: func() { a.openStrategyTester(0) }},
 			{key: "tool-notes", label: "交易笔记", shortcut: "Alt+N", icon: notesIcon, active: a.notesOpen, count: a.notesCount(a.symbol), do: a.openNotes},
 			{key: "tool-real-trading", label: "真实交易", icon: liveTradeIcon, active: a.realTrade.On, do: a.toggleRealTrading},
+			{key: "tool-mt5-trading", label: "MT5 下单", icon: mt5TradeIcon, active: a.mt5View().On, do: a.toggleMT5Trade},
 			{key: "tool-paper", label: "模拟交易", icon: paperIcon, active: a.set.Paper.On, do: a.togglePaper},
 			{key: "tool-exchange-trading", label: "交易所 API", icon: exchangeAPIcon, active: a.trading.Open, do: a.openTrading},
 			{key: "tool-csv", label: "导出 CSV 数据…", icon: csvIcon, sepBefore: true, do: func() { a.later = append(a.later, func() { a.post(a.exportCSV) }) }},

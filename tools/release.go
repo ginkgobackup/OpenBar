@@ -45,7 +45,7 @@ const (
 	mygoCLIVersion   = "v0.11.1"
 	winresVersion    = "v0.3.3"
 	defaultKeyRel    = "Library/Application Support/mygo/update-keys/Candle/mygo-update.key"
-	defaultRepo      = "margbug01/OpenBar"
+	defaultRepo      = "ginkgobackup/OpenBar" // fork: never target the upstream releases
 	defaultPlatforms = "darwin/arm64,windows/amd64"
 )
 

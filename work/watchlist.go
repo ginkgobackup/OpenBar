@@ -23,11 +23,13 @@ type watchSection struct{ key, label string }
 
 // sections are the markets the watchlist parts, in their first order.
 var sections = []watchSection{{"crypto", "加密货币"}, {"perp", "永续合约"}, {"futures", "期货"}, {"fx", "外汇"}, {"us", "美股"},
-	{"cn", "A股"}, {"hk", "港股"}, {"kr", "韩股"}, {"jp", "日股"}}
+	{"cn", "A股"}, {"hk", "港股"}, {"kr", "韩股"}, {"jp", "日股"}, {"mt5", "MT5"}}
 
 // sectionOf is the section a market goes in.
 func sectionOf(sym string) string {
 	switch {
+	case market.IsMT5(sym):
+		return "mt5"
 	case strings.HasPrefix(sym, "CME:"), market.IsCnFuture(sym):
 		return "futures"
 	case strings.HasPrefix(sym, "FX:"):

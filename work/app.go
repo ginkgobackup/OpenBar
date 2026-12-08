@@ -47,6 +47,7 @@ type application struct {
 	yahoo market.Yahoo     // CME futures and US stocks
 	east  market.Eastmoney // the search by Chinese names
 	tq    *market.TqSdk    // China's futures, with a 快期 account
+	mt5   *market.MT5      // a MetaTrader 5 terminal on this machine, Windows only
 	post  func(func())     // runs fn on the main thread
 	spawn func(func())     // starts background work; the tests drop it
 	file  string
@@ -115,6 +116,9 @@ type application struct {
 	usLoading  bool
 	usFailed   time.Time // when the list last did not come
 	usFetch    func(context.Context) ([]byte, error)
+	mt5Listed  []market.MT5Symbol // the MT5 terminal's markets, beyond the known ones
+	mt5Asking  bool
+	mt5Asked   time.Time
 	searchGen  int // grows as what the search looks through changes
 	watchList  ui.ListState
 	found      foundCache
@@ -192,6 +196,8 @@ type application struct {
 	dialog, editing bool
 	before          style
 	beforeTq        [2]string
+	beforeMT5       [2]string // the terminal and the skew, as the settings opened on them
+	mt5SkewInput    string    // the server skew as typed, "" to measure it
 	beforeAPI       bool
 	beforeAPIPort   int
 	apiPortInput    string
@@ -274,9 +280,15 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	set.Tabs = tabsOf(set) // settings from before the tabs have the one chart area
 	tq := &market.TqSdk{HTTP: bin.HTTP}
 	tq.SetLogin(set.TqUser, set.TqPass)
+	mt5 := &market.MT5{Terminal: set.MT5Terminal}
+	mt5.SetSkew(set.MT5Skew)
+	skewInput := ""
+	if set.MT5Skew != nil {
+		skewInput = set.MT5Skew.String()
+	}
 	a := &application{
 		bin: bin, yahoo: market.NewYahoo(bin.HTTP), east: market.Eastmoney{HTTP: bin.HTTP},
-		tq: tq, post: post, file: file, set: set,
+		tq: tq, mt5: mt5, mt5SkewInput: skewInput, post: post, file: file, set: set,
 		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, priced: map[string]time.Time{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
 		usFetch:        func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
@@ -372,6 +384,7 @@ func (a *application) shutdown() {
 	a.stopLocalAPI()
 	a.stopTrading()
 	a.shutdownRealTrading()
+	a.stopMT5Follow()
 }
 
 // save writes the settings, the charts' as they are. While the settings
@@ -427,6 +440,7 @@ func (a *application) open(sym, iv string) {
 	}
 	a.symbol, a.interval = sym, iv
 	a.bars, a.loading, a.older, a.atStart, a.err, a.stream, a.drag = nil, true, false, false, "", connecting, dragNone
+	a.olderAsks = 0
 	a.replay, a.ruler, a.glide = replayState{}, ruler{}, glide{} // a replay is of the bars it cut
 	a.scale = prices{}
 	clear(a.paneViews)
@@ -632,20 +646,20 @@ func (a *application) loadOlder() {
 	}
 	v := a.view
 	v.clamp(a.plotW, n)
-	if from, _ := v.span(a.plotW, n); from > 200 {
+	from, _ := v.span(a.plotW, n)
+	// Zoomed out far enough, the plot is wider than every bar loaded: the
+	// bars short of it are what to ask for, not a page of a thousand that
+	// leaves most of the plot empty again. The terminal answers a few
+	// thousand of them in one go, quicker than paging back over them; a
+	// plot wider than that is short still, and the next call asks the rest.
+	want := olderPage
+	if plot := int(math.Ceil(float64(a.plotW / v.spacing))); plot-n > want {
+		want = min(plot-n, olderMax)
+	}
+	if from > olderEdge && want == olderPage {
 		return
 	}
-	a.older = true
-	c, ctx, gen, sym, iv, end, feed := a.cell, a.ctx, a.gen, a.symbol, a.interval, a.bars[0].T-1, a.barFeed(a.symbol)
-	a.spawn(func() {
-		got, err := feed.Klines(ctx, sym, iv, end, 1000)
-		a.post(func() {
-			if gen != c.gen {
-				return
-			}
-			a.on(c, func() { a.olderCame(got, err) })
-		})
-	})
+	a.askOlder(want)
 }
 
 // olderCame puts the page before the first bar in front of it.
@@ -658,7 +672,15 @@ func (a *application) olderCame(got []market.Bar, err error) {
 		a.olderFailed = time.Now()
 		return
 	}
-	a.atStart = len(got) < 1000
+	// A page comes short for the market being shut through part of it, and
+	// only a run well short of what was asked for is the first bar: of the
+	// five days a week gold is open, a page is short by two sevenths.
+	// A page asked for as a page and answered short of half of it is the
+	// market's first: a page spans weekends, two sevenths of them shut.
+	// A plot's worth asks for more than a feed answers in one go, so an
+	// answer shorter than the ask says nothing about where the history
+	// begins: the fill goes back for the rest of it instead.
+	a.atStart = len(got) == 0 || a.olderWant-1 < olderPage && len(got)*2 < a.olderWant
 	if len(a.bars) > 0 {
 		got = got[:sort.Search(len(got), func(i int) bool { return got[i].T >= a.bars[0].T })]
 	}
@@ -686,6 +708,15 @@ func (a *application) olderCame(got []market.Bar, err error) {
 				a.view.clamp(a.plotW, len(after))
 			}
 		}
+	}
+	// A plot wider than one request brings takes more than one: asked for
+	// again here, a page at a time, rather than left short of bars until
+	// something else happens to scroll the view.
+	if a.atStart || a.plotShortBy() <= olderPage {
+		a.olderAsks = 0 // a fill that came to an end, the next one afresh
+	} else if a.olderAsks < olderRuns {
+		a.olderAsks++
+		a.askOlder(min(a.plotShortBy(), olderMax))
 	}
 }
 
@@ -796,6 +827,9 @@ func (a *application) foundFor(query string) *foundCache {
 		local := localMarkets
 		if in, ok := market.CnContract(q); ok { // a month of China's futures: au2606
 			local = slices.Concat(local, []market.Instrument{in})
+		}
+		if mt5 := market.MT5Search(q, a.mt5Listed...); len(mt5) > 0 { // a MetaTrader terminal's markets
+			local = slices.Concat(local, mt5)
 		}
 		hits := searchAll(q, pairs, local, a.stocksFor(q), a.zhFound[q], math.MaxInt)
 		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits)}
@@ -1061,6 +1095,8 @@ func (a *application) feedOf(sym string) market.Feed {
 		return a.east
 	case market.IsCnFuture(sym):
 		return a.tq
+	case market.IsMT5(sym):
+		return a.mt5
 	}
 	ex, _ := market.ExchangeOf(sym)
 	return ex.Feed(a.bin.HTTP, sym)
@@ -1095,6 +1131,8 @@ func byFeed(names []string) (groups [][]string) {
 			return "east"
 		case market.IsCnFuture(n):
 			return "cnfuture"
+		case market.IsMT5(n):
+			return "mt5"
 		}
 		ex, _ := market.ExchangeOf(n)
 		if market.IsPerp(n) {
@@ -1110,7 +1148,7 @@ func byFeed(names []string) (groups [][]string) {
 	for _, ex := range market.Exchanges {
 		order = append(order, ex.Name, ex.Name+".P")
 	}
-	for _, s := range append(order, "yahoo", "east", "cnfuture") {
+	for _, s := range append(order, "yahoo", "east", "cnfuture", "mt5") {
 		if g := by[s]; len(g) > 0 {
 			groups = append(groups, g)
 		}
