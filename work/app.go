@@ -47,7 +47,7 @@ type application struct {
 	yahoo market.Yahoo     // CME futures and US stocks
 	east  market.Eastmoney // the search by Chinese names
 	tq    *market.TqSdk    // China's futures, with a 快期 account
-	mt5   *market.MT5       // a MetaTrader 5 terminal on this machine, Windows only
+	mt5   *market.MT5      // a MetaTrader 5 terminal on this machine, Windows only
 	post  func(func())     // runs fn on the main thread
 	spawn func(func())     // starts background work; the tests drop it
 	file  string
@@ -402,6 +402,7 @@ func (a *application) open(sym, iv string) {
 	}
 	a.symbol, a.interval = sym, iv
 	a.bars, a.loading, a.older, a.atStart, a.err, a.stream, a.drag = nil, true, false, false, "", connecting, dragNone
+	a.olderAsks = 0
 	a.replay, a.ruler, a.glide = replayState{}, ruler{}, glide{} // a replay is of the bars it cut
 	a.scale = prices{}
 	clear(a.paneViews)
@@ -602,6 +603,7 @@ func holdPrices(sc *prices, shown prices) bool {
 const (
 	olderPage = 1000
 	olderMax  = 40_000 // the longest run of older bars one request asks for
+	olderRuns = 8      // the requests one fill asks for, however short of it it stays
 	olderEdge = 200
 )
 
@@ -622,7 +624,8 @@ func (a *application) loadOlder() {
 	// Zoomed out far enough, the plot is wider than every bar loaded: the
 	// bars short of it are what to ask for, not a page of a thousand that
 	// leaves most of the plot empty again. The terminal answers a few
-	// thousand of them in one go, quicker than paging back over them.
+	// thousand of them in one go, quicker than paging back over them; a
+	// plot wider than that is short still, and the next call asks the rest.
 	want := olderPage
 	if plot := int(math.Ceil(float64(a.plotW / v.spacing))); plot-n > want {
 		want = min(plot-n, olderMax)
@@ -630,6 +633,12 @@ func (a *application) loadOlder() {
 	if from > olderEdge && want == olderPage {
 		return
 	}
+	a.askOlder(want)
+}
+
+// askOlder has want bars fetched from before the first one, and put in
+// front of it when they come.
+func (a *application) askOlder(want int) {
 	a.older, a.olderWant = true, want
 	c, ctx, gen, sym, iv, end, feed := a.cell, a.ctx, a.gen, a.symbol, a.interval, a.bars[0].T-1, a.barFeed(a.symbol)
 	a.spawn(func() {
@@ -656,7 +665,12 @@ func (a *application) olderCame(got []market.Bar, err error) {
 	// A page comes short for the market being shut through part of it, and
 	// only a run well short of what was asked for is the first bar: of the
 	// five days a week gold is open, a page is short by two sevenths.
-	a.atStart = len(got) < olderPage
+	// A page asked for as a page and answered short of half of it is the
+	// market's first: a page spans weekends, two sevenths of them shut.
+	// A plot's worth asks for more than a feed answers in one go, so an
+	// answer shorter than the ask says nothing about where the history
+	// begins: the fill goes back for the rest of it instead.
+	a.atStart = len(got) == 0 || a.olderWant-1 < olderPage && len(got)*2 < a.olderWant
 	if len(a.bars) > 0 {
 		got = got[:sort.Search(len(got), func(i int) bool { return got[i].T >= a.bars[0].T })]
 	}
@@ -685,6 +699,25 @@ func (a *application) olderCame(got []market.Bar, err error) {
 			}
 		}
 	}
+	// A plot wider than one request brings takes more than one: asked for
+	// again here, a page at a time, rather than left short of bars until
+	// something else happens to scroll the view.
+	if a.atStart || a.plotShortBy() <= olderPage {
+		a.olderAsks = 0 // a fill that came to an end, the next one afresh
+	} else if a.olderAsks < olderRuns {
+		a.olderAsks++
+		a.askOlder(min(a.plotShortBy(), olderMax))
+	}
+}
+
+// plotShortBy is how many bars the plot is short of holding, none when it
+// holds every bar loaded.
+func (a *application) plotShortBy() int {
+	if a.plotW <= 0 {
+		return 0
+	}
+	bars, _ := a.displayBars()
+	return max(int(math.Ceil(float64(a.plotW/a.view.spacing)))-len(bars), 0)
 }
 
 // watchQuotes follows the watchlist's prices and those alerts watch,
