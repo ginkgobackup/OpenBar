@@ -68,6 +68,16 @@ func init() {
 		"已平仓 #%d，成交价 %s":             "Closed #%d at %s",
 		"%s 离现价不足 %d 点，本品种要求至少这么远":   "%s is closer than %d points to the quote, which this market does not allow",
 		"终端登录的是实盘账户：本面板只做模拟账户，已拒绝交易": "The terminal is logged into a live account: this panel trades demo accounts only, so the order was refused",
+
+		// Which position a close shuts is the whole of what the trader picks:
+		// the list names each by its ticket, and a close is asked about too.
+		"%d 个持仓":                     "%d positions",
+		"多个持仓请在 MT5 账户面板里逐个平仓":     "With several positions open, close them one by one in the MT5 account panel",
+		"确认 MT5 平仓":                  "Confirm the MT5 close",
+		"确认平仓":                      "Confirm close",
+		"平仓 #%d":                     "Close #%d",
+		"%s %s 手":                     "%s %s lots",
+		"没有持仓的 ticket，无法平仓":           "No ticket on the position, so it cannot be closed",
 	} {
 		if _, taken := en[zh]; taken {
 			continue

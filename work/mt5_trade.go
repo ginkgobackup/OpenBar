@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,12 +62,29 @@ type mt5Pending struct {
 	Request mt5trade.Request
 	Account mt5trade.Account
 	Spec    mt5trade.Spec
+
+	// Closing is the position a close is waiting on, nil for an order. A
+	// close spends what the position holds as surely as an order spends
+	// margin, so it is asked about the same way.
+	Closing *mt5trade.Position
 }
 
 var mt5 = struct {
 	mu   sync.Mutex
 	view mt5TradeState
 }{}
+
+// mt5Positions is every open position of the chart's market, oldest ticket
+// first. The terminal's own order is not a contract, so the one asked of it
+// is sorted here: a list that reorders itself between two refreshes is not
+// one a trader can pick from.
+func (a *application) mt5Positions() []mt5trade.Position {
+	s := a.mt5View()
+	out := make([]mt5trade.Position, len(s.Positions))
+	copy(out, s.Positions)
+	sort.Slice(out, func(i, j int) bool { return out[i].Ticket < out[j].Ticket })
+	return out
+}
 
 // mt5View is the panel's state, under its lock.
 func (a *application) mt5View() *mt5TradeState {
@@ -406,7 +424,27 @@ func (a *application) reviewMT5Entry(side mt5trade.Side) {
 	}
 }
 
-// confirmMT5Trade sends the pending order.
+// reviewMT5Close opens the confirmation for shutting p, the one position the
+// trader picked. With Confirm off it goes straight to close, through the same
+// checks. A close is a write like any other: it used to go on a single click,
+// while the panel's own switch said every trade was asked about first.
+func (a *application) reviewMT5Close(p mt5trade.Position) {
+	s := a.mt5View()
+	if !a.mt5CanWrite() {
+		return
+	}
+	if p.Ticket == 0 {
+		s.Message = lang.T("没有持仓的 ticket，无法平仓")
+		return
+	}
+	closing := p
+	s.Pending = &mt5Pending{Account: s.Account, Spec: s.Spec, Closing: &closing}
+	if !s.Confirm {
+		a.confirmMT5Trade()
+	}
+}
+
+// confirmMT5Trade sends the pending order, or shuts the pending position.
 func (a *application) confirmMT5Trade() {
 	s := a.mt5View()
 	if s.Pending == nil || !a.mt5CanWrite() {
@@ -415,6 +453,11 @@ func (a *application) confirmMT5Trade() {
 	pend := *s.Pending
 	s.Pending = nil
 	s.Writing = true
+	if pend.Closing != nil {
+		s.Message = lang.T("正在平仓…")
+		a.closeMT5Position(*pend.Closing)
+		return
+	}
 	s.Message = lang.T("正在提交订单…")
 	a.sendMT5(pend.Request)
 }
@@ -446,7 +489,10 @@ func (a *application) sendMT5(req mt5trade.Request) {
 	}()
 }
 
-// closeMT5Position shuts one position at market.
+// closeMT5Position shuts one position at market, the one named by its ticket:
+// the server closes the position the request names and no other, so which
+// position it is must be settled before the request is made, not by whichever
+// the terminal happened to list first.
 func (a *application) closeMT5Position(p mt5trade.Position) {
 	if !a.mt5CanWrite() {
 		return

@@ -19,6 +19,10 @@ func mt5TestOpen(t *testing.T) (*application, *ui.Tester) {
 	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(300, 3_600_000), true, live
 	tt := newTester(a, false)
 	s := a.mt5View()
+	// The panel is one state for the whole process, so what a test left in
+	// it reaches the next: a message written under one language is still
+	// there under the other, and a pending close is still pending.
+	*s = mt5TradeState{Confirm: true}
 	s.On = true
 	s.Terminal = "60150934 - TradeMaxGlobal-Demo: 模拟账户 - Hedge - TradeMax Global Limited - [XAUUSD,M5]"
 	s.Login = 60150934
@@ -38,6 +42,108 @@ func mt5TestOpen(t *testing.T) (*application, *ui.Tester) {
 }
 
 // The panel shows on an MT5 chart and its two buttons are there to press.
+// mt5TestPositions gives the panel two open positions of the chart's market,
+// as a hedging account holds.
+func mt5TestPositions(a *application) {
+	s := a.mt5View()
+	s.Positions = []mt5trade.Position{
+		{Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Buy, Volume: 0.44,
+			PriceOpen: 54211.65, PriceNow: 47060.10, Profit: 3146.68},
+		{Ticket: 765468805, Symbol: "XAUUSD", Side: mt5trade.Sell, Volume: 0.49,
+			PriceOpen: 51082.60, PriceNow: 47060.10, Profit: 1971.03},
+	}
+}
+
+// Two positions of one market are a choice, and the toolbar is a line too
+// short to make it: the close button goes away there, so that nothing can be
+// shut blind. It used to close whichever the terminal listed first.
+func TestMT5BarClosesNothingWithTwoPositions(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	mt5TestPositions(a)
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText(lang.T("MT5 平仓")) {
+		t.Fatal("the toolbar still offers a close with two positions open: which one would it shut?")
+	}
+	if !tt.HasText(lang.F("%d 个持仓", 2)) {
+		t.Fatalf("the toolbar does not say how many are open: %v", tt.Texts())
+	}
+}
+
+// The panel lists every open position by its ticket, and each has a close of
+// its own: what is shut is read before it is shut.
+func TestMT5PanelListsPositionsByTicket(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	mt5TestPositions(a)
+	s := a.mt5View()
+	s.Open = true
+	tt.Frame()
+	tt.Frame()
+	for _, p := range s.Positions {
+		if !tt.HasText(lang.F("#%d", p.Ticket)) {
+			t.Fatalf("position #%d is not listed: %v", p.Ticket, tt.Texts())
+		}
+	}
+	if !tt.HasText(lang.F("平仓 #%d", 776215821)) || !tt.HasText(lang.F("平仓 #%d", 765468805)) {
+		t.Fatalf("a position has no close of its own: %v", tt.Texts())
+	}
+}
+
+// A close is asked about as an order is: the panel's own switch says every
+// trade is confirmed, and a close used to go on a single click regardless.
+func TestMT5CloseIsAskedAbout(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	mt5TestPositions(a)
+	s := a.mt5View()
+	s.Open = true
+	tt.Frame()
+	tt.Frame()
+	picked := s.Positions[1]
+	a.reviewMT5Close(picked)
+	if s.Pending == nil || s.Pending.Closing == nil {
+		t.Fatal("a close did not open its confirmation")
+	}
+	if s.Pending.Closing.Ticket != picked.Ticket {
+		t.Fatalf("the confirmation names #%d, the trader picked #%d",
+			s.Pending.Closing.Ticket, picked.Ticket)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(lang.T("确认 MT5 平仓")) {
+		t.Fatalf("the close's confirmation is not shown: %v", tt.Texts())
+	}
+	if !tt.HasText(lang.F("#%d", picked.Ticket)) {
+		t.Fatal("the confirmation does not name the position it will shut")
+	}
+}
+
+// The positions are asked of the terminal in whatever order it answers, and
+// the list must not reorder itself between two reads.
+func TestMT5PositionsAreSortedByTicket(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	mt5TestPositions(a)
+	got := a.mt5Positions()
+	if len(got) != 2 || got[0].Ticket != 765468805 || got[1].Ticket != 776215821 {
+		t.Fatalf("positions came back %v, want the lower ticket first", got)
+	}
+	// The list is a copy: a refresh must not reach into what was handed out.
+	got[0].Ticket = 1
+	if a.mt5View().Positions[0].Ticket == 1 {
+		t.Fatal("the list handed out is the panel's own slice")
+	}
+}
+
+// A position with no ticket cannot be closed: the server would be told to
+// close nothing, or to close one it chose.
+func TestMT5CloseRefusesNoTicket(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	s := a.mt5View()
+	a.reviewMT5Close(mt5trade.Position{Symbol: "XAUUSD", Volume: 0.01})
+	if s.Pending != nil {
+		t.Fatal("a close went ahead without a ticket")
+	}
+}
+
 func TestMT5BarShowsOnMT5ChartOnly(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	if !tt.HasText(lang.T("MT5 买入")) || !tt.HasText(lang.T("MT5 卖出")) {
@@ -217,4 +323,19 @@ func TestMT5Shots(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-account")
+
+	// Two positions of one market: the toolbar offers no blind close, the
+	// panel lists each by its ticket, and a close is asked about.
+	mt5TestPositions(a)
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-two-bar")
+	s.Open = true
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-two-account")
+	a.reviewMT5Close(s.Positions[0])
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-close-confirm")
 }
