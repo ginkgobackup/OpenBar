@@ -35,6 +35,10 @@ type MT5 struct {
 	fixed    *time.Duration
 	tf       sync.Map // interval key -> gomt5.Timeframe
 	sel      sync.Map // the terminal's symbols already in its Market Watch
+
+	listMu   sync.Mutex // the broker's list of its markets
+	list     []MT5Symbol
+	listed   time.Time
 }
 
 var _ Feed = (*MT5)(nil)
@@ -453,6 +457,35 @@ func (m *MT5) Symbols(ctx context.Context, names ...string) ([]Symbol, error) {
 		}
 		out = append(out, Symbol{Name: n, Base: code, Tick: tick, Desc: si.Description})
 	}
+	return out, nil
+}
+
+// All is every market the terminal's broker lists, a few hundred of them in
+// one request, kept for a minute: a terminal's list changes when its broker
+// adds a market, which is no reason to ask between one keystroke and the
+// next.
+func (m *MT5) All(ctx context.Context) ([]MT5Symbol, error) {
+	m.listMu.Lock()
+	defer m.listMu.Unlock()
+	if m.list != nil && time.Since(m.listed) < time.Minute {
+		return m.list, nil
+	}
+	c, err := m.conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	infos, err := c.SymbolsGet(ctx, "*")
+	if err != nil {
+		return nil, fmt.Errorf("mt5: %w", err)
+	}
+	out := make([]MT5Symbol, 0, len(infos))
+	for _, si := range infos {
+		if si.SymbolName == "" {
+			continue
+		}
+		out = append(out, MT5Symbol{Code: si.SymbolName, Desc: si.Description, Group: si.Path})
+	}
+	m.list, m.listed = out, time.Now()
 	return out, nil
 }
 

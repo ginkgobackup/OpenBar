@@ -167,32 +167,76 @@ func equalFoldASCII(a, b string) bool {
 }
 
 // MT5Search finds the markets of a query: by their codes and by what they
-// are ("黄金", "nas", "eurusd", "dollar-yen"). The watchlist's heading
-// finds them all, "mt5" as "metatrader": what a click on the heading of the
-// search's MT5 section is.
-func MT5Search(q string) []Instrument {
+// are ("gold" in Chinese or English, "nas", "eurusd"). The watchlist's
+// heading finds them all, "mt5" as "metatrader": what a click on the heading
+// of the search's MT5 section is.
+//
+// listed are the markets the terminal's broker has beyond the ones every
+// broker of these carries: its Hong Kong stocks, its gold in grams. They are
+// found by their codes and by what the terminal calls them, and they come
+// after the known ones, a broker's 453 of them otherwise burying the gold
+// the search was for.
+func MT5Search(q string, listed ...MT5Symbol) []Instrument {
 	q = strings.ToLower(strings.TrimSpace(q))
 	if q == "" {
 		return nil
 	}
 	code := strings.ToUpper(strings.TrimPrefix(strings.ToUpper(q), "MT5:"))
-	if strings.HasPrefix("mt5", q) || strings.HasPrefix("metatrader", q) ||
-		strings.HasPrefix("metatrader5", q) || strings.HasPrefix("mt5:", q) || strings.HasPrefix("meta", q) {
-		out := make([]Instrument, 0, len(MT5Markets))
-		for _, m := range MT5Markets {
-			in, _ := mt5MarketOf(m.Code)
-			out = append(out, in)
-		}
-		return out
-	}
+	whole := strings.HasPrefix("mt5", q) || strings.HasPrefix("metatrader", q) ||
+		strings.HasPrefix("metatrader5", q) || strings.HasPrefix("mt5:", q) || strings.HasPrefix("meta", q)
 	var out []Instrument
+	seen := map[string]bool{}
+	add := func(in Instrument) {
+		if in.ID == "" || seen[in.ID] {
+			return
+		}
+		seen[in.ID] = true
+		out = append(out, in)
+	}
 	for _, m := range MT5Markets {
 		in, _ := mt5MarketOf(strings.ToUpper(m.Code))
-		if strings.Contains(strings.ToLower(m.Code), q) || strings.EqualFold(m.Name, q) ||
+		if whole || strings.Contains(strings.ToLower(m.Code), q) || strings.EqualFold(m.Name, q) ||
 			strings.Contains(strings.ToLower(m.Name), q) || strings.Contains(strings.ToLower(m.English), q) ||
 			equalFoldASCII(m.Code, code) {
-			out = append(out, in)
+			add(in)
 		}
 	}
+	// A broker's own markets are found by their names and codes, not by
+	// "mt5": the heading lists the markets every broker of these carries, a
+	// few hundred of a broker's own burying them.
+	if whole {
+		return out
+	}
+	for _, s := range listed {
+		if !strings.Contains(strings.ToLower(s.Code), q) && !strings.Contains(strings.ToLower(s.Desc), q) &&
+			!equalFoldASCII(s.Code, code) && !equalFoldASCII(s.Code, q) {
+			continue
+		}
+		add(mt5Listed(s))
+	}
 	return out
+}
+
+// mt5Listed is a market the terminal lists, as the terminal names it: one
+// MT5Markets knows by its code, or a market of the broker's own, whose day
+// begins as its group's kind of market does.
+func mt5Listed(s MT5Symbol) Instrument {
+	code := strings.ToUpper(s.Code)
+	if in, ok := mt5MarketOf(code); ok {
+		return in
+	}
+	in := Instrument{ID: MT5Prefix + code, Code: code, Ticker: code, Name: s.Desc, Venue: mt5Group(s.Group)}
+	switch in.Venue {
+	case "外汇", "交叉外汇":
+		in.FX, in.Loc, in.Opens = true, london, 0
+	case "港股":
+		in.Loc, in.Opens = hongKong, hm(9, 30)
+	case "美股":
+		in.Loc, in.Opens = newYork, hm(9, 30)
+	case "指数":
+		in.Index = true
+	case "贵金属", "能源":
+		in.Loc, in.Opens = newYork, 18*time.Hour
+	}
+	return in
 }

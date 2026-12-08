@@ -106,3 +106,45 @@ func TestMT5PipeForPathIsTheTerminals(t *testing.T) {
 		t.Errorf("pipe %s, want %s", got, want)
 	}
 }
+
+// The markets a broker lists beyond the known ones are found by their codes
+// and by what the terminal calls them, after the known ones; "mt5" lists
+// the known ones only, not a broker's hundreds.
+func TestMT5SearchFindsTheTerminalsOwnMarkets(t *testing.T) {
+	listed := []MT5Symbol{
+		{Code: "0005.HKG", Desc: "HSBC (HK)", Group: `HK Stock\0005.HKG`},
+		{Code: "GAUCNH", Desc: "Gold in Grams vs CNH", Group: `Gold in Gram\GAUCNH`},
+		{Code: "600000.SS", Desc: "Pudong Development Bank", Group: `A Stock\600000.SS`},
+	}
+	if got := MT5Search("0005", listed...); len(got) != 1 || got[0].ID != "MT5:0005.HKG" {
+		t.Fatalf("0005: %+v", got)
+	}
+	if got := MT5Search("hsbc", listed...); len(got) != 1 || got[0].Name != "HSBC (HK)" {
+		t.Fatalf("hsbc: %+v", got)
+	}
+	if got := MT5Search("gram", listed...); len(got) != 1 || got[0].Venue != "贵金属" {
+		t.Fatalf("gram: %+v", got)
+	}
+	// A known market first: the gold search is for gold, not for a broker's
+	// gold in grams.
+	got := MT5Search("gold", listed...)
+	if len(got) < 2 || got[0].ID != "MT5:XAUUSD" {
+		t.Fatalf("gold: %+v", got)
+	}
+	if n := len(MT5Search("mt5", listed...)); n != len(MT5Markets) {
+		t.Errorf("the heading found %d, want the %d known ones", n, len(MT5Markets))
+	}
+	// The terminal's own grouping names what kind of market it is.
+	for _, c := range []struct{ path, want string }{
+		{`HK Stock\0005.HKG`, "港股"},
+		{`Forex Major\EURUSD`, "外汇"},
+		{`Forex Minor\EURGBP`, "交叉外汇"},
+		{`Index\US30`, "指数"},
+		{`Gold in Gram\GAUCNH`, "贵金属"},
+		{`Altcoins\ADAUSD`, "加密货币"},
+	} {
+		if got := mt5Group(c.path); got != c.want {
+			t.Errorf("%s in %q, want %q", c.path, got, c.want)
+		}
+	}
+}

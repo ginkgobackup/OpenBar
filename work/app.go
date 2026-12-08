@@ -115,6 +115,9 @@ type application struct {
 	usLoading  bool
 	usFailed   time.Time // when the list last did not come
 	usFetch    func(context.Context) ([]byte, error)
+	mt5Listed  []market.MT5Symbol // the MT5 terminal's markets, beyond the known ones
+	mt5Asking  bool
+	mt5Asked   time.Time
 	searchGen  int // grows as what the search looks through changes
 	watchList  ui.ListState
 	found      foundCache
@@ -769,7 +772,7 @@ func (a *application) foundFor(query string) *foundCache {
 		if in, ok := market.CnContract(q); ok { // a month of China's futures: au2606
 			local = slices.Concat(local, []market.Instrument{in})
 		}
-		if mt5 := market.MT5Search(q); len(mt5) > 0 { // a MetaTrader terminal's markets
+		if mt5 := market.MT5Search(q, a.mt5Listed...); len(mt5) > 0 { // a MetaTrader terminal's markets
 			local = slices.Concat(local, mt5)
 		}
 		hits := searchAll(q, pairs, local, a.stocksFor(q), a.zhFound[q], math.MaxInt)
@@ -923,6 +926,30 @@ func (a *application) searchZh(query string) {
 					a.searchGen++
 				})
 			})
+		})
+	})
+}
+
+// askMT5 asks the MT5 terminal for the markets its broker lists, which the
+// known ones do not cover: its Hong Kong stocks, its gold in grams. The
+// list is a few hundred markets in one request, asked once a minute and
+// when the terminal is not there yet.
+func (a *application) askMT5() {
+	if a.mt5Asking || time.Since(a.mt5Asked) < time.Minute {
+		return
+	}
+	a.mt5Asking, a.mt5Asked = true, time.Now()
+	a.spawn(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		got, err := a.mt5.All(ctx)
+		a.post(func() {
+			a.mt5Asking = false
+			if err != nil {
+				return // the terminal may come later: asked again a minute on
+			}
+			a.mt5Listed = got
+			a.searchGen++
 		})
 	})
 }

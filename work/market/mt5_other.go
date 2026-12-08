@@ -43,4 +43,6 @@ func (m *MT5) Stream(context.Context, string, string, func(Bar, bool, int64)) er
 
 func (m *MT5) Symbols(context.Context, ...string) ([]Symbol, error) { return nil, ErrMT5 }
 
+func (m *MT5) All(context.Context) ([]MT5Symbol, error) { return nil, ErrMT5 }
+
 func (m *MT5) Watch(context.Context, []string, func(Ticker)) error { return ErrMT5 }
