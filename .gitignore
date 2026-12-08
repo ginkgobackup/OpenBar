@@ -3,3 +3,5 @@ outputs/
 *.exe
 .DS_Store
 work/candle
+.tools/gh_fork.py
+__pycache__/

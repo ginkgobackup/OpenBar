@@ -20,7 +20,11 @@ import (
 // of go build, or a copy where it cannot write (still in the disk image), can
 // only point to the releases page.
 
-const releasesPage = "https://github.com/margbug01/OpenBar/releases"
+// Fork note: this build has updates.publicKey removed from mygo.json, so
+// mygo.Updater.Enabled() is false and nothing downloads on its own. The
+// constant still points at the fork, so the "check updates" link never leads
+// to the upstream releases page where a download would replace this build.
+const releasesPage = "https://github.com/ginkgobackup/OpenBar/releases"
 
 type updateStage int
 
