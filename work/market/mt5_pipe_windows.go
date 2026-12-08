@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -15,7 +17,39 @@ import (
 // MT5Terminals are the running terminals, by title. Two of them means two
 // pipes, and asking the wrong one charts another account's prices, so a
 // choice has to be made.
+//
+// Walking the process table and every window is far too much to do again for
+// a frame that shows the same thing, and the panel lists the terminals on
+// every frame: what was found is kept for a moment and handed out as a copy.
 func MT5Terminals() []MT5Terminal {
+	terminalsMu.Lock()
+	defer terminalsMu.Unlock()
+	if terminalsFound != nil && time.Since(terminalsAt) < terminalsFresh {
+		return copyTerminals(terminalsFound)
+	}
+	found := findMT5Terminals()
+	terminalsFound, terminalsAt = found, time.Now()
+	return copyTerminals(found)
+}
+
+const terminalsFresh = time.Second
+
+var (
+	terminalsMu    sync.Mutex
+	terminalsAt    time.Time
+	terminalsFound []MT5Terminal
+)
+
+// copyTerminals is the list as its callers may keep and change it.
+func copyTerminals(found []MT5Terminal) []MT5Terminal {
+	out := make([]MT5Terminal, len(found))
+	copy(out, found)
+	return out
+}
+
+// findMT5Terminals is the walk itself: every terminal64.exe, with the path of
+// its executable and the title of its main window.
+func findMT5Terminals() []MT5Terminal {
 	snap, err := windows.CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0)
 	if err != nil {
 		return nil
@@ -101,44 +135,64 @@ func mt5TitleWords(title string) []string {
 	return out
 }
 
-// mt5WindowTitle is a process's main window's title.
-func mt5WindowTitle(pid uint32) string {
+// The window walk is a Windows callback, and Go's callbacks come from a table
+// of trampolines a process never gets back: every new function value handed
+// to NewCallback takes one of them for good. Made inside mt5WindowTitle, one
+// was spent per call, and a panel that lists the terminals on every frame ran
+// the table out — a fatal error, which nothing can catch, so the window simply
+// went away. Made once here, the walk costs one for the life of the process.
+var (
+	mt5User32      = windows.NewLazySystemDLL("user32.dll")
+	mt5EnumWindows = mt5User32.NewProc("EnumWindows")
+	mt5WindowPID   = mt5User32.NewProc("GetWindowThreadProcessId")
+	mt5WindowText  = mt5User32.NewProc("GetWindowTextW")
+	mt5WindowOwner = mt5User32.NewProc("GetWindow")
+	mt5WindowStyle = mt5User32.NewProc("GetWindowLongW")
+	mt5EnumCB      = windows.NewCallback(mt5EnumWindow)
+
+	// What one walk reads and writes. The mutex is held for the whole of the
+	// walk, since the callback runs inside the call that makes it.
+	mt5EnumMu    sync.Mutex
+	mt5EnumWant  uint32
+	mt5EnumFound string
+)
+
+// mt5EnumWindow is what EnumWindows calls for each window: it keeps the title
+// of the first visible, unowned window of the process the walk wants.
+func mt5EnumWindow(hwnd uintptr, _ uintptr) uintptr {
 	const (
-		GW_OWNER  = 4
-		GWL_STYLE = -16
+		GW_OWNER   = 4
 		WS_VISIBLE = 0x10000000
 	)
-	user32 := windows.NewLazySystemDLL("user32.dll")
-	enumWindows := user32.NewProc("EnumWindows")
-	getWindowThreadProcessId := user32.NewProc("GetWindowThreadProcessId")
-	getWindowTextW := user32.NewProc("GetWindowTextW")
-	getWindow := user32.NewProc("GetWindow")
-	getWindowLongW := user32.NewProc("GetWindowLongW")
-	var found string
+	var wpid uint32
+	mt5WindowPID.Call(hwnd, uintptr(unsafe.Pointer(&wpid)))
+	if wpid != mt5EnumWant {
+		return 1 // next
+	}
 	// GetWindowLongW takes the index as a signed int, -16 for the style.
-	gwlStyle := int32(-16)
-	cb := windows.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
-		var wpid uint32
-		getWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&wpid)))
-		if wpid != pid {
-			return 1 // next
-		}
-		if style, _, _ := getWindowLongW.Call(hwnd, uintptr(gwlStyle)); style&WS_VISIBLE == 0 {
-			return 1
-		}
-		if owner, _, _ := getWindow.Call(hwnd, GW_OWNER); owner != 0 {
-			return 1 // a dialog of it, not its main window
-		}
-		buf := make([]uint16, 512)
-		n, _, _ := getWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-		if n > 0 {
-			found = windows.UTF16ToString(buf[:n])
-			return 0 // done
-		}
+	style := int32(-16)
+	if v, _, _ := mt5WindowStyle.Call(hwnd, uintptr(style)); v&WS_VISIBLE == 0 {
 		return 1
-	})
-	enumWindows.Call(cb, 0)
-	return found
+	}
+	if owner, _, _ := mt5WindowOwner.Call(hwnd, GW_OWNER); owner != 0 {
+		return 1 // a dialog of it, not its main window
+	}
+	buf := make([]uint16, 512)
+	n, _, _ := mt5WindowText.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n > 0 {
+		mt5EnumFound = windows.UTF16ToString(buf[:n])
+		return 0 // done
+	}
+	return 1
+}
+
+// mt5WindowTitle is a process's main window's title.
+func mt5WindowTitle(pid uint32) string {
+	mt5EnumMu.Lock()
+	defer mt5EnumMu.Unlock()
+	mt5EnumWant, mt5EnumFound = pid, ""
+	mt5EnumWindows.Call(mt5EnumCB, 0)
+	return mt5EnumFound
 }
 
 // mt5PipeForPath names a terminal's pipe after its executable's path, the
