@@ -31,8 +31,8 @@ type MT5 struct {
 	mu       sync.Mutex
 	dialMu   sync.Mutex // one connection is opened at a time
 	client   *gomt5.Client
-	users    int             // the requests holding a client right now
-	dying    []*gomt5.Client // replaced while in use, closed when the last lets go
+	users    int        // the requests holding a client right now
+	dying    []dyingMT5 // replaced while in use, closed when the last lets go
 	skew     time.Duration   // the server's clock ahead of UTC, as measured
 	measured time.Time       // when it was
 	fixed    *time.Duration
@@ -43,6 +43,23 @@ type MT5 struct {
 	list   []MT5Symbol
 	listed time.Time
 }
+
+// dyingMT5 is a client put aside, and when it was: one held longer than
+// dyingAfter is closed anyway.
+//
+// The stream holds its client for as long as the chart is open, so waiting
+// for "the last holder" alone never came: every client replaced while a
+// chart is up stayed alive, each with its own pipe handle and heartbeat
+// goroutine, until the process ran out of both and died.
+type dyingMT5 struct {
+	c  *gomt5.Client
+	at time.Time
+}
+
+// dyingAfter is how long a replaced client is kept for a holder that may
+// still be writing on it. A request is seconds, so this is far past any
+// real one.
+const dyingAfter = 30 * time.Second
 
 var _ Feed = (*MT5)(nil)
 
@@ -93,7 +110,7 @@ func (m *MT5) retire(c *gomt5.Client) {
 	}
 	m.mu.Lock()
 	if m.users > 0 {
-		m.dying = append(m.dying, c)
+		m.dying = append(m.dying, dyingMT5{c: c, at: time.Now()})
 		m.mu.Unlock()
 		return
 	}
@@ -120,14 +137,16 @@ func (m *MT5) borrow(ctx context.Context) (*gomt5.Client, error) {
 	m.users++
 	if c := m.client; c != nil && c.Connected() {
 		m.mu.Unlock()
+		m.reap()
 		return c, nil
 	}
 	stale, title := m.client, m.Terminal
 	m.client = nil
 	if stale != nil {
-		m.dying = append(m.dying, stale)
+		m.dying = append(m.dying, dyingMT5{c: stale, at: time.Now()})
 	}
 	m.mu.Unlock()
+	m.reap()
 
 	// One connection at a time. The terminal answers one pipe, and seven
 	// requests asking it to open seven at once found none of them
@@ -183,9 +202,34 @@ func (m *MT5) giveBack() {
 	dying := m.dying
 	m.dying = nil
 	m.mu.Unlock()
-	for _, c := range dying {
-		if c != nil {
-			c.Close()
+	for _, d := range dying {
+		if d.c != nil {
+			d.c.Close()
+		}
+	}
+}
+
+// reap closes the replaced clients nobody has let go of in time. It is
+// called from borrow, which every request passes through, so a client put
+// aside while a chart's stream holds one is not kept for the life of the
+// process.
+func (m *MT5) reap() {
+	now := time.Now()
+	m.mu.Lock()
+	var gone []dyingMT5
+	kept := m.dying[:0]
+	for _, d := range m.dying {
+		if now.Sub(d.at) > dyingAfter {
+			gone = append(gone, d)
+			continue
+		}
+		kept = append(kept, d)
+	}
+	m.dying = kept
+	m.mu.Unlock()
+	for _, d := range gone {
+		if d.c != nil {
+			d.c.Close()
 		}
 	}
 }
