@@ -75,6 +75,26 @@ type mt5TradeState struct {
 	// last frame drew it: the tags are laid out over them.
 	Levels []mt5Level
 
+	// StopLevels is where each position's protective prices sat on the chart
+	// as the last frame drew them, and StopCarry is the one the pointer has
+	// taken: it follows the pointer until the next press puts it down, and
+	// putting it down is what sends it.
+	StopLevels []mt5PosStop
+	StopCarry  *mt5StopCarry
+
+	// TagYs is where the last frame put each position's tag, so that what is
+	// drawn after them can step aside rather than print over their buttons.
+	TagYs []float32
+
+	// Line is the stop and target drawn on the chart for the next order,
+	// nil when there are none. They are not a drawing: they stand for one
+	// order, and they go when it is sent.
+	Line *mt5LineOrder
+
+	// Reduce is the 持仓管理 panel's own state: the size its manual closes
+	// go out with, which positions it may act on, and the lines it holds.
+	Reduce mt5ReduceState
+
 	// The follow is the panel reading the terminal on its own, so that a gain
 	// moves as the market does rather than when a button is pressed. It is
 	// kept apart from Querying on purpose: a read nobody asked for must not
@@ -313,7 +333,10 @@ func (a *application) refreshMT5(sync bool) {
 		defer c.Disconnect()
 
 		rd := readMT5(ctx, c, symbolCopy)
-		a.post(func() { a.mt5ApplyRead(term, 0, seq, false, rd) })
+		a.post(func() {
+			a.mt5ApplyRead(term, 0, seq, false, rd)
+			a.mt5ReduceTick()
+		})
 		_ = sync
 	}()
 }
@@ -694,6 +717,11 @@ func (a *application) sendMT5(req mt5trade.Request) {
 			mt5.mu.Lock()
 			s.Writing = false
 			s.Message = msg
+			// The lines stood for this one order: once it is filled they are
+			// spent, and leaving them would offer to send it a second time.
+			if err == nil {
+				s.Line = nil
+			}
 			mt5.mu.Unlock()
 		})
 		a.refreshMT5(true)
@@ -868,8 +896,13 @@ func mt5KindText(kind mt5trade.Kind) string {
 	return lang.T("市价")
 }
 
-// mt5Num is a volume with its own decimals and no trailing noughts.
-func mt5Num(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+// mt5Num is a volume with its own decimals and no trailing noughts. A size
+// that came out of arithmetic can carry the tail a float multiply leaves —
+// 7.2700000000000005 — which no broker would take and no trader can read, so
+// it is cut at the eighth decimal, far finer than any lot step.
+func mt5Num(v float64) string {
+	return strconv.FormatFloat(math.Round(v*1e8)/1e8, 'f', -1, 64)
+}
 
 // mt5SymbolText is a market as the panel names it: its code, then what it
 // is. English takes the name the market's own code is listed under, since a

@@ -144,33 +144,38 @@ func (a *application) mt5AccountPill(c *ui.Context, t *ui.Theme, k palette, comp
 }
 
 // mt5OrderControls is the typed order: its kind, its size, its stops and the
-// two buttons that send it.
+// two buttons that send it. With the lines drawn it is the drawn order
+// instead: the kind and the typed stops are not asked for, since the lines
+// carry both, and one button sends what they stand for.
 func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, compact bool) {
 	s := a.mt5View()
-	a.paperMenuButton(c, t, k, "mt5-kind", mt5KindText(s.Kind), lang.T("订单类型"), &s.Kinds, nil, func() {
-		ui.Column(c).Width(160).Padding(4).Gap(2).Children(func() {
-			for _, kind := range []struct {
-				id    mt5trade.Kind
-				label string
-			}{
-				{mt5trade.Market, "市价"},
-				{mt5trade.Limit, "限价"},
-				{mt5trade.Stop, "止损单"},
-			} {
-				if paperChoice(c, t, k, "mt5-kind-"+string(kind.id), lang.T(kind.label), s.Kind == kind.id, s.Writing) {
-					s.Kind, s.Kinds = kind.id, false
-					if kind.id != mt5trade.Market && s.Price == "" {
-						if p, ok := a.livePrice(); ok {
-							s.Price = mt5PriceText(p, s.Spec.Digits)
+	lines := s.Line != nil
+	if !lines {
+		a.paperMenuButton(c, t, k, "mt5-kind", mt5KindText(s.Kind), lang.T("订单类型"), &s.Kinds, nil, func() {
+			ui.Column(c).Width(160).Padding(4).Gap(2).Children(func() {
+				for _, kind := range []struct {
+					id    mt5trade.Kind
+					label string
+				}{
+					{mt5trade.Market, "市价"},
+					{mt5trade.Limit, "限价"},
+					{mt5trade.Stop, "止损单"},
+				} {
+					if paperChoice(c, t, k, "mt5-kind-"+string(kind.id), lang.T(kind.label), s.Kind == kind.id, s.Writing) {
+						s.Kind, s.Kinds = kind.id, false
+						if kind.id != mt5trade.Market && s.Price == "" {
+							if p, ok := a.livePrice(); ok {
+								s.Price = mt5PriceText(p, s.Spec.Digits)
+							}
 						}
 					}
 				}
-			}
+			})
 		})
-	})
-	if s.Kind != mt5trade.Market {
-		ui.TextInput(c.Key("mt5-price"), &s.Price).Width(84).Height(28).FontSize(12).FontFeatures("tnum").
-			Background(k.bg).Placeholder(lang.T("价格")).Label(lang.T("MT5 委托价格")).ReadOnly(s.Writing)
+		if s.Kind != mt5trade.Market {
+			ui.TextInput(c.Key("mt5-price"), &s.Price).Width(84).Height(28).FontSize(12).FontFeatures("tnum").
+				Background(k.bg).Placeholder(lang.T("价格")).Label(lang.T("MT5 委托价格")).ReadOnly(s.Writing)
+		}
 	}
 	a.paperMenuButton(c, t, k, "mt5-size", mt5SizeModeText(s.Size), lang.T("手数怎么定"), &s.Sizes, nil, func() {
 		ui.Column(c).Width(150).Padding(4).Gap(2).Children(func() {
@@ -185,7 +190,7 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 	case mt5ByRisk:
 		ui.TextInput(c.Key("mt5-risk"), &s.RiskPct).Width(56).Height(28).FontSize(12.5).FontFeatures("tnum").
 			Background(k.bg).Placeholder(lang.T("风险")).Label(lang.T("风险占余额的百分比")).ReadOnly(s.Writing).
-			Tooltip(lang.T("打到止损时亏掉余额的百分之几；必须先在「新单止损止盈」里设止损"))
+			Tooltip(lang.T("打到止损时亏掉余额的百分之几；止损由画线下单的两条线决定"))
 		ui.Text(c, lang.T("%")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
 	case mt5ByLev:
 		ui.TextInput(c.Key("mt5-leverage"), &s.Leverage).Width(56).Height(28).FontSize(12.5).FontFeatures("tnum").
@@ -197,28 +202,20 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 			Background(k.bg).Placeholder(lang.T("MT5 手数")).Label(lang.T("MT5 下单手数")).ReadOnly(s.Writing)
 		ui.Text(c, lang.T("手")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
 	}
-	a.paperMenuButton(c, t, k, "mt5-stops", a.mt5StopsLabel(), lang.T("随下一笔订单一起交给服务器，不改动已有持仓"), &s.Stops, nil, func() {
-		ui.Column(c).Width(200).Padding(4).Gap(4).Children(func() {
-			for _, in := range []struct {
-				key, name string
-				text      *string
-			}{{"mt5-entry-sl", "止损价格", &s.SL}, {"mt5-entry-tp", "止盈价格", &s.TP}} {
-				ui.Column(c).Gap(2).Children(func() {
-					ui.Text(c, lang.T(in.name)).FontSize(11).TextColor(t.TextMuted)
-					ui.TextInput(c.Key(in.key), in.text).FillWidth().Height(28).FontSize(12).FontFeatures("tnum").
-						Background(k.bg).Placeholder(lang.T("不设")).Label(lang.T(in.name)).ReadOnly(s.Writing)
-				})
-			}
-			// Said always, not only when something is held: a stop typed
-			// here that is meant for a position already open goes nowhere,
-			// and the trader would have to guess why.
-			ui.Text(c, lang.T("只随下一笔订单发出；已有持仓请在持仓行里设置")).
-				FontSize(10.5).TextColor(t.TextMuted)
-		})
-	})
+	// The stops of the next order are drawn on the chart, not typed here: a
+	// stop under the price says "long" and one over it says "short", which a
+	// pair of boxes never could.
+	a.mt5LineButton(c, t, k)
 	padX := float32(9)
 	if compact {
 		padX = 6
+	}
+	if lines {
+		// The target's switch sits with the lines' own button, so the pair
+		// and what is sent for it are in one place.
+		a.mt5LineTPSwitch(c, t, k, "mt5-line-tp-bar", 28, padX, 12.5)
+		a.mt5LineSendButton(c, t, k, padX)
+		return
 	}
 	// A size worked out from a risk or a leverage is written on the button
 	// that sends it: the trader reads the lots before pressing, not after.
@@ -504,7 +501,23 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Text(c, lang.F("杠杆 1:%d · %s", s.Account.Leverage, mt5PositionModeText2(s.Account.Hedge))).FontSize(12).TextColor(t.TextMuted).SingleLine()
 		}
 		replayDivider(c, k, false)
-		ui.Text(c, lang.T("持仓")).FontSize(12).FontWeight(600).TextColor(t.Text)
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, lang.T("持仓")).FontSize(12).FontWeight(600).TextColor(t.Text).Grow(1)
+			// The 持仓管理 panel is where a position is cut down or turned
+			// over; the list here stays the plain one, a row per position.
+			m := ui.ButtonBase(c.Key("mt5-reduce-open")).Height(24).PaddingX(8).Shrink(0).Center().Radius(6).
+				Cursor(ui.CursorPointer).Label(lang.T("打开持仓管理")).
+				Tooltip(lang.T("打开持仓管理：手减、反手，以及之后的减仓线")).
+				Border(1, k.accent.Alpha(0.45)).Background(k.accent.Alpha(0.12))
+			if m.Hovered() {
+				m.Background(k.accent.Alpha(0.24))
+			}
+			if m.Children(func() {
+				fixedText(c, ui.Span{Text: lang.T("持仓管理"), Size: 11.5, Weight: 600, Color: k.accent})
+			}).Clicked() {
+				a.afterBuild(func() { a.mt5ReduceOpen(!s.Reduce.Open) })
+			}
+		})
 		a.mt5PositionList(c, t, k)
 		replayDivider(c, k, false)
 		ui.Text(c, lang.T("终端")).FontSize(12).FontWeight(600).TextColor(t.Text)

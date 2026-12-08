@@ -358,6 +358,10 @@ func (a *application) start() {
 	a.watchScripts()
 	a.watchSync()
 	a.resumeRealTradingProtection()
+	// The reduce lines are watched from here, not from the MT5 panel: a line
+	// that closes a position has to be kept whether or not the panel is open
+	// and whatever the chart is showing.
+	a.startMT5ReduceWatch()
 	if a.set.LocalAPI {
 		a.syncLocalAPI()
 	}
@@ -385,6 +389,7 @@ func (a *application) shutdown() {
 	a.stopTrading()
 	a.shutdownRealTrading()
 	a.stopMT5Follow()
+	a.stopMT5ReduceWatch()
 }
 
 // save writes the settings, the charts' as they are. While the settings

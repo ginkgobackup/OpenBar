@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"candle/lang"
@@ -192,5 +193,45 @@ func TestMT5ConfirmationSaysTheLeverage(t *testing.T) {
 	want := lang.F("账户 1:%d · 这一单 %s", 500, mt5LeverageText(mt5Leverage(s.Spec, 0.5, 2000.30, 10000)))
 	if !tt.HasText(want) {
 		t.Fatalf("the confirmation does not say %q: %v", want, tt.Texts())
+	}
+}
+
+// A size cut to the step is the step's own decimals, not the tail a float
+// multiply leaves behind: 727 steps of 0.01 is 7.27, and the button says so
+// rather than 7.2700000000000005, which no broker would take.
+func TestMT5LotsFloorLeavesNoFloatTail(t *testing.T) {
+	sp := mt5TestSized()
+	lots, ok := mt5LotsFloor(7.2799999, sp)
+	if !ok {
+		t.Fatal("a size over seven lots was refused")
+	}
+	if lots != 7.27 {
+		t.Fatalf("lots = %v, want exactly 7.27", lots)
+	}
+	if got := mt5Num(lots); got != "7.27" {
+		t.Fatalf("the size reads %q, want 7.27", got)
+	}
+	// And whatever arithmetic produced, the text never shows a tail.
+	for _, v := range []float64{7.2700000000000005, 0.30000000000000004, 1.0000000000000002} {
+		if got := mt5Num(v); strings.Contains(got, "0000") {
+			t.Fatalf("%v reads %q, which still carries a float tail", v, got)
+		}
+	}
+}
+
+// A step that is not a power of ten keeps its own decimals: 0.25 sizes to
+// hundredths, so a quarter lot is not rounded down to a tenth.
+func TestMT5LotsFloorKeepsAnOddStepDecimals(t *testing.T) {
+	sp := mt5TestSized()
+	sp.VolumeStep, sp.MinVolume = 0.25, 0.25
+	lots, ok := mt5LotsFloor(0.9, sp)
+	if !ok {
+		t.Fatal("a size of three steps was refused")
+	}
+	if lots != 0.75 {
+		t.Fatalf("lots = %v, want 0.75", lots)
+	}
+	if mt5StepDecimals(0.25) != 2 {
+		t.Fatalf("a step of 0.25 has %d decimals, want 2", mt5StepDecimals(0.25))
 	}
 }

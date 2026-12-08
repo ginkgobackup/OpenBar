@@ -577,6 +577,11 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		a.mt5ConfirmDialog(c, t, k)
 		a.mt5StopsDialog(c, t, k)
 		a.mt5PositionOverlay(c, t, k)
+		a.mt5ReduceLinesOverlay(c, t, k)
+		a.mt5LineOrderOverlay(c, t, k)
+		// Above the chart's own tags: a panel a tag can print over is a
+		// panel whose buttons cannot be read.
+		a.mt5ReducePanel(c, t, k)
 	}
 	if a.older {
 		ui.Text(c, lang.T("正在加载更早的 K 线…")).Absolute().Left(14).Bottom(timeH + 10).FontSize(12).TextColor(t.TextMuted).PassThrough()
@@ -789,6 +794,9 @@ func (a *application) chartInput(ev ui.InputEvent) bool {
 	// Picking the bar to replay from: a click anywhere over the bars.
 	if a.replay.picking && ev.Kind == ui.InputPointerDown && ev.Button == 0 && !onAxis && ev.Y < a.boxH-timeH {
 		a.cutAt(a.rawBarIndex(a.hoverBar(ev.X, ev.Y, true)))
+		return true
+	}
+	if a.mt5LineInput(ev, !onAxis && inMain) {
 		return true
 	}
 	if a.paneInput(ev) || a.drawInput(ev, !onAxis && inMain) {

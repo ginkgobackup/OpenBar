@@ -137,15 +137,22 @@ func TestMT5PanelShowsWhatEachPositionCarries(t *testing.T) {
 	}
 }
 
-// The toolbar's own stops are named for the order they go out with, so they
-// cannot be taken for the stops of a position already held.
+// The stops of the next order are drawn on the chart and named for what they
+// are, so they cannot be taken for the stops of a position already held: the
+// toolbar offers the lines, and a position keeps a button of its own.
 func TestMT5EntryStopsAreNamedForTheOrder(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	mt5TestStops(a)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(lang.T("新单止损止盈")) {
-		t.Fatalf("the toolbar's stops are not named for the new order: %v", tt.Texts())
+	if !tt.HasText(lang.T("画线下单")) {
+		t.Fatalf("the toolbar does not offer the lines for the next order: %v", tt.Texts())
+	}
+	if tt.HasText(lang.T("新单止损止盈")) {
+		t.Fatal("the toolbar still types the next order's stops beside the lines")
+	}
+	if !tt.HasText(lang.T("止损止盈")) {
+		t.Fatalf("a position lost its own stops button: %v", tt.Texts())
 	}
 }
 

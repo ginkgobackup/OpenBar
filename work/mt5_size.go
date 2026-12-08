@@ -47,6 +47,20 @@ func mt5SizeModeText(m mt5SizeMode) string {
 	return lang.T("固定手数")
 }
 
+// mt5StepDecimals is how many decimals the market's lot step carries: a step
+// of 0.01 sizes to hundredths and one of 0.25 to hundredths too, so a floored
+// size can be cut at the step's own last digit instead of the 17 a float
+// leaves behind.
+func mt5StepDecimals(step float64) int {
+	for d := 0; d < 8; d++ {
+		scaled := step * math.Pow(10, float64(d))
+		if math.Abs(scaled-math.Round(scaled)) <= 1e-9 {
+			return d
+		}
+	}
+	return 8
+}
+
 // mt5LotsFloor is v cut down to the market's step, and false where that
 // leaves less than the market's minimum. A size under the minimum is
 // refused rather than raised to it: the minimum would spend more than the
@@ -58,6 +72,13 @@ func mt5LotsFloor(v float64, sp mt5trade.Spec) (float64, bool) {
 	// The epsilon keeps a size a hair under a whole step — 0.29999 for a
 	// step of 0.01 — from being cut to the step below it.
 	lots := math.Floor(v/sp.VolumeStep+1e-9) * sp.VolumeStep
+	// Multiplying whole steps back out leaves a tail the terminal would
+	// refuse and the trader could not read: 727 * 0.01 is 7.2700000000000005.
+	// Cut it at the step's own decimals.
+	if d := mt5StepDecimals(sp.VolumeStep); d > 0 {
+		p := math.Pow(10, float64(d))
+		lots = math.Round(lots*p) / p
+	}
 	if lots+1e-9 < sp.MinVolume {
 		return 0, false
 	}

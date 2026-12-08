@@ -1,0 +1,435 @@
+package main
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/mt5trade"
+)
+
+// The 持仓管理 panel, drawn over the chart: what can be done to each position
+// of this market, and the one size every manual close goes out with.
+//
+// The rows are laid out in columns of one width, so a figure changing cannot
+// move a button out from under the pointer that is on it — the same rule the
+// tags on the chart follow.
+
+// mt5ReduceCell is a column of the list: a figure at a width that does not
+// change with what it says.
+func mt5ReduceCell(c *ui.Context, text string, w float32, size float32, weight int, col ui.Color) {
+	ui.RichText(c, ui.Span{Text: text, Size: size, Weight: weight, Color: col, Features: "tnum"}).
+		SingleLine().Shrink(0).Width(w)
+}
+
+// mt5ReduceButton is one of a row's buttons: dead where the position is not
+// one the panel may act on, and saying why in its tooltip rather than only
+// looking dead.
+func (a *application) mt5ReduceButton(c *ui.Context, t *ui.Theme, k palette, key, label, tip string,
+	col, ink ui.Color, height float32, on bool, armed bool, press func()) ui.Element {
+	b := ui.ButtonBase(c.Key(key)).Height(height).PaddingX(6).Shrink(0).Center().Radius(4).
+		Cursor(ui.CursorPointer).Label(label).Tooltip(tip).Border(1, col.Alpha(0.45)).Disabled(!on)
+	bg := col.Alpha(0.14)
+	switch {
+	case armed:
+		bg = k.down.Alpha(0.85)
+		ink = k.downInk
+	case !on:
+		bg, ink = k.bg.Alpha(0.4), t.TextMuted.Alpha(0.6)
+	case b.Hovered():
+		bg = col.Alpha(0.28)
+	}
+	b.Background(bg)
+	if b.Children(func() {
+		fixedText(c, ui.Span{Text: label, Size: 11, Weight: 600, Color: ink})
+	}).Clicked() {
+		press()
+	}
+	return b
+}
+
+// mt5ReducePanel is the panel itself. It shows on MT5 charts only, and goes
+// by itself when it has sat unused or when the market it lists has no
+// position left.
+func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	r := &s.Reduce
+	if !r.Open || a.cell != a.activeCell() {
+		return
+	}
+	if _, ok := mt5SymbolOf(a.symbol); !ok {
+		return
+	}
+	pos := a.mt5ReducePositions()
+	if len(pos) > 0 {
+		r.Had = true
+	}
+	// The panel sits over the chart: it goes when nobody has used it for a
+	// while, and when the positions it was opened for are gone. Not while a
+	// size is being typed, which is the one thing in it that takes time.
+	if r.Input == "" {
+		if len(pos) == 0 && r.Had {
+			a.afterBuild(func() { a.mt5ReduceOpen(false) })
+			return
+		}
+		if !r.Activity.IsZero() && time.Since(r.Activity) > mt5ReduceIdle {
+			a.afterBuild(func() { a.mt5ReduceOpen(false) })
+			return
+		}
+	}
+
+	w := min(float32(520), a.plotW-16)
+	x := max((a.plotW-w)/2, 8)
+	ui.Column(c.Key("mt5-reduce")).Absolute().Left(x).Top(56).Width(w).Padding(12).Gap(6).Radius(10).
+		Background(k.field).Border(1, k.line).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.3)).
+		Label(lang.T("持仓管理")).Children(func() {
+		a.mt5ReduceHeader(c, t, k, pos)
+		a.mt5ReduceControls(c, t, k)
+		a.mt5ReduceSpread(c, t, k)
+		replayDivider(c, k, false)
+		a.mt5ReduceGridHeader(c, t, k)
+		a.mt5ReduceRows(c, t, k, pos)
+		replayDivider(c, k, false)
+		a.mt5ReduceFooter(c, t, k, pos)
+	})
+}
+
+// mt5ReduceHeader is the title, what the market's positions come to, and the
+// way out.
+func (a *application) mt5ReduceHeader(c *ui.Context, t *ui.Theme, k palette, pos []mt5trade.Position) {
+	s := a.mt5View()
+	vol, gain := 0.0, 0.0
+	for _, p := range pos {
+		vol += p.Volume
+		gain += p.Profit + p.Swap
+	}
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, lang.T("持仓管理")).FontSize(14).FontWeight(600).TextColor(t.Text).Shrink(0).SingleLine()
+		ui.Text(c, lang.F("%d 笔 · %s 手", len(pos), mt5Num2(vol))).FontSize(11).FontFeatures("tnum").
+			TextColor(t.TextMuted).Grow(1).SingleLine()
+		ui.Text(c, mt5SignedMoney(gain, s.Account.Currency)).FontSize(12).FontFeatures("tnum").
+			TextColor(k.move(gain)).Shrink(0).SingleLine()
+		b := ui.ButtonBase(c.Key("mt5-reduce-close")).Height(22).PaddingX(7).Shrink(0).Center().Radius(4).
+			Cursor(ui.CursorPointer).Label(lang.T("关闭持仓管理")).Tooltip(lang.T("关闭持仓管理")).Border(1, k.line)
+		if b.Hovered() {
+			b.Background(k.hover)
+		}
+		if b.Children(func() {
+			fixedText(c, ui.Span{Text: "✕", Size: 11, Weight: 600, Color: t.TextMuted})
+		}).Clicked() {
+			a.afterBuild(func() { a.mt5ReduceOpen(false) })
+		}
+	})
+}
+
+// mt5ReduceControls is the size every manual close goes out with, and which
+// positions the panel may act on.
+func (a *application) mt5ReduceControls(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	r := &s.Reduce
+	ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+		val, isPercent, ok := r.mt5ReduceValue()
+		step := func(up bool) func() {
+			return func() {
+				a.mt5ReduceTouch()
+				// What is typed is taken first, so a step moves from the
+				// number the trader sees rather than from the last one set.
+				if !ok {
+					val = 0
+				}
+				v := mt5ReduceStep(val, isPercent, up, s.Spec)
+				if isPercent {
+					r.Pct = v
+				} else {
+					r.Lots = v
+				}
+				r.Input = ""
+			}
+		}
+		a.mt5ReduceButton(c, t, k, "mt5-reduce-minus", "−", lang.T("减少：百分比每次 5，手数每次一个步长"),
+			k.line, t.Text, 26, true, false, func() { a.afterBuild(step(false)) })
+		placeholder := mt5Num2(r.Pct) + "%"
+		if !r.IsPercent {
+			placeholder = mt5Num2(r.Lots)
+		}
+		ui.TextInput(c.Key("mt5-reduce-input"), &r.Input).Grow(1).Height(26).FontSize(12).FontFeatures("tnum").
+			Background(k.bg).Placeholder(placeholder).Label(lang.T("减仓手数或百分比")).
+			Tooltip(lang.T("直接输入数字；带 % 按百分比算，带「手」按手数算；不带就按当前模式算")).
+			ReadOnly(s.Writing)
+		a.mt5ReduceButton(c, t, k, "mt5-reduce-plus", "+", lang.T("增加：百分比每次 5，手数每次一个步长"),
+			k.line, t.Text, 26, true, false, func() { a.afterBuild(step(true)) })
+		mode := lang.T("手数")
+		modeTip := lang.T("现在按手数减仓；点一下改成按百分比")
+		if r.IsPercent {
+			mode, modeTip = lang.T("百分比"), lang.T("现在按百分比减仓；点一下改成按手数")
+		}
+		a.mt5ReduceButton(c, t, k, "mt5-reduce-mode", mode, modeTip, k.accent, k.accent, 26, true, false,
+			func() {
+				a.afterBuild(func() {
+					a.mt5ReduceTouch()
+					r.IsPercent = !r.IsPercent
+					r.Input = ""
+				})
+			})
+	})
+	ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+		for _, pct := range []float64{25, 50, 75} {
+			p := pct
+			chosen := r.IsPercent && r.Input == "" && r.Pct == p
+			col, ink := k.line, t.Text
+			if chosen {
+				col, ink = k.accent, k.accent
+			}
+			a.mt5ReduceButton(c, t, k, fmt.Sprintf("mt5-reduce-pct-%d", int(p)),
+				fmt.Sprintf("%.0f%%", p), lang.F("按仓位的 %.0f%% 减仓", p), col, ink, 24, true, false,
+				func() {
+					a.afterBuild(func() {
+						a.mt5ReduceTouch()
+						r.IsPercent, r.Pct, r.Input = true, p, ""
+					})
+				})
+		}
+		ui.Box(c).Grow(1)
+	})
+}
+
+// mt5ReduceSpread is what the spread is now and what it costs a lot, so a
+// close at market is not a surprise.
+func (a *application) mt5ReduceSpread(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	pts := mt5SpreadPoints(s.Spec)
+	cost := mt5SpreadCostPerLot(s.Spec)
+	text := lang.F("点差 %s 点", mt5Num2(pts))
+	if cost > 0 {
+		text += lang.F(" · 每手点差成本 %s", mt5Money(cost, s.Account.Currency))
+	}
+	ui.Text(c, text).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+}
+
+// mt5ReduceGridHeader names the columns, and the two groups of buttons.
+func (a *application) mt5ReduceGridHeader(c *ui.Context, t *ui.Theme, k palette) {
+	ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+		for _, h := range []struct {
+			text string
+			w    float32
+		}{
+			{lang.T("#"), 18}, {lang.T("方向"), 24}, {lang.T("单号"), 70}, {lang.T("手数"), 40},
+			{lang.T("盈亏"), 58}, {lang.T("来源"), 50},
+		} {
+			mt5ReduceCell(c, h.text, h.w, 10.5, 400, t.TextMuted)
+		}
+		mt5ReduceCell(c, lang.T("画线"), 88, 10.5, 400, t.TextMuted)
+		mt5ReduceCell(c, lang.T("手动"), 88, 10.5, 400, t.TextMuted)
+	})
+}
+
+// mt5ReduceRows is one page of positions, each with what can be done to it.
+func (a *application) mt5ReduceRows(c *ui.Context, t *ui.Theme, k palette, pos []mt5trade.Position) {
+	s := a.mt5View()
+	r := &s.Reduce
+	if len(pos) == 0 {
+		ui.Text(c, lang.T("这个品种没有持仓")).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		return
+	}
+	pages := (len(pos) + mt5ReduceRowsPerPage - 1) / mt5ReduceRowsPerPage
+	r.Page = min(max(r.Page, 0), pages-1)
+	start := r.Page * mt5ReduceRowsPerPage
+	end := min(start+mt5ReduceRowsPerPage, len(pos))
+	for i := start; i < end; i++ {
+		p := pos[i]
+		idx := i + 1
+		side, sideCol := lang.T("多"), k.up
+		if p.Side == mt5trade.Sell {
+			side, sideCol = lang.T("空"), k.down
+		}
+		gain := p.Profit + p.Swap
+		row := ui.Row(c.Key(fmt.Sprintf("mt5-reduce-row-%d", p.Ticket))).FillWidth().Gap(4).
+			Height(30).AlignItems(ui.Center).Padding(0, 4).Radius(4).
+			Label(lang.F("#%d %s %s", p.Ticket, side, mt5Num(p.Volume)))
+		if row.Hovered() {
+			row.Background(k.hover)
+		}
+		row.Children(func() {
+			mt5ReduceCell(c, fmt.Sprintf("%d", idx), 18, 11, 400, t.TextMuted)
+			mt5ReduceCell(c, side, 24, 11, 600, sideCol)
+			mt5ReduceCell(c, fmt.Sprintf("%d", p.Ticket), 70, 11, 400, t.Text)
+			mt5ReduceCell(c, mt5Num(p.Volume), 40, 11, 400, t.Text)
+			mt5ReduceCell(c, mt5SignedMoney(gain, s.Account.Currency), 58, 11, 400, k.move(gain))
+
+			// The source says who opened it, and nothing more: every
+			// position of the market can be acted on whatever opened it.
+			srcCol := t.Text
+			if mt5OwnerOf(p.Magic) == mt5OwnerOwn {
+				srcCol = k.upInk
+			}
+			mt5ReduceCell(c, mt5SourceText(p.Magic), 50, 11, 400, srcCol)
+
+			// 画线区：减仓线、全平线。One press puts a line in the
+			// pointer's hand on the chart; the next press on the chart
+			// stands it where it is, and from then on it is watched.
+			drawing := r.Carry != nil && r.Carry.Ticket == p.Ticket
+			a.mt5ReduceButton(c, t, k, fmt.Sprintf("mt5-reduce-line-%d", p.Ticket), lang.T("减仓"),
+				lang.T("在图上画一条减仓线：价格到线时按上面的手数或百分比减仓；点一下画线，再点一下图表落定"),
+				k.amber, k.amber, 22, !drawing, drawing, func() {
+					ticket := p.Ticket
+					a.afterBuild(func() { a.mt5ReduceLineStart(ticket, false) })
+				})
+			a.mt5ReduceButton(c, t, k, fmt.Sprintf("mt5-reduce-stop-%d", p.Ticket), lang.T("全平"),
+				lang.T("在图上画一条全平线：价格到线时平掉整笔，并把这个价格交给服务器当止损/止盈；点一下画线，再点一下图表落定"),
+				k.accent, k.accent, 22, !drawing, drawing, func() {
+					ticket := p.Ticket
+					a.afterBuild(func() { a.mt5ReduceLineStart(ticket, true) })
+				})
+
+			// 手动区：手减、反手，两段式确认。
+			reduceArmed := r.Armed == "reduce" && r.ArmedTicket == p.Ticket
+			reduceLabel := lang.T("手减")
+			if reduceArmed {
+				reduceLabel = lang.T("确认?")
+			}
+			rb := a.mt5ReduceButton(c, t, k, fmt.Sprintf("mt5-reduce-manual-%d", p.Ticket),
+				reduceLabel, lang.T("立刻按上面的手数或百分比减仓；点一下确认，再点一下执行"),
+				k.accent, k.accent, 22, true, reduceArmed, func() {
+					a.afterBuild(func() { a.mt5ReduceArm("reduce", p) })
+				})
+			if reduceArmed && !rb.Hovered() {
+				// The armed button is armed only while the pointer is on
+				// it: walking away is how a trader says "not that one".
+				a.afterBuild(a.mt5ReduceDisarm)
+			}
+			revArmed := r.Armed == "reverse" && r.ArmedTicket == p.Ticket
+			revLabel := lang.T("反手")
+			if revArmed {
+				revLabel = lang.T("确认?")
+			}
+			vb := a.mt5ReduceButton(c, t, k, fmt.Sprintf("mt5-reduce-rev-%d", p.Ticket),
+				revLabel, lang.T("平掉这一笔，再反向开同样手数；点一下确认，再点一下执行"),
+				k.down, k.downInk, 22, true, revArmed, func() {
+					a.afterBuild(func() { a.mt5ReduceArm("reverse", p) })
+				})
+			if revArmed && !vb.Hovered() {
+				a.afterBuild(a.mt5ReduceDisarm)
+			}
+		})
+		// The lines this position carries, under its row: what each would
+		// close and at what price, with the two things that can be done to
+		// it — make it wait for a bar to close, and take it away.
+		a.mt5ReduceChips(c, t, k, p.Ticket)
+	}
+}
+
+// mt5ReduceChips is the band of lines under a position's row. A line that
+// has been taken off the chart by its tag leaves here too; a line that is
+// dead says why it will not fire rather than sitting there looking armed.
+func (a *application) mt5ReduceChips(c *ui.Context, t *ui.Theme, k palette, ticket int64) {
+	s := a.mt5View()
+	r := &s.Reduce
+	lines := []mt5ReduceLine{}
+	for _, l := range r.Lines {
+		if l.Ticket == ticket {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+	ui.Row(c.Key(fmt.Sprintf("mt5-reduce-chips-%d", ticket))).FillWidth().Gap(4).AlignItems(ui.Center).
+		Padding(0, 4).Children(func() {
+		mt5ReduceCell(c, "", 18, 11, 400, t.TextMuted)
+		for _, l := range lines {
+			line := l
+			col := k.amber
+			if line.IsStop {
+				col = k.accent
+			}
+			text := lang.F("%s %s @ %s", mt5ReduceLineName(line), mt5ReduceLineSize(line),
+				mt5PriceText(line.Price, s.Spec.Digits))
+			if line.Dead != "" {
+				text += lang.T("（不会触发）")
+			} else if line.Armed {
+				text += lang.F("（已确认，等 %s）", mt5PriceText(line.Extreme, s.Spec.Digits))
+			}
+			a.mt5ReduceButton(c, t, k, line.Key+"-chip", text,
+				lang.T("在图上点这条线可以移动它；下面两个按钮是让它等收盘，和取消"),
+				col, t.Text, 20, true, false, func() {})
+			on := line.OnClose
+			waitCol, icon := t.TextMuted, closeIcon
+			if on {
+				waitCol, icon = col, checkIcon
+			}
+			w := ui.ButtonBase(c.Key(line.Key+"-wait")).Height(20).PaddingX(5).Shrink(0).Center().Radius(4).
+				Cursor(ui.CursorPointer).Label(lang.T("收盘后平")).Border(1, waitCol.Alpha(0.45)).
+				Tooltip(lang.T("收盘后平仓：K 线收盘越过这条线才确认，之后触及该 K 线的极值即平；关掉则触线即平"))
+			if w.Hovered() {
+				w.Background(k.hover)
+			}
+			if w.Children(func() {
+				fixedText(c, ui.Span{Text: lang.T("收盘"), Size: 10.5, Weight: 600, Color: waitCol})
+				ui.Icon(c, icon).Size(10.5, 10.5).TextColor(waitCol)
+			}).Clicked() {
+				key := line.Key
+				a.afterBuild(func() { a.mt5ReduceLineToggleClose(key) })
+			}
+			no := ui.ButtonBase(c.Key(line.Key+"-cancel")).Height(20).PaddingX(5).Shrink(0).Center().Radius(4).
+				Cursor(ui.CursorPointer).Label(lang.T("取消这条线")).Border(1, k.line).
+				Tooltip(lang.T("取消这条线：不再监控；全平线还会把服务器上的止损止盈恢复原值"))
+			if no.Hovered() {
+				no.Background(k.hover)
+			}
+			if no.Children(func() {
+				fixedText(c, ui.Span{Text: lang.T("取消"), Size: 10.5, Weight: 600, Color: t.Text})
+			}).Clicked() {
+				key := line.Key
+				a.afterBuild(func() { a.mt5ReduceLineCancel(key) })
+			}
+		}
+	})
+}
+
+// mt5ReduceFooter is the account's own limit, the pages, and the way to take
+// every line off the chart at once.
+func (a *application) mt5ReduceFooter(c *ui.Context, t *ui.Theme, k palette, pos []mt5trade.Position) {
+	s := a.mt5View()
+	r := &s.Reduce
+	pages := max(1, (len(pos)+mt5ReduceRowsPerPage-1)/mt5ReduceRowsPerPage)
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		// The lines are watched whether or not this panel is open, so the
+		// panel says so — and says why when the watch could not read a market.
+		if len(r.Lines) > 0 {
+			text, ink := lang.F("后台监控中：%d 条线", len(r.Lines)), t.TextMuted
+			if r.watchErr != "" {
+				text, ink = lang.F("后台监控中断：%s", r.watchErr), k.down
+			}
+			ui.Text(c, text).FontSize(10.5).FontFeatures("tnum").TextColor(ink).Shrink(0).SingleLine().
+				Tooltip(lang.T("线在后台监控：面板关着、图表切到别的品种时也照常触发"))
+		}
+		ui.Box(c).Grow(1)
+		if s.Account.FIFO {
+			ui.Text(c, lang.T("按最老持仓先平的账户：只能全平")).FontSize(10.5).TextColor(k.down).
+				Shrink(0).SingleLine().Tooltip(lang.T("服务器自己挑最老的那笔平掉，所以不能指定某一笔部分平仓"))
+		}
+		a.mt5ReduceButton(c, t, k, "mt5-reduce-prev", "<", lang.T("上一页"), k.line, t.Text, 22,
+			r.Page > 0, false, func() {
+				a.afterBuild(func() {
+					a.mt5ReduceTouch()
+					r.Page--
+				})
+			})
+		ui.Text(c, lang.F("%d / %d", r.Page+1, pages)).FontSize(11).FontFeatures("tnum").
+			TextColor(t.TextMuted).Shrink(0).SingleLine()
+		a.mt5ReduceButton(c, t, k, "mt5-reduce-next", ">", lang.T("下一页"), k.line, t.Text, 22,
+			r.Page < pages-1, false, func() {
+				a.afterBuild(func() {
+					a.mt5ReduceTouch()
+					r.Page++
+				})
+			})
+		a.mt5ReduceButton(c, t, k, "mt5-reduce-clear", lang.T("清空线"),
+			lang.T("取消全部减仓线和全平线；全平线交给服务器的止损止盈会恢复原值"),
+			k.line, t.Text, 22, len(r.Lines) > 0, false, func() {
+				a.afterBuild(a.mt5ReduceLinesClear)
+			})
+	})
+}

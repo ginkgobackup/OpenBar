@@ -217,5 +217,8 @@ func (a *application) mt5FollowRead(ctx context.Context, r mt5Reader, symbol, te
 	rctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	rd := readMT5(rctx, r, symbol)
-	a.post(func() { a.mt5ApplyRead(term, gen, seq, true, rd) })
+	a.post(func() {
+		a.mt5ApplyRead(term, gen, seq, true, rd)
+		a.mt5ReduceTick()
+	})
 }

@@ -134,6 +134,12 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 		lv.Y = max(float32(48), min(yy-a.bounds.Y-11, a.plotH-230))
 	}
 	s.Levels = levels
+	// The stops of the same positions, drawn in the same frame and with the
+	// same map, so a stop is never off its price by a frame.
+	a.drawMT5PosStops(p, plot, y, k)
+	// And the lines that close a position when the price gets there, drawn
+	// in the same frame and with the same map.
+	a.drawMT5ReduceLines(p, plot, y, k)
 }
 
 // mt5EdgeTag paints the price of a line pinned to the chart's edge, right
@@ -264,6 +270,9 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 	priceW := mt5Widest(c, prices, 11, 400)
 
 	used := []float32{}
+	// Where the tags were put, for the ones drawn after these: a stop's tag
+	// steps aside from a position's rather than printing over its buttons.
+	s.TagYs = s.TagYs[:0]
 	for _, tg := range tags {
 		lv, picked := tg.lv, tg.picked
 		y := lv.Y
@@ -275,6 +284,7 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 			}
 		}
 		used = append(used, y)
+		s.TagYs = append(s.TagYs, y)
 		ui.Row(c.Key(lv.Key)).Absolute().Right(axisW+8).Top(y).Gap(4).AlignItems(ui.Center).
 			Padding(3, 6).Radius(4).Background(k.field).Border(1, k.accent.Alpha(0.7)).
 			Label(lang.F("#%d %s %s", picked.Ticket, tg.side, mt5Num(picked.Volume))).Children(func() {
@@ -284,7 +294,7 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 				TextColor(t.Text).Shrink(0).SingleLine()
 			mt5SteadyText(c, tg.gain, gainW, 11, 400, k.move(picked.Profit))
 			mt5SteadyText(c, tg.prices, priceW, 11, 400, t.TextMuted).Tooltip(tg.why)
-			a.mt5StopsButton(c, t, k, fmt.Sprintf("mt5-level-stops-%d", picked.Ticket), picked, 22)
+			a.mt5StopLineButtons(c, t, k, picked, 22)
 			b := ui.ButtonBase(c.Key(fmt.Sprintf("mt5-level-close-%d", picked.Ticket))).Height(22).PaddingX(7).
 				Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).
 				Label(lang.F("平仓 #%d", picked.Ticket)).Border(1, k.line).Disabled(!a.mt5CanWrite())
@@ -305,4 +315,7 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 			}
 		})
 	}
+	// The stops of the same positions, which are carried on the chart rather
+	// than typed into the dialog.
+	a.mt5PosStopsOverlay(c, t, k)
 }

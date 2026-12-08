@@ -1,0 +1,747 @@
+package main
+
+import (
+	"errors"
+	"math"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/mt5trade"
+)
+
+// 画线下单, as the old toolbar's panel had it: one button on the MT5 bar puts
+// a stop line and a target line either side of the price on the chart, and
+// the order they stand for is sent at market. Which way it goes is not typed
+// anywhere — it follows from where the stop sits: a stop under the price is a
+// long, a stop over it is a short. A trader thinks in "how much can I lose
+// from here", and the side is the answer to that question, not an input.
+//
+// The lines are the panel's, not a drawing's: they are not saved with the
+// chart, they live as long as the order they stand for, and they go when it
+// is sent. The size is still the panel's own — by its mode — so one number is
+// not kept in two places.
+//
+// The chart is drawn in the bid, and the server does not trade in the bid
+// alone: a buy fills at the ask, and a short's stop and target are reached by
+// the ask. A line drawn on the chart would then be crossed a spread later
+// than the server acts on it, so a short's stop and target carry the spread,
+// as the old toolbar's did, and the confirmation says so.
+
+// What the pointer has taken hold of.
+const (
+	mt5LineDragNone = iota
+	mt5LineDragSL
+	mt5LineDragTP
+)
+
+// Where the two lines are first put: the stop a share of what the chart shows
+// away from the price, the target twice as far, so that both are in sight and
+// the pair reads as a trade before anything is dragged.
+const (
+	mt5LineStartSpan = 0.12
+	mt5LineStartRR   = 2.0
+)
+
+// mt5LineOrder is the pair of lines standing for the next order: the stop and
+// the target as they are drawn, and where the last frame put them, which is
+// what the tags are laid out over.
+type mt5LineOrder struct {
+	SL, TP float64
+	Drag   int
+
+	// Symbol is the market the lines were drawn for: they stand for one
+	// order in one market, so they go when the chart is another one.
+	Symbol string
+
+	// Placing is the pair still following the pointer: from the press that
+	// put them on the chart until a click on the chart stands them where
+	// they are. Until then they are not yet the trader's, and a press is
+	// the chart's to not act on.
+	Placing bool
+
+	// Ratio is how far the target stands from the entry against the stop.
+	// It is kept while the pair follows the pointer, so moving the stop
+	// carries the target along and the trade keeps the shape it was drawn
+	// with rather than stretching.
+	Ratio float64
+
+	// NoTP is the target switched off: the line is not drawn, cannot be
+	// dragged, and the order goes out with a stop and nothing else. Some
+	// trades are run to a stop and closed by hand, and a target the trader
+	// does not want must not be sent because a line happened to be there.
+	NoTP bool
+
+	SLY, TPY, EY       float32
+	SLOff, TPOff, EOff int
+}
+
+// mt5LineSideOf is the side the stop asks for: a stop under the price is a
+// long, a stop over it is a short, and a stop at the price is neither. False
+// where there is no quote to measure against.
+func mt5LineSideOf(sp mt5trade.Spec, sl float64) (mt5trade.Side, bool) {
+	if sl <= 0 || sp.Bid <= 0 {
+		return "", false
+	}
+	if sl < sp.Bid {
+		return mt5trade.Buy, true
+	}
+	if sl > sp.Bid {
+		return mt5trade.Sell, true
+	}
+	return "", false
+}
+
+// mt5LineEntry is the price the order fills at: the ask for a long, the bid
+// for a short.
+func mt5LineEntry(sp mt5trade.Spec, side mt5trade.Side) float64 {
+	return mt5OrderRef(sp, side, 0)
+}
+
+// mt5LineFix puts the target back on the side the trade needs after a drag.
+// Dragging the stop across the price turns the order over, and the target
+// left where it was would then stand on the losing side; it is mirrored
+// across the entry, at the same distance, so that the pair stays a trade and
+// the trader does not have to redraw the other line to make it one.
+func mt5LineFix(sp mt5trade.Spec, sl, tp float64) (float64, float64) {
+	side, ok := mt5LineSideOf(sp, sl)
+	if !ok || tp <= 0 {
+		return sl, tp
+	}
+	entry := mt5LineEntry(sp, side)
+	dir := direction(side)
+	if (tp-entry)*dir > 0 {
+		return sl, tp
+	}
+	dist := math.Abs(tp - entry)
+	if dist <= 0 {
+		return sl, tp // nothing to mirror: the checks refuse it, and say why
+	}
+	return sl, mt5LinePrice(sp, entry+dir*dist)
+}
+
+// mt5LineStart is where the pair is first put: either side of the price, at a
+// distance the chart can show. A market's own minimum stop distance is
+// honoured, so the lines do not start somewhere the server would refuse.
+func mt5LineStart(sp mt5trade.Spec, span float64) (float64, float64, bool) {
+	if sp.Bid <= 0 || span <= 0 {
+		return 0, 0, false
+	}
+	dist := span * mt5LineStartSpan
+	if least := sp.Points(sp.StopsLevel) * 2; least > dist {
+		dist = least
+	}
+	sl := mt5LinePrice(sp, sp.Bid-dist)
+	tp := mt5LinePrice(sp, sp.Bid+dist*mt5LineStartRR)
+	if sl <= 0 || tp <= 0 || sl >= sp.Bid {
+		return 0, 0, false
+	}
+	return sl, tp, true
+}
+
+// mt5LineSpan is what the chart shows from top to bottom, in price: the
+// distance the lines are first spread over. It falls back to a share of the
+// price where no frame has laid the chart out yet.
+func (a *application) mt5LineSpan(bid float64) float64 {
+	if a.mapReady() {
+		m := a.mapper()
+		if d := math.Abs(m.sc.at(0, m.ax) - m.sc.at(m.h, m.ax)); d > 0 {
+			return d
+		}
+	}
+	return bid * 0.01
+}
+
+// mt5LineFollow carries the pair to a stop the pointer put at sl, keeping the
+// shape the pair was drawn with: the target stands as far from the entry as
+// the stop does, times the ratio. The market's own minimum stop distance is
+// honoured for the target too, so following the pointer cannot leave the pair
+// somewhere the server would refuse. Where the stop sits on the price there is
+// no side to mirror to, and the target is left as it was for the checks to
+// refuse with a reason.
+func mt5LineFollow(sp mt5trade.Spec, sl, ratio, tp float64) (float64, float64) {
+	side, ok := mt5LineSideOf(sp, sl)
+	if !ok || ratio <= 0 {
+		return sl, tp
+	}
+	entry := mt5LineEntry(sp, side)
+	dist := math.Abs(entry-sl) * ratio
+	if least := sp.Points(sp.StopsLevel) * 2; least > dist {
+		dist = least
+	}
+	if dist <= 0 {
+		return sl, tp
+	}
+	out := mt5LinePrice(sp, entry+direction(side)*dist)
+	if out <= 0 {
+		return sl, tp
+	}
+	return sl, out
+}
+
+// mt5LineRatio is the shape the pair has: how far the target stands from the
+// entry against the stop. The start ratio where either is missing.
+func mt5LineRatio(sp mt5trade.Spec, sl, tp float64) float64 {
+	side, ok := mt5LineSideOf(sp, sl)
+	if !ok {
+		return mt5LineStartRR
+	}
+	entry := mt5LineEntry(sp, side)
+	stop := math.Abs(entry - sl)
+	if stop <= 0 {
+		return mt5LineStartRR
+	}
+	r := math.Abs(tp-entry) / stop
+	if r <= 0 || math.IsNaN(r) || math.IsInf(r, 0) {
+		return mt5LineStartRR
+	}
+	return r
+}
+
+// toggleMT5LineOrder puts the two lines either side of the price, or takes
+// them away again. Nothing is saved: they stand for the next order only.
+// Fresh lines follow the pointer until a click on the chart stands them.
+func (a *application) toggleMT5LineOrder() {
+	s := a.mt5View()
+	if s.Line != nil {
+		s.Line = nil
+		return
+	}
+	if !a.mt5ChartVisible() {
+		s.Message = lang.T("MT5 下单只能在 MetaTrader 5 的品种图上")
+		return
+	}
+	sl, tp, ok := mt5LineStart(s.Spec, a.mt5LineSpan(s.Spec.Bid))
+	if !ok {
+		s.Message = lang.T("还没有行情报价，无法画线")
+		return
+	}
+	code, _ := mt5SymbolOf(a.symbol)
+	s.Line = &mt5LineOrder{
+		SL: sl, TP: tp, Symbol: code,
+		Placing: true, Ratio: mt5LineRatio(s.Spec, sl, tp),
+	}
+	s.Message = ""
+}
+
+// mt5LineSetTP switches the target on or off. Off, the order carries a stop
+// only; on again, the target comes back where the pair's own shape puts it,
+// so it is never handed back on the losing side of the stop that was drawn.
+func (a *application) mt5LineSetTP(on bool) {
+	s := a.mt5View()
+	if s.Line == nil || s.Line.NoTP == !on {
+		return
+	}
+	s.Line.NoTP = !on
+	if on {
+		ratio := s.Line.Ratio
+		if ratio <= 0 {
+			ratio = mt5LineStartRR
+		}
+		s.Line.SL, s.Line.TP = mt5LineFollow(s.Spec, s.Line.SL, ratio, s.Line.TP)
+	}
+}
+
+// mt5LineStale says the lines are not there to be used, and drops them where
+// they are: they stand for one order in one market on one panel, so a chart
+// switched to another market, or a panel shut, leaves nothing for them to
+// mean.
+func (a *application) mt5LineStale() bool {
+	s := a.mt5View()
+	if s.Line == nil {
+		return true
+	}
+	code, ok := mt5SymbolOf(a.symbol)
+	if !ok || code != s.Line.Symbol || !s.On {
+		s.Line = nil
+		return true
+	}
+	return false
+}
+
+// mt5LineOrderNote says, in the confirmation, that a short's stops were moved
+// to the side of the quote the server acts on. "" for a long, whose stops are
+// reached by the bid the chart draws, and where the spread is nil.
+func mt5LineOrderNote(sp mt5trade.Spec, side mt5trade.Side) string {
+	if side != mt5trade.Sell || mt5LineSpread(sp) <= 0 {
+		return ""
+	}
+	return lang.T("图表按买价画：卖出的止损止盈已加上点差，K 线触线即成交")
+}
+
+// mt5LineOrderRequest is the order the lines stand for: at market, on the
+// side the stop asks for, with the stops the lines carry and the size the
+// panel's mode works out. It reads the panel and the chart and sends nothing.
+func (a *application) mt5LineOrderRequest() (mt5trade.Request, error) {
+	s := a.mt5View()
+	if s.Line == nil {
+		return mt5trade.Request{}, errors.New(lang.T("还没有画线：先点「画线下单」"))
+	}
+	symbol, ok := mt5SymbolOf(a.symbol)
+	if !ok {
+		return mt5trade.Request{}, errors.New(lang.T("MT5 下单只能在 MetaTrader 5 的品种图上"))
+	}
+	side, ok := mt5LineSideOf(s.Spec, s.Line.SL)
+	if !ok {
+		return mt5trade.Request{}, errors.New(lang.T("止损线要拖到现价的上方或下方"))
+	}
+	if err := mt5LineMarketRefused(s.Spec, side); err != nil {
+		return mt5trade.Request{}, err
+	}
+	// A short's stop and target are reached by the ask, so they carry the
+	// spread; a long's are reached by the bid, which is what the chart draws.
+	tp := s.Line.TP
+	if s.Line.NoTP {
+		tp = 0 // the target is switched off: the order carries a stop only
+	}
+	_, sl, tp := mt5LinePrices(s.Spec, side, 0, s.Line.SL, tp)
+	sl, tp = mt5LinePrice(s.Spec, sl), mt5LinePrice(s.Spec, tp)
+	req := mt5trade.Request{
+		Symbol: symbol, Side: side, Kind: mt5trade.Market,
+		SL: sl, TP: tp, Comment: "openbar-line", Magic: mt5Magic,
+	}
+	vol, err := a.mt5SizeFor(side, 0, sl)
+	if err != nil {
+		return mt5trade.Request{}, err
+	}
+	req.Volume = vol
+	if err := mt5StopsSide(side, mt5OrderRef(s.Spec, side, 0), sl, tp); err != nil {
+		return mt5trade.Request{}, err
+	}
+	if err := mt5CheckStops(s.Spec, side, 0, sl, tp); err != nil {
+		return mt5trade.Request{}, err
+	}
+	return req, nil
+}
+
+// reviewMT5LineOrder opens the confirmation for the order the lines stand
+// for. With Confirm off it goes straight to send, through the same checks.
+func (a *application) reviewMT5LineOrder() {
+	s := a.mt5View()
+	if !a.mt5CanWrite() {
+		return
+	}
+	req, err := a.mt5LineOrderRequest()
+	if err != nil {
+		s.Message = mt5ErrorText(err)
+		return
+	}
+	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec, Note: mt5LineOrderNote(s.Spec, req.Side)}
+	s.StopsFor = nil
+	if !s.Confirm {
+		a.confirmMT5Trade()
+	}
+}
+
+// mt5LineButton is the panel's own way into the lines: one press puts the
+// stop and the target either side of the price, another takes them away. It
+// stands where the typed stops used to, since a stop drawn on the chart says
+// what a stop typed in a box could not — which way the trade goes.
+func (a *application) mt5LineButton(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	on := s.Line != nil
+	label := lang.T("画线下单")
+	if on {
+		label = lang.T("取消画线")
+	}
+	col := t.Text
+	b := ui.ButtonBase(c.Key("mt5-line")).Height(28).PaddingX(9).Shrink(0).Center().Radius(6).
+		Cursor(ui.CursorPointer).Label(label).
+		Tooltip(lang.T("在现价上下各画一条线并跟随鼠标，点一下图表落定：止损线在现价下方是买多，在上方是卖空；落定后点一下止损线或止盈线可以再移动，再点一下放下，然后按市价下单"))
+	switch {
+	case on:
+		b.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
+		col = k.accent
+	case b.Hovered():
+		b.Background(k.hover).Border(1, k.line)
+	default:
+		b.Background(k.bg.Alpha(0.5)).Border(1, k.line)
+	}
+	if b.Children(func() {
+		fixedText(c, ui.Span{Text: label, Size: 12.5, Weight: 600, Color: col, Features: "tnum"})
+	}).Clicked() {
+		a.afterBuild(a.toggleMT5LineOrder)
+	}
+}
+
+// mt5LineSendButton is the panel's send for the drawn order: one button,
+// since the side is the stop's and not a thing to press twice.
+func (a *application) mt5LineSendButton(c *ui.Context, t *ui.Theme, k palette, padX float32) {
+	s := a.mt5View()
+	if s.Line == nil {
+		return
+	}
+	req, err := a.mt5LineOrderRequest()
+	blocked := a.mt5WriteBlocked()
+	side, sided := mt5LineSideOf(s.Spec, s.Line.SL)
+	label, tip, ready := lang.T("按画线下单"), "", blocked == "" && err == nil
+	tint, ink := k.accent, k.accent
+	if sided {
+		sideText := lang.T("买入")
+		tint, ink = k.up, k.upInk
+		if side == mt5trade.Sell {
+			sideText, tint, ink = lang.T("卖出"), k.down, k.downInk
+		}
+		label = sideText + " " + mt5Num(req.Volume)
+		if err == nil {
+			tip = lang.F("%s %s 手，市价，%s", sideText, mt5Num(req.Volume), mt5LineStopsText(s.Spec, req))
+		}
+	}
+	switch {
+	case blocked != "":
+		tip = blocked
+	case err != nil:
+		tip = mt5ErrorText(err)
+	}
+	if s.Line.Placing {
+		ready, tip = false, lang.T("先在图表上点击一下，把两条线落定")
+	}
+	if s.Line.Drag != mt5LineDragNone {
+		// A line still carried is not the price the trader means yet.
+		ready, tip = false, lang.T("先点一下图表，把这条线放下")
+	}
+	b := ui.ButtonBase(c.Key("mt5-line-send-bar")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
+		Cursor(ui.CursorPointer).Label(label).Border(1, tint.Alpha(0.45)).Disabled(!ready)
+	if tip != "" {
+		b.Tooltip(tip)
+	}
+	bg := tint.Alpha(0.16)
+	if b.Hovered() {
+		bg = tint.Alpha(0.28)
+	}
+	b.Background(bg)
+	if b.Children(func() {
+		fixedText(c, ui.Span{Text: label, Size: 12.5, Weight: 600, Color: ink, Features: "tnum"})
+	}).Clicked() {
+		a.afterBuild(a.reviewMT5LineOrder)
+	}
+}
+
+// mt5LineInput takes the pointer for the two lines, before the drawings and
+// before the chart pans. A press within reach of a line takes it, and from
+// then on it follows the pointer with no button held, until the next press
+// puts it down — so a trader can let go of the mouse and read the numbers
+// while the line moves. While the pair is still being placed it follows the
+// pointer as a pair, and a press stands it where it is. It reports whether it
+// took the event.
+func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
+	// The lines that close a position are the pointer's first while one is
+	// in its hand; a position's own stops come next, and the pair drawn for
+	// the next order last.
+	if a.mt5ReduceLineInput(ev, inPlot) {
+		return true
+	}
+	// A position's own stops are the pointer's first: they belong to
+	// something already held, and a line drawn for the next order is not
+	// placed over them.
+	if a.mt5PosStopInput(ev, inPlot) {
+		return true
+	}
+	s := a.mt5View()
+	if a.mt5LineStale() || !a.mt5ChartVisible() || !a.mapReady() {
+		return false
+	}
+	m := a.mapper()
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		if ev.Button != 0 || !inPlot {
+			return false
+		}
+		if s.Line.Placing {
+			// The pair has been following the pointer; a press stands it
+			// where it is. The press is taken so that the chart does not
+			// also start a pan or drop a drawing under it.
+			s.Line.Placing = false
+			return true
+		}
+		if s.Line.Drag != mt5LineDragNone {
+			// A line being carried is put down by the next press, and
+			// that press is the lines' own: nothing else acts under it.
+			s.Line.Drag = mt5LineDragNone
+			return true
+		}
+		for _, l := range []struct {
+			which int
+			price float64
+		}{{mt5LineDragSL, s.Line.SL}, {mt5LineDragTP, s.Line.TP}} {
+			if l.which == mt5LineDragTP && s.Line.NoTP {
+				continue // a target switched off is not drawn and not grabbed
+			}
+			// A line whose price has left the pane is drawn pinned to the
+			// edge it left by, and it is grabbed where it is drawn.
+			yy := max(float32(0), min(m.y(l.price), a.plotH))
+			if math.Abs(float64(yy-ev.Y)) <= hitTolerance {
+				s.Line.Drag = l.which
+				return true
+			}
+		}
+		return false
+	case ui.InputPointerMove:
+		if s.Line.Placing {
+			if !inPlot {
+				return false
+			}
+			price := mt5LinePrice(s.Spec, m.sc.at(ev.Y, m.ax))
+			if price <= 0 {
+				return false
+			}
+			s.Line.SL, s.Line.TP = mt5LineFollow(s.Spec, price, s.Line.Ratio, s.Line.TP)
+			// Not taken: the crosshair still follows the pointer, and the
+			// chart has nothing to pan while no button is down.
+			return false
+		}
+		if s.Line.Drag == mt5LineDragNone {
+			return false
+		}
+		// A carried line stays under the pointer whatever the buttons are
+		// doing, and the pointer is held inside the pane so the line can
+		// never be carried off the chart and lost.
+		yy := max(float32(0), min(ev.Y, a.plotH))
+		price := mt5LinePrice(s.Spec, m.sc.at(yy, m.ax))
+		if price <= 0 {
+			return true
+		}
+		if s.Line.Drag == mt5LineDragSL {
+			s.Line.SL = price
+			s.Line.Ratio = mt5LineRatio(s.Spec, s.Line.SL, s.Line.TP)
+		} else {
+			s.Line.TP = price
+			s.Line.Ratio = mt5LineRatio(s.Spec, s.Line.SL, s.Line.TP)
+		}
+		s.Line.SL, s.Line.TP = mt5LineFix(s.Spec, s.Line.SL, s.Line.TP)
+		return true
+	case ui.InputPointerUp:
+		if s.Line.Drag == mt5LineDragNone {
+			return false
+		}
+		// The press that took the line is over, and the line stays with
+		// the pointer until the next press puts it down.
+		return true
+	}
+	return false
+}
+
+// drawMT5LineOrder paints the two lines across the plot, in the very frame
+// and with the very price->pixel map the candles are drawn with, so zooming
+// or panning can never pull a line off its price. A line whose price has left
+// the pane is pinned to the edge it left by, so that it can still be found
+// and dragged back.
+func (a *application) drawMT5LineOrder(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
+	s := a.mt5View()
+	if a.mt5LineStale() || !a.mt5ChartVisible() {
+		return
+	}
+	for _, l := range []struct {
+		price float64
+		col   ui.Color
+		yy    *float32
+		off   *int
+	}{
+		{s.Line.SL, k.down, &s.Line.SLY, &s.Line.SLOff},
+		{s.Line.TP, k.up, &s.Line.TPY, &s.Line.TPOff},
+		{s.Spec.Bid, k.accent, &s.Line.EY, &s.Line.EOff},
+	} {
+		if l.yy == &s.Line.TPY && s.Line.NoTP {
+			continue // a target switched off is not drawn at all
+		}
+		yy := y(l.price)
+		if math.IsNaN(float64(yy)) || math.IsInf(float64(yy), 0) {
+			continue
+		}
+		off := 0
+		switch {
+		case yy < plot.Y:
+			off, yy = -1, plot.Y+2
+		case yy > plot.Y+plot.H:
+			off, yy = 1, plot.Y+plot.H-2
+		}
+		pattern := "dashed"
+		if l.price == s.Spec.Bid {
+			pattern = "dotted" // the price the order fills at is not a line to drag
+		}
+		dash(p, plot.X, yy, plot.X+plot.W, yy, 1, l.col, pattern)
+		*l.yy = max(float32(48), min(yy-a.bounds.Y-11, a.plotH-230))
+		*l.off = off
+	}
+}
+
+// mt5LineOrderOverlay is what each line says and what can be done with it:
+// the stop with what it would lose, the target with what it would make and
+// the ratio between them, and the order itself — on the side the stop asks
+// for, in the lots the panel's mode works out.
+func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	if a.mt5LineStale() || !a.mt5ChartVisible() {
+		return
+	}
+	side, sided := mt5LineSideOf(s.Spec, s.Line.SL)
+	req, err := a.mt5LineOrderRequest()
+	blocked := a.mt5WriteBlocked()
+
+	slText := lang.F("止损 %s", mt5PriceText(s.Line.SL, s.Spec.Digits))
+	tpText := lang.F("止盈 %s", mt5PriceText(s.Line.TP, s.Spec.Digits))
+	riskText, gainText, rrText := "", "", ""
+	if err == nil {
+		worth := mt5TickWorth(s.Spec)
+		entry := mt5LineEntry(s.Spec, side)
+		if worth > 0 && entry > 0 {
+			risk := req.Volume * math.Abs(entry-req.SL) * worth
+			riskText = mt5SignedMoney(-risk, s.Account.Currency)
+			// A target switched off makes nothing, and there is no ratio
+			// to speak of: the tag says the stop alone.
+			if !s.Line.NoTP {
+				gain := req.Volume * math.Abs(req.TP-entry) * worth
+				gainText = mt5SignedMoney(gain, s.Account.Currency)
+				if risk > 0 {
+					rrText = lang.F("盈亏比 1:%s", mt5Num2(gain/risk))
+				}
+			}
+		}
+	}
+
+	// The tags keep clear of one another: a stop and a target a few points
+	// apart would otherwise print over each other.
+	used := []float32{}
+	place := func(y float32) float32 {
+		for _, previous := range used {
+			if math.Abs(float64(y-previous)) < 25 {
+				y = previous + 26
+			}
+		}
+		used = append(used, y)
+		return y
+	}
+	tag := func(key string, y float32, col ui.Color, tip string, texts ...string) {
+		// The tags sit on the lines they name, so they let the pointer
+		// through: a press on a tag is a press on the line under it, and a
+		// line nobody can take hold of is a line that cannot be moved.
+		ui.Row(c.Key(key)).Absolute().Right(axisW+8).Top(place(y)).Gap(6).AlignItems(ui.Center).
+			Padding(3, 6).Radius(4).Background(k.field).Border(1, col.Alpha(0.7)).
+			IgnoreInput(true).Label(tip).Children(func() {
+			for i, text := range texts {
+				if text == "" {
+					continue
+				}
+				ink := t.Text
+				if i > 0 {
+					ink = col
+				}
+				fixedText(c, ui.Span{Text: text, Size: 11, Weight: 400, Color: ink, Features: "tnum"})
+			}
+		})
+	}
+	tag("mt5-line-sl", s.Line.SLY, k.down, lang.T("止损线：点一下跟随鼠标，再点一下放下；在现价下方是买多，在上方是卖空"), slText, riskText)
+	if !s.Line.NoTP {
+		tag("mt5-line-tp", s.Line.TPY, k.up, lang.T("止盈线：点一下跟随鼠标，再点一下放下；要在现价的另一侧"), tpText, gainText, rrText)
+	}
+
+	// The order itself, on the line of the price it fills at.
+	label, tip, ready := lang.T("按画线下单"), "", blocked == "" && err == nil
+	tint, ink := k.accent, k.accent
+	if sided {
+		sideText := lang.T("买入")
+		tint, ink = k.up, k.upInk
+		if side == mt5trade.Sell {
+			sideText, tint, ink = lang.T("卖出"), k.down, k.downInk
+		}
+		label = sideText + " " + mt5Num(req.Volume)
+		if err == nil {
+			tip = lang.F("%s %s 手，市价，%s", sideText, mt5Num(req.Volume), mt5LineStopsText(s.Spec, req))
+		}
+	}
+	switch {
+	case blocked != "":
+		tip = blocked
+	case err != nil:
+		tip = mt5ErrorText(err)
+	}
+	if s.Line.Placing {
+		// Nothing is the trader's until the pair has been stood on the
+		// chart: an order sent from lines still following the pointer
+		// would be sent at whatever the pointer last crossed.
+		ready, tip = false, lang.T("先在图表上点击一下，把两条线落定")
+	}
+	if s.Line.Drag != mt5LineDragNone {
+		ready, tip = false, lang.T("先点一下图表，把这条线放下")
+	}
+	ui.Row(c.Key("mt5-line-order")).Absolute().Right(axisW+8).Top(place(s.Line.EY)).Gap(4).AlignItems(ui.Center).
+		Padding(3, 6).Radius(4).Background(k.field).Border(1, tint.Alpha(0.7)).
+		Label(lang.T("按画线下单")).Children(func() {
+		// While the pair is still following the pointer the row says what
+		// a press does, since nothing is the trader's yet.
+		if s.Line.Placing {
+			fixedText(c, ui.Span{Text: lang.T("移动鼠标定位，点击图表落定"), Size: 11, Weight: 400, Color: t.TextMuted})
+		}
+		if s.Line.Drag != mt5LineDragNone {
+			fixedText(c, ui.Span{Text: lang.T("再点一下图表，把这条线放下"), Size: 11, Weight: 400, Color: t.TextMuted})
+		}
+		b := ui.ButtonBase(c.Key("mt5-line-send")).Height(22).PaddingX(8).Shrink(0).Center().Radius(4).
+			Cursor(ui.CursorPointer).Label(label).Border(1, tint.Alpha(0.45)).Disabled(!ready)
+		if tip != "" {
+			b.Tooltip(tip)
+		}
+		bg := tint.Alpha(0.16)
+		if b.Hovered() {
+			bg = tint.Alpha(0.28)
+		}
+		b.Background(bg)
+		if b.Children(func() {
+			fixedText(c, ui.Span{Text: label, Size: 11, Weight: 600, Color: ink, Features: "tnum"})
+		}).Clicked() {
+			a.afterBuild(a.reviewMT5LineOrder)
+		}
+		a.mt5LineTPSwitch(c, t, k, "mt5-line-tp-switch", 22, 8, 11)
+		no := ui.ButtonBase(c.Key("mt5-line-cancel")).Height(22).PaddingX(8).Shrink(0).Center().Radius(4).
+			Cursor(ui.CursorPointer).Label(lang.T("取消画线")).Border(1, k.line)
+		if no.Hovered() {
+			no.Background(k.hover)
+		}
+		if no.Children(func() {
+			fixedText(c, ui.Span{Text: lang.T("取消画线"), Size: 11, Weight: 600, Color: t.Text})
+		}).Clicked() {
+			a.afterBuild(func() { s.Line = nil })
+		}
+	})
+}
+
+// mt5LineStopsText says what an order carries, for a tooltip: the stop, and
+// the target where one is set. A target switched off is said as such, so a
+// tooltip never shows a price the order will not be sent with.
+func mt5LineStopsText(sp mt5trade.Spec, req mt5trade.Request) string {
+	if req.TP <= 0 {
+		return lang.F("止损 %s，不设止盈", mt5PriceText(req.SL, sp.Digits))
+	}
+	return lang.F("止损 %s，止盈 %s", mt5PriceText(req.SL, sp.Digits), mt5PriceText(req.TP, sp.Digits))
+}
+
+// mt5LineTPSwitch is the target's switch, beside whatever sends the order:
+// on, the target line is drawn and the order carries it; off, the order goes
+// out with a stop alone and the line is gone. It is a switch rather than a
+// delete, so a target drawn and then dropped can be had back where the pair's
+// shape puts it, without drawing the pair again.
+func (a *application) mt5LineTPSwitch(c *ui.Context, t *ui.Theme, k palette, key string, height, padX, size float32) {
+	s := a.mt5View()
+	if s.Line == nil {
+		return
+	}
+	on := !s.Line.NoTP
+	label := lang.T("止盈")
+	tip := lang.T("止盈开关：关掉后只发止损，不设止盈；再打开时止盈回到按盈亏比算的位置")
+	col, icon := k.up, checkIcon
+	if !on {
+		col, icon = t.TextMuted, closeIcon
+	}
+	b := ui.ButtonBase(c.Key(key)).Height(height).PaddingX(padX).Shrink(0).Center().Radius(height/4).
+		Cursor(ui.CursorPointer).Label(label).Tooltip(tip).Border(1, col.Alpha(0.45))
+	if b.Hovered() {
+		b.Background(k.hover)
+	} else if on {
+		b.Background(col.Alpha(0.14))
+	}
+	if b.Children(func() {
+		fixedText(c, ui.Span{Text: label, Size: size, Weight: 600, Color: col})
+		ui.Icon(c, icon).Size(size, size).TextColor(col)
+	}).Clicked() {
+		a.afterBuild(func() { a.mt5LineSetTP(!on) })
+	}
+}

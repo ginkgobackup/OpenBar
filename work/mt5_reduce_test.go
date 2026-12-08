@@ -1,0 +1,282 @@
+package main
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/mt5trade"
+)
+
+// 持仓管理: what can be done to each position, the one size every manual
+// close goes out with, and which positions the panel may act on at all.
+
+// mt5TestReduce gives the panel two positions of the chart's market: one
+// this app opened and one opened by hand, so that both kinds are in the list.
+func mt5TestReduce(t *testing.T) (*application, *ui.Tester, mt5trade.Position, mt5trade.Position) {
+	t.Helper()
+	a, tt := mt5TestOpen(t)
+	tt.Frame()
+	tt.Frame()
+	s := a.mt5View()
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	s.Spec.Point, s.Spec.TickSize, s.Spec.TickValue = 0.01, 0.01, 1
+	own := mt5trade.Position{
+		Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Buy, Volume: 0.44,
+		PriceOpen: mid - 1, PriceNow: mid, SL: mid - 2, TP: mid + 4, Profit: 12.5,
+		Magic: mt5Magic, OpenTime: 1,
+	}
+	manual := mt5trade.Position{
+		Ticket: 776215999, Symbol: "XAUUSD", Side: mt5trade.Sell, Volume: 0.20,
+		PriceOpen: mid + 1, PriceNow: mid, Profit: -3.25, Magic: 0, OpenTime: 2,
+	}
+	s.Positions = []mt5trade.Position{own, manual}
+	a.mt5ReduceOpen(true)
+	tt.Frame()
+	tt.Frame()
+	return a, tt, own, manual
+}
+
+// The size a close takes follows the old toolbar's rules: 100% is the whole
+// position, anything else is cut to the market's step, a size under the
+// minimum is raised to it, and a size that comes to the whole position is a
+// full close. Nought is no close at all.
+func TestMT5ReduceVolumeFollowsTheOldRules(t *testing.T) {
+	sp := mt5trade.Spec{VolumeStep: 0.01, MinVolume: 0.01, MaxVolume: 80}
+	if vol, full, err := mt5ReduceVolume(sp, 0.44, 100, true); err != nil || !full || vol != 0.44 {
+		t.Fatalf("100%% took %v, full=%v, err=%v; want the whole 0.44", vol, full, err)
+	}
+	if vol, full, err := mt5ReduceVolume(sp, 0.44, 50, true); err != nil || full || vol != 0.22 {
+		t.Fatalf("50%% took %v, full=%v, err=%v; want 0.22", vol, full, err)
+	}
+	// 10% of 0.44 is 0.044, cut down to the market's step.
+	if vol, full, err := mt5ReduceVolume(sp, 0.44, 10, true); err != nil || full || vol != 0.04 {
+		t.Fatalf("10%% took %v, full=%v, err=%v; want 0.04", vol, full, err)
+	}
+	// 1% of 0.44 is under the market's minimum: the trader asked for a
+	// close, so the smallest one there is is taken.
+	if vol, full, err := mt5ReduceVolume(sp, 0.44, 1, true); err != nil || full || vol != 0.01 {
+		t.Fatalf("1%% took %v, full=%v, err=%v; want the 0.01 minimum", vol, full, err)
+	}
+	// More than the position holds is the whole of it, not an error.
+	if vol, full, err := mt5ReduceVolume(sp, 0.44, 0.9, false); err != nil || !full || vol != 0.44 {
+		t.Fatalf("0.9 lots of 0.44 took %v, full=%v, err=%v; want the whole position", vol, full, err)
+	}
+	// A size cut to the step leaves no float tail behind.
+	if vol, _, err := mt5ReduceVolume(sp, 0.44, 0.3, false); err != nil || vol != 0.3 {
+		t.Fatalf("0.3 lots took %v, err=%v", vol, err)
+	}
+	if _, _, err := mt5ReduceVolume(sp, 0.44, 0, false); err == nil {
+		t.Fatal("a close of nought was allowed")
+	}
+}
+
+// Every position may be acted on, whoever opened it. The old toolbar was an
+// EA sharing a terminal with other experts and had a takeover scope to keep
+// out of their trades; this app is the only thing talking to the terminal, so
+// a position opened by hand or by another program is as much the trader's to
+// cut as one opened here.
+func TestMT5ReduceTakesEveryPositionOver(t *testing.T) {
+	a, _, _, manual := mt5TestReduce(t)
+	s := a.mt5View()
+	a.mt5ReduceArm("reduce", manual)
+	if s.Reduce.Armed != "reduce" || s.Reduce.ArmedTicket != manual.Ticket {
+		t.Fatalf("a position opened by hand was not armed: %q on #%d", s.Reduce.Armed, s.Reduce.ArmedTicket)
+	}
+	// A position from another program is taken over as well.
+	foreign := mt5trade.Position{Ticket: 776216111, Symbol: "XAUUSD", Side: mt5trade.Buy, Volume: 0.10, Magic: 12345}
+	s.Positions = append(s.Positions, foreign)
+	a.mt5ReduceArm("reduce", foreign)
+	if s.Reduce.ArmedTicket != foreign.Ticket {
+		t.Fatalf("a position from another program was not armed: %q on #%d", s.Reduce.Armed, s.Reduce.ArmedTicket)
+	}
+	// And the source still says who opened each, as a note and not a switch.
+	if mt5SourceText(foreign.Magic) != "#12345" || mt5SourceText(mt5Magic) != lang.T("本工具") {
+		t.Fatalf("the source column reads %q and %q", mt5SourceText(foreign.Magic), mt5SourceText(mt5Magic))
+	}
+}
+
+// What is typed is read in the mode the panel is in unless it says otherwise,
+// so 50 typed without a sign is not silently half the position in lots.
+func TestMT5ReduceParseKeepsTheMode(t *testing.T) {
+	if v, pct, ok := mt5ReduceParse("50", true); !ok || !pct || v != 50 {
+		t.Fatalf("50 in percentage mode gave %v, pct=%v, ok=%v", v, pct, ok)
+	}
+	if v, pct, ok := mt5ReduceParse("50", false); !ok || pct || v != 50 {
+		t.Fatalf("50 in lots mode gave %v, pct=%v, ok=%v", v, pct, ok)
+	}
+	if v, pct, ok := mt5ReduceParse("25%", false); !ok || !pct || v != 25 {
+		t.Fatalf("25%% gave %v, pct=%v, ok=%v", v, pct, ok)
+	}
+	if v, pct, ok := mt5ReduceParse("0.3手", true); !ok || pct || v != 0.3 {
+		t.Fatalf("0.3手 gave %v, pct=%v, ok=%v", v, pct, ok)
+	}
+	// A percentage is kept between 1 and 100, and lots above nought.
+	if v, _, _ := mt5ReduceParse("0.2", true); v != 1 {
+		t.Fatalf("a percentage under 1 became %v", v)
+	}
+	if v, _, _ := mt5ReduceParse("250", true); v != 100 {
+		t.Fatalf("a percentage over 100 became %v", v)
+	}
+	if _, _, ok := mt5ReduceParse("abc", true); ok {
+		t.Fatal("letters were read as a number")
+	}
+}
+
+// − and + move a percentage by five and a lot by the market's own step, and
+// neither goes below what the market or the panel takes.
+func TestMT5ReduceStep(t *testing.T) {
+	sp := mt5trade.Spec{VolumeStep: 0.01, MinVolume: 0.01}
+	if v := mt5ReduceStep(50, true, true, sp); v != 55 {
+		t.Fatalf("a percentage stepped up to %v", v)
+	}
+	if v := mt5ReduceStep(5, true, false, sp); v != 5 {
+		t.Fatalf("a percentage stepped below its floor, to %v", v)
+	}
+	if v := mt5ReduceStep(100, true, true, sp); v != 100 {
+		t.Fatalf("a percentage stepped past 100, to %v", v)
+	}
+	if v := mt5ReduceStep(0.10, false, true, sp); v != 0.11 {
+		t.Fatalf("a lot stepped up to %v", v)
+	}
+	if v := mt5ReduceStep(0.01, false, false, sp); v != 0.01 {
+		t.Fatalf("a lot stepped below the market's minimum, to %v", v)
+	}
+}
+
+// The spread bar reads the quote itself, and says what the spread costs a
+// lot in the account's own money.
+func TestMT5ReduceSpread(t *testing.T) {
+	sp := mt5trade.Spec{Point: 0.01, TickSize: 0.01, TickValue: 1, Bid: 2000.00, Ask: 2000.30}
+	if pts := mt5SpreadPoints(sp); math.Abs(pts-30) > 1e-9 {
+		t.Fatalf("the spread is %v points, want 30", pts)
+	}
+	if cost := mt5SpreadCostPerLot(sp); math.Abs(cost-30) > 1e-9 {
+		t.Fatalf("the spread costs %v a lot, want 30", cost)
+	}
+	// No quote, no figures: a bar that showed nought would look like a
+	// market with no spread.
+	if mt5SpreadPoints(mt5trade.Spec{Point: 0.01}) != 0 || mt5SpreadCostPerLot(mt5trade.Spec{}) != 0 {
+		t.Fatal("a spread was worked out without a quote")
+	}
+}
+
+// The panel lists every position of the market whatever the scope says, and
+// says who opened each: a position nobody may act on still has to be seen.
+func TestMT5ReducePanelListsEveryPosition(t *testing.T) {
+	a, tt, own, manual := mt5TestReduce(t)
+	s := a.mt5View()
+	for _, want := range []string{
+		lang.T("持仓管理"),
+		lang.F("%d", own.Ticket),
+		lang.F("%d", manual.Ticket),
+		mt5SourceText(own.Magic),
+		mt5SourceText(manual.Magic),
+		lang.T("手减"),
+		lang.T("反手"),
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("the panel does not say %q: %v", want, tt.Texts())
+		}
+	}
+	if tt.HasText(lang.T("接管:仅本EA")) || tt.HasText(lang.T("接管:全部")) {
+		t.Fatalf("the panel still offers a takeover scope: %v", tt.Texts())
+	}
+	shot(t, tt, "mt5-reduce-panel")
+	// The list is the chart's market alone.
+	s.Positions = append(s.Positions, mt5trade.Position{Ticket: 5, Symbol: "EURUSD", Volume: 1})
+	if got := a.mt5ReducePositions(); len(got) != 2 {
+		t.Fatalf("%d positions listed, want the two of this market", len(got))
+	}
+}
+
+// The first press arms and the second sends; pressing the other button moves
+// the arm rather than sending anything.
+func TestMT5ReduceArmsBeforeItSends(t *testing.T) {
+	a, _, own, _ := mt5TestReduce(t)
+	s := a.mt5View()
+	a.mt5ReduceArm("reduce", own)
+	if s.Reduce.Armed != "reduce" || s.Reduce.ArmedTicket != own.Ticket {
+		t.Fatalf("the first press left %q on #%d", s.Reduce.Armed, s.Reduce.ArmedTicket)
+	}
+	if s.Writing {
+		t.Fatal("the first press sent something")
+	}
+	a.mt5ReduceArm("reverse", own)
+	if s.Reduce.Armed != "reverse" {
+		t.Fatalf("the second button did not take the arm: %q", s.Reduce.Armed)
+	}
+	if s.Writing {
+		t.Fatal("moving the arm sent something")
+	}
+	a.mt5ReduceDisarm()
+	if s.Reduce.Armed != "" {
+		t.Fatal("the arm was not put back")
+	}
+}
+
+// A panel that had positions and has none closes itself: an empty list left
+// over the chart is a list nobody asked for.
+func TestMT5ReducePanelClosesWhenTheMarketIsFlat(t *testing.T) {
+	a, tt, _, _ := mt5TestReduce(t)
+	s := a.mt5View()
+	if !s.Reduce.Open || !s.Reduce.Had {
+		t.Fatal("the panel did not open on its positions")
+	}
+	s.Positions = nil
+	tt.Frame()
+	tt.Frame()
+	if s.Reduce.Open {
+		t.Fatal("the panel stayed open with no position to show")
+	}
+}
+
+// And a panel nobody has used for a long while goes too.
+func TestMT5ReducePanelClosesWhenItIsIdle(t *testing.T) {
+	a, tt, _, _ := mt5TestReduce(t)
+	s := a.mt5View()
+	s.Reduce.Activity = time.Now().Add(-mt5ReduceIdle - time.Minute)
+	tt.Frame()
+	tt.Frame()
+	if s.Reduce.Open {
+		t.Fatal("an idle panel stayed open over the chart")
+	}
+}
+
+// A typed size is what a close goes out with; the mode's own number is used
+// where nothing is typed.
+func TestMT5ReduceValueIsWhatIsTyped(t *testing.T) {
+	r := mt5ReduceNew()
+	if v, pct, ok := r.mt5ReduceValue(); !ok || !pct || v != 50 {
+		t.Fatalf("a new panel closes %v, pct=%v, ok=%v; want 50%%", v, pct, ok)
+	}
+	r.Input = "0.15手"
+	if v, pct, ok := r.mt5ReduceValue(); !ok || pct || v != 0.15 {
+		t.Fatalf("a typed size gave %v, pct=%v, ok=%v", v, pct, ok)
+	}
+	r.Input = "abc"
+	if _, _, ok := r.mt5ReduceValue(); ok {
+		t.Fatal("letters were taken as a size")
+	}
+}
+
+// The account panel is where the panel is opened from, and it says what is
+// in it: a trader who has never seen it has to be able to find it.
+func TestMT5ReduceIsOpenedFromTheAccountPanel(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Open = true
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(lang.T("打开持仓管理")) {
+		t.Fatalf("the account panel does not offer the position panel: %v", tt.Texts())
+	}
+	a.mt5ReduceOpen(true)
+	if !s.Reduce.Open {
+		t.Fatal("the position panel did not open")
+	}
+}
