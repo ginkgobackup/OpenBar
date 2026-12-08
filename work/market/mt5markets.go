@@ -100,6 +100,21 @@ var MT5Markets = func() []MT5Market {
 // mt5MarketOf is the market an MT5 code is of, on its own, false where the
 // terminal is to be asked: a broker's code may carry a suffix ("XAUUSD.a")
 // or be one of its own.
+// MT5Name is what a market of a terminal's is called in English: a market
+// MT5Markets knows by an English word, else its code, which a broker's own
+// names always are ("US500.a"). The Chinese names above stay for a chart's
+// title and the search; an English panel reads this instead, so it does not
+// show a broker's own Chinese description as if it were one of its words.
+func MT5Name(code string) string {
+	for _, m := range MT5Markets {
+		if equalFoldASCII(m.Code, code) {
+			return m.English
+		}
+	}
+	return code
+}
+
+// mt5MarketOf is the market a code names, as MT5Markets lists it.
 func mt5MarketOf(code string) (Instrument, bool) {
 	for _, m := range MT5Markets {
 		if !equalFoldASCII(m.Code, code) {

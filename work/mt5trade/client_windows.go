@@ -1,0 +1,665 @@
+//go:build windows && amd64
+
+package mt5trade
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	gomt5 "github.com/mukbeast4/go-mt5"
+
+	"candle/market"
+)
+
+// Client trades through one MetaTrader 5 terminal of this computer. It holds
+// its own connection: the chart's feed has one too, and a trade stuck on a
+// slow quote must not hold up a bar's loading.
+type Client struct {
+	Terminal string // the window title to trade with, "" for the first that answers
+
+	// Login is the account this client trades with, 0 for whichever the
+	// terminal is logged into. A terminal can be logged out of one account
+	// and into another between two calls, and a trade sent to the wrong
+	// account is a real one: every write checks it first.
+	Login int64
+
+	// DemoOnly refuses every account the server does not call a demo one.
+	// It is on by default: a terminal has two logins one menu click apart,
+	// and only one of them spends money.
+	DemoOnly bool
+
+	mu     sync.Mutex
+	conn   *gomt5.Client
+	sel    map[string]bool // symbols already put in the terminal's Market Watch
+	acct   Account         // the login last read, for the check before a write
+	known  bool
+	probed bool
+}
+
+// New makes a client for the terminal titled title, "" for whichever one is
+// logged in and listening.
+func New(title string) *Client {
+	return &Client{Terminal: title, DemoOnly: true, sel: map[string]bool{}}
+}
+
+// ForLogin makes a client that refuses to trade any account but login: the
+// check that keeps a demo order from being a real one when a terminal has
+// been logged into the other account.
+func ForLogin(title string, login int64) *Client {
+	return &Client{Terminal: title, Login: login, DemoOnly: true, sel: map[string]bool{}}
+}
+
+// SetTerminal points the client at another terminal. A change drops the
+// connection, and the next call opens the other one.
+func (c *Client) SetTerminal(title string) {
+	c.mu.Lock()
+	same := title == c.Terminal
+	old := c.conn
+	if !same {
+		c.Terminal, c.conn, c.sel = title, nil, map[string]bool{}
+	}
+	c.mu.Unlock()
+	if !same && old != nil {
+		old.Close()
+	}
+}
+
+// Disconnect drops the connection.
+func (c *Client) Disconnect() {
+	c.mu.Lock()
+	conn := c.conn
+	c.conn = nil
+	c.mu.Unlock()
+	if conn != nil {
+		conn.Close()
+	}
+}
+
+// conn is the terminal's client, opening it when there is none. A connection
+// whose terminal went away is dropped rather than waited on, so a terminal
+// restarted or logged in again is picked up without restarting OpenBar.
+func (c *Client) dial(ctx context.Context) (*gomt5.Client, error) {
+	c.mu.Lock()
+	if conn := c.conn; conn != nil && conn.Connected() {
+		c.mu.Unlock()
+		return conn, nil
+	}
+	stale, title := c.conn, c.Terminal
+	c.conn = nil
+	c.mu.Unlock()
+	if stale != nil {
+		stale.Close()
+	}
+
+	opts := []gomt5.Option{gomt5.WithTimeout(15 * time.Second)}
+	if title != "" {
+		if pipe := market.MT5Pipe(title); pipe != "" {
+			opts = append(opts, gomt5.WithPipeName(pipe))
+		}
+	}
+	conn, err := gomt5.NewClient(ctx, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%v", ErrNoTerminal, err)
+	}
+	c.mu.Lock()
+	if c.conn != nil { // another call opened one meanwhile
+		c.mu.Unlock()
+		conn.Close()
+		return c.dial(ctx)
+	}
+	c.conn, c.probed = conn, false
+	c.mu.Unlock()
+	return conn, nil
+}
+
+// select_ puts the symbol in the terminal's Market Watch: the server answers
+// nothing about a market it does not watch.
+func (c *Client) choose(ctx context.Context, conn *gomt5.Client, symbol string) error {
+	c.mu.Lock()
+	done := c.sel[symbol]
+	c.mu.Unlock()
+	if done {
+		return nil
+	}
+	if err := conn.SymbolSelect(ctx, symbol, true); err != nil {
+		return fmt.Errorf("%s 无法加入终端的市场报价：%v", symbol, err)
+	}
+	c.mu.Lock()
+	c.sel[symbol] = true
+	c.mu.Unlock()
+	return nil
+}
+
+// Spec is a market's rules as the terminal holds them.
+func (c *Client) Spec(ctx context.Context, symbol string) (Spec, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return Spec{}, err
+	}
+	if err := c.choose(ctx, conn, symbol); err != nil {
+		return Spec{}, err
+	}
+	info, err := conn.SymbolInfo(ctx, symbol)
+	if err != nil {
+		return Spec{}, fmt.Errorf("%s 的规格读取失败：%v", symbol, err)
+	}
+	sp := Spec{
+		Symbol:       info.SymbolName,
+		Description:  info.Description,
+		Path:         info.Path,
+		Digits:       int(info.Digits),
+		Point:        info.Point,
+		TickSize:     info.TradeTickSize,
+		TickValue:    info.TradeTickValue,
+		ContractSize: info.TradeContractSize,
+		MinVolume:    info.VolumeMin,
+		MaxVolume:    info.VolumeMax,
+		VolumeStep:   info.VolumeStep,
+		StopsLevel:   int(info.TradeStopsLevel),
+		FreezeLevel:  int(info.TradeFreezeLevel),
+		SpreadPoints: int(info.Spread),
+		Bid:          info.Bid,
+		Ask:          info.Ask,
+		TradeMode:    info.TradeMode,
+		FillingMode:  info.FillingMode,
+		Currency:     info.CurrencyProfit,
+	}
+	if sp.Symbol == "" {
+		sp.Symbol = symbol
+	}
+	if sp.TickSize == 0 {
+		sp.TickSize = info.Point
+	}
+	return sp, nil
+}
+
+// Account is the login the terminal serves.
+func (c *Client) Account(ctx context.Context) (Account, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return Account{}, err
+	}
+	info, err := conn.AccountInfo(ctx)
+	if err != nil {
+		return Account{}, fmt.Errorf("账户信息读取失败：%v", err)
+	}
+	title := c.Terminal
+	if title == "" {
+		if terms := market.MT5Terminals(); len(terms) > 0 {
+			title = terms[0].Title
+		}
+	}
+	acct := Account{
+		Login:         info.Login,
+		Name:          info.Name,
+		Server:        info.Server,
+		Company:       info.Company,
+		Currency:      info.Currency,
+		CurrencyDigit: int(info.CurrencyDigits),
+		Leverage:      info.Leverage,
+		Balance:       info.Balance,
+		Equity:        info.Equity,
+		Margin:        info.Margin,
+		FreeMargin:    info.FreeMargin,
+		MarginLevel:   info.MarginLevel,
+		Profit:        info.Profit,
+		Trading:       info.TradeAllowed,
+		Expert:        info.TradeExpert,
+		Hedge:         info.MarginMode == 2 || strings.Contains(strings.ToLower(title), "hedge"),
+		FIFO:          info.FIFOClose,
+		Demo:          isDemo(info.Server, title),
+	}
+	c.mu.Lock()
+	c.acct, c.known = acct, true
+	c.mu.Unlock()
+	return acct, nil
+}
+
+// guard refuses a write when the terminal is serving another account than
+// the one this client was made for. It reads the login first, so an account
+// switched in the terminal since the last call is caught here rather than by
+// the money leaving.
+func (c *Client) guard(ctx context.Context) error {
+	acct, err := c.Account(ctx)
+	if err != nil {
+		return err
+	}
+	if c.Login != 0 && acct.Login != c.Login {
+		return fmt.Errorf("终端现在登录的是账户 %d（%s），不是 %d：拒绝发单",
+			acct.Login, acct.Server, c.Login)
+	}
+	if c.DemoOnly && !acct.Demo {
+		return fmt.Errorf("终端登录的是实盘账户 %d（%s）：只允许模拟账户，拒绝发单",
+			acct.Login, acct.Server)
+	}
+	return nil
+}
+
+// isDemo reads a login's kind from what the server and the terminal call it:
+// TradeMax names its demo server "-Demo" and puts "模拟账户" in the title.
+func isDemo(server, title string) bool {
+	for _, s := range []string{server, title} {
+		l := strings.ToLower(s)
+		if strings.Contains(l, "demo") || strings.Contains(s, "模拟") {
+			return true
+		}
+	}
+	return false
+}
+
+// Positions lists every open position, or just symbol's when it is not "".
+func (c *Client) Positions(ctx context.Context, symbol string) ([]Position, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var filter *gomt5.PositionFilter
+	if symbol != "" {
+		if err := c.choose(ctx, conn, symbol); err != nil {
+			return nil, err
+		}
+		filter = &gomt5.PositionFilter{Symbol: symbol}
+	}
+	rows, err := conn.PositionsGet(ctx, filter)
+	if err != nil {
+		return nil, fmt.Errorf("持仓读取失败：%v", err)
+	}
+	out := make([]Position, 0, len(rows))
+	for _, p := range rows {
+		side := Buy
+		if p.Type == gomt5.PositionTypeSell {
+			side = Sell
+		}
+		out = append(out, Position{
+			Ticket: p.Ticket, Symbol: p.Symbol, Side: side, Volume: p.Volume,
+			PriceOpen: p.PriceOpen, PriceNow: p.PriceCurrent,
+			SL: p.PriceSL, TP: p.PriceTP,
+			Swap: p.Swap, Commission: p.Commission, Profit: p.Profit,
+			OpenTime: p.TimeMsc, Comment: p.Comment, Magic: p.Magic,
+		})
+	}
+	return out, nil
+}
+
+// Orders lists pending orders.
+func (c *Client) Orders(ctx context.Context, symbol string) ([]Order, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var filter *gomt5.OrderFilter
+	if symbol != "" {
+		if err := c.choose(ctx, conn, symbol); err != nil {
+			return nil, err
+		}
+		filter = &gomt5.OrderFilter{Symbol: symbol}
+	}
+	rows, err := conn.OrdersGet(ctx, filter)
+	if err != nil {
+		return nil, fmt.Errorf("挂单读取失败：%v", err)
+	}
+	out := make([]Order, 0, len(rows))
+	for _, o := range rows {
+		side := Buy
+		switch o.Type {
+		case gomt5.OrderTypeSell, gomt5.OrderTypeSellLimit, gomt5.OrderTypeSellStop, gomt5.OrderTypeSellStopLimit:
+			side = Sell
+		}
+		out = append(out, Order{
+			Ticket: o.Ticket, Symbol: o.Symbol, Side: side, Kind: kindOf(o.Type),
+			Volume: o.VolumeCurrent, Price: o.PriceOpen, StopLim: o.PriceStopLimit,
+			SL: o.PriceSL, TP: o.PriceTP, SetupTime: o.TimeSetupMsc,
+			Comment: o.Comment, Magic: o.Magic,
+		})
+	}
+	return out, nil
+}
+
+// kindOf is an order type as this package names it.
+func kindOf(t gomt5.OrderType) Kind {
+	switch t {
+	case gomt5.OrderTypeBuyLimit, gomt5.OrderTypeSellLimit:
+		return Limit
+	case gomt5.OrderTypeBuyStop, gomt5.OrderTypeSellStop:
+		return Stop
+	case gomt5.OrderTypeBuyStopLimit, gomt5.OrderTypeSellStopLimit:
+		return StopLim
+	}
+	return Market
+}
+
+// fillingType is the filling mode the server accepts for symbol: the
+// terminal offers three, of which FOK is the one most servers take for a
+// market order and RETURN for a pending one.
+func fillingType(mode int64, pending bool) gomt5.OrderFilling {
+	// The mode's bits: FOK is 1, IOC 2, RETURN 4, BOC 8.
+	if mode&4 != 0 {
+		return gomt5.OrderFillingReturn
+	}
+	if mode&1 != 0 {
+		return gomt5.OrderFillingFOK
+	}
+	if mode&2 != 0 {
+		return gomt5.OrderFillingIOC
+	}
+	if pending {
+		return gomt5.OrderFillingReturn
+	}
+	return gomt5.OrderFillingFOK
+}
+
+// build turns a trader's request into the terminal's, fixing the volume to
+// the market's step and choosing the order type and filling mode it accepts.
+func build(sp Spec, r Request) (gomt5.TradeRequest, error) {
+	symbol := r.Symbol
+	if symbol == "" {
+		return gomt5.TradeRequest{}, ErrNoSymbol
+	}
+	if r.Side != Buy && r.Side != Sell {
+		return gomt5.TradeRequest{}, fmt.Errorf("方向无效：%q", r.Side)
+	}
+	vol, ok := roundVolume(r.Volume, sp.VolumeStep, sp.MinVolume, sp.MaxVolume)
+	if !ok {
+		return gomt5.TradeRequest{}, fmt.Errorf("手数 %s 无效：%s 的最小手数 %s、步长 %s、最大 %s",
+			trimFloat(r.Volume), symbol, trimFloat(sp.MinVolume), trimFloat(sp.VolumeStep), trimFloat(sp.MaxVolume))
+	}
+	buy := r.Side == Buy
+	req := gomt5.TradeRequest{
+		Symbol:   symbol,
+		Volume:   vol,
+		SL:       r.SL,
+		TP:       r.TP,
+		Comment:  clipComment(r.Comment),
+		Magic:    r.Magic,
+		TypeTime: gomt5.OrderTimeGTC,
+	}
+	switch r.Kind {
+	case Market, "":
+		req.Action = gomt5.TradeActionDeal
+		req.Deviation = max(r.Deviation, 0)
+		req.Type = gomt5.OrderTypeSell
+		if buy {
+			req.Type = gomt5.OrderTypeBuy
+		}
+		req.TypeFilling = fillingType(sp.FillingMode, false)
+		req.Price = sp.Ask
+		if !buy {
+			req.Price = sp.Bid
+		}
+	case Limit, Stop, StopLim:
+		req.Action = gomt5.TradeActionPending
+		req.TypeFilling = fillingType(sp.FillingMode, true)
+		req.Price = r.Price
+		req.StopLimit = r.StopLim
+		switch {
+		case r.Kind == Limit && buy:
+			req.Type = gomt5.OrderTypeBuyLimit
+		case r.Kind == Limit && !buy:
+			req.Type = gomt5.OrderTypeSellLimit
+		case r.Kind == Stop && buy:
+			req.Type = gomt5.OrderTypeBuyStop
+		case r.Kind == Stop && !buy:
+			req.Type = gomt5.OrderTypeSellStop
+		case buy:
+			req.Type = gomt5.OrderTypeBuyStopLimit
+		default:
+			req.Type = gomt5.OrderTypeSellStopLimit
+		}
+	default:
+		return gomt5.TradeRequest{}, fmt.Errorf("订单类型无效：%q", r.Kind)
+	}
+	return req, nil
+}
+
+// clipComment keeps a comment inside the terminal's 64-byte slot, by runes so
+// a Chinese character is never split.
+func clipComment(s string) string {
+	const max = 26 // 26 three-byte runes, or 63 ASCII bytes
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
+}
+
+// Send places r: a market order fills at once, the others wait.
+func (c *Client) Send(ctx context.Context, r Request) (Result, error) {
+	if err := c.guard(ctx); err != nil {
+		return Result{}, err
+	}
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	sp, err := c.Spec(ctx, r.Symbol)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := checkTradeable(sp); err != nil {
+		return Result{}, err
+	}
+	req, err := build(sp, r)
+	if err != nil {
+		return Result{}, err
+	}
+	return c.submit(ctx, conn, req)
+}
+
+// Margin is what the server would hold for r, at the quote.
+func (c *Client) Margin(ctx context.Context, r Request) (float64, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return 0, err
+	}
+	sp, err := c.Spec(ctx, r.Symbol)
+	if err != nil {
+		return 0, err
+	}
+	req, err := build(sp, r)
+	if err != nil {
+		return 0, err
+	}
+	price := req.Price
+	if price <= 0 {
+		price = sp.Ask
+	}
+	action := gomt5.TradeActionDeal
+	m, err := conn.OrderCalcMargin(ctx, action, req.Symbol, req.Volume, price)
+	if err != nil {
+		return 0, fmt.Errorf("保证金计算失败：%v", err)
+	}
+	return m, nil
+}
+
+// Profit is what r would gain from openPrice to closePrice, per the
+// server's own contract figures: the stop-loss or target a trader types is
+// checked against it before the order goes.
+func (c *Client) Profit(ctx context.Context, r Request, openPrice, closePrice float64) (float64, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return 0, err
+	}
+	sp, err := c.Spec(ctx, r.Symbol)
+	if err != nil {
+		return 0, err
+	}
+	req, err := build(sp, r)
+	if err != nil {
+		return 0, err
+	}
+	p, err := conn.OrderCalcProfit(ctx, gomt5.TradeActionDeal, req.Symbol, req.Volume, openPrice, closePrice)
+	if err != nil {
+		return 0, fmt.Errorf("盈亏计算失败：%v", err)
+	}
+	return p, nil
+}
+
+// Close shuts a position with an opposite market order. The price is left to
+// the server: a closing order that named one would be a limit order, which
+// is the opposite of what a trader asking to close wants.
+func (c *Client) Close(ctx context.Context, p Position, deviation int) (Result, error) {
+	if err := c.guard(ctx); err != nil {
+		return Result{}, err
+	}
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	sp, err := c.Spec(ctx, p.Symbol)
+	if err != nil {
+		return Result{}, err
+	}
+	req, err := closeRequest(p, sp, deviation)
+	if err != nil {
+		return Result{}, err
+	}
+	return c.submit(ctx, conn, req)
+}
+
+// closeRequest is the terminal's order for shutting p.
+func closeRequest(p Position, sp Spec, deviation int) (gomt5.TradeRequest, error) {
+	if p.Ticket == 0 {
+		return gomt5.TradeRequest{}, ErrNoTicket
+	}
+	if !(p.Volume > 0) {
+		return gomt5.TradeRequest{}, fmt.Errorf("平仓手数无效：%g", p.Volume)
+	}
+	req := gomt5.TradeRequest{
+		Action:   gomt5.TradeActionDeal,
+		Symbol:   p.Symbol,
+		Volume:   p.Volume,
+		Position: p.Ticket,
+		// The terminal asks for buy when selling and sell when buying, the
+		// way a closing deal offsets the one it closes.
+		Type:        gomt5.OrderTypeSell,
+		Deviation:   max(deviation, 0),
+		TypeFilling: fillingType(sp.FillingMode, false),
+		Comment:     clipComment("ob-close"),
+	}
+	if p.Side == Sell {
+		req.Type = gomt5.OrderTypeBuy
+	}
+	if p.Side == Buy {
+		req.Price = sp.Bid
+	} else {
+		req.Price = sp.Ask
+	}
+	return req, nil
+}
+
+// ErrNoTicket is a position given to Close without its ticket.
+var ErrNoTicket = fmt.Errorf("没有持仓的 ticket，无法平仓")
+
+// Check is Send without sending: the server prices the margin, and says
+// whether it would take the order. Nothing on the account changes.
+func (c *Client) Check(ctx context.Context, r Request) (*CheckResult, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sp, err := c.Spec(ctx, r.Symbol)
+	if err != nil {
+		return nil, err
+	}
+	req, err := build(sp, r)
+	if err != nil {
+		return nil, err
+	}
+	res, err := conn.OrderCheck(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("下单检查失败：%v", err)
+	}
+	return &CheckResult{
+		Retcode: res.Retcode, Balance: res.Balance, Equity: res.Equity,
+		Profit: res.Profit, Margin: res.Margin, MarginFree: res.MarginFree,
+		MarginLevel: res.MarginLevel, Comment: res.Comment,
+	}, nil
+}
+
+// submit is one round trip to the trade server.
+func (c *Client) submit(ctx context.Context, conn *gomt5.Client, req gomt5.TradeRequest) (Result, error) {
+	res, err := conn.OrderSend(ctx, req)
+	if err != nil {
+		return Result{}, fmt.Errorf("下单请求失败：%v", err)
+	}
+	out := result(res)
+	if !out.OK() {
+		return out, &ErrRejected{Retcode: out.Retcode, Comment: out.Comment, Result: out}
+	}
+	return out, nil
+}
+
+// result is the library's answer as this package's.
+func result(res *gomt5.TradeResult) Result {
+	return Result{
+		Retcode: res.Retcode, RetcodeExt: res.RetcodeExt,
+		Deal: res.Deal, Order: res.Order,
+		Volume: res.Volume, Price: res.Price,
+		Bid: res.Bid, Ask: res.Ask, Comment: res.Comment,
+	}
+}
+
+// checkTradeable says why a market takes no order, if it does not.
+func checkTradeable(sp Spec) error {
+	switch sp.TradeMode {
+	case 0:
+		return fmt.Errorf("%s 的服务器禁止交易", sp.Symbol)
+	case 2:
+		return fmt.Errorf("%s 只允许卖出（服务器限制）", sp.Symbol)
+	case 3:
+		return fmt.Errorf("%s 只允许平仓（服务器限制）", sp.Symbol)
+	}
+	if sp.Bid <= 0 && sp.Ask <= 0 {
+		return fmt.Errorf("%s 没有报价：市场可能已关闭", sp.Symbol)
+	}
+	return nil
+}
+
+// ErrNoSymbol is a request that names no market.
+var ErrNoSymbol = fmt.Errorf("没有指定交易品种")
+
+// CheckStops is whether a stop or target sits close enough to the quote, and
+// on the right side of it, for the server to accept it.
+func (c *Client) CheckStops(sp Spec, side Side, price, sl, tp float64) error {
+	if sp.StopsLevel <= 0 {
+		return nil
+	}
+	gap := sp.Points(sp.StopsLevel)
+	ref := price
+	if ref <= 0 {
+		ref = sp.Bid
+	}
+	switch side {
+	case Buy:
+		if sl > 0 && ref-sl < gap {
+			return fmt.Errorf("止损离现价 %d 点以内，本品种要求至少 %d 点（%s）",
+				int((ref-sl)/sp.Point+0.5), sp.StopsLevel, trimFloat(gap))
+		}
+		if tp > 0 && tp-ref < gap {
+			return fmt.Errorf("止盈离现价 %d 点以内，本品种要求至少 %d 点（%s）",
+				int((tp-ref)/sp.Point+0.5), sp.StopsLevel, trimFloat(gap))
+		}
+	case Sell:
+		if sl > 0 && sl-ref < gap {
+			return fmt.Errorf("止损离现价 %d 点以内，本品种要求至少 %d 点（%s）",
+				int((sl-ref)/sp.Point+0.5), sp.StopsLevel, trimFloat(gap))
+		}
+		if tp > 0 && ref-tp < gap {
+			return fmt.Errorf("止盈离现价 %d 点以内，本品种要求至少 %d 点（%s）",
+				int((ref-tp)/sp.Point+0.5), sp.StopsLevel, trimFloat(gap))
+		}
+	}
+	return nil
+}
+
+// SymbolText is how a trader says a volume and price: the market's own digits.
+func SymbolText(v float64, digits int) string {
+	if digits < 0 {
+		digits = 0
+	}
+	return strconv.FormatFloat(v, 'f', digits, 64)
+}

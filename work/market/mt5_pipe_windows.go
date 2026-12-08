@@ -42,6 +42,15 @@ func MT5Terminals() []MT5Terminal {
 	return out
 }
 
+// MT5Pipe is the named pipe of the terminal titled title, "" where none
+// says it (or where several do and none is clear): whoever opens the pipe
+// then discovers a terminal itself.
+//
+// Trading needs it as much as the feed does, so that a trade and a bar are
+// read from the same terminal: two terminals of one broker, demo and live,
+// answer on two pipes.
+func MT5Pipe(title string) string { return mt5Pipe(title) }
+
 // mt5Pipe is the pipe of the terminal whose title is title, or of the one
 // there is, "" where there are several and none says title: the client then
 // discovers one itself, as it does alone.

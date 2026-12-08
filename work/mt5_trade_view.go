@@ -1,0 +1,470 @@
+package main
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/mt5trade"
+)
+
+// mt5BarSize is the toolbar's width and its one-line height. It takes the
+// room it has under the plot rather than a fixed one, so the order's fields
+// and the buttons stay on one line as the window changes.
+func (a *application) mt5BarSize() (float32, float32) {
+	return max(float32(320), min(float32(900), a.plotW-20)), 40
+}
+
+// mt5BarAt docks the bar bottom-centre, under the live toolbar: both may be
+// showing, and a trader switching between an exchange and a broker wants them
+// apart.
+func (a *application) mt5BarAt() (float32, float32) {
+	w, h := a.mt5BarSize()
+	x := max((a.plotW-w)/2, 0)
+	y := a.plotH - h - float32(timeH+12)
+	if a.realTrade.On {
+		y -= 46
+	}
+	if a.set.Paper.On {
+		y -= 54
+	}
+	return x, max(y, 0)
+}
+
+// mt5TradingBar is the MetaTrader 5 panel: which account, the typed order, the
+// buy and sell buttons and, once there is one, the open position with its
+// close button.
+//
+// It shows on MT5 charts only. An exchange's chart has no MT5 lot size and no
+// MT5 terminal, so offering the buttons there would only produce an error.
+func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	if !s.On || a.cell != a.activeCell() {
+		return
+	}
+	if _, ok := mt5SymbolOf(a.symbol); !ok {
+		return
+	}
+	width, _ := a.mt5BarSize()
+	compact := width < 700
+	x, y := a.mt5BarAt()
+	ui.Column(c.Key("mt5-trading-bar")).Absolute().Left(x).Top(y).Width(width).Padding(0, 6).Radius(8).
+		Background(k.field).Border(1, k.accent.Alpha(0.6)).
+		Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.25)).Label(lang.T("MT5 下单工具栏")).Children(func() {
+		ui.Row(c).FillWidth().Height(40).Gap(2).AlignItems(ui.Center).Children(func() {
+			a.mt5AccountPill(c, t, k, compact)
+			replayDivider(c, k, compact)
+			a.mt5OrderControls(c, t, k, compact)
+			if p := a.mt5Position(); p != nil {
+				replayDivider(c, k, compact)
+				a.mt5PositionControls(c, t, k, compact, *p)
+			}
+			replayDivider(c, k, compact)
+			status, ink := a.mt5Status(), t.TextMuted
+			if s.Message != "" {
+				status, ink = s.Message, k.accent
+			}
+			ui.Text(c, status).FontSize(10.5).TextColor(ink).Grow(1).SingleLine()
+			if a.replayIconButton(c, t, k, "mt5-refresh", "刷新", "刷新 MT5 账户与持仓", refreshIcon, s.Querying || s.Writing, compact) {
+				a.afterBuild(func() { a.refreshMT5(true) })
+			}
+			if a.replayIconButton(c, t, k, "mt5-off", "关闭 MT5 下单", "关闭 MT5 下单工具栏", clearIcon, s.Writing, compact) {
+				a.afterBuild(a.toggleMT5Trade)
+			}
+		})
+	})
+}
+
+// mt5Position is the first open position of the chart's market.
+func (a *application) mt5Position() *mt5trade.Position {
+	s := a.mt5View()
+	if len(s.Positions) == 0 {
+		return nil
+	}
+	return &s.Positions[0]
+}
+
+// mt5Status is the terse state beside the buttons: the quote's spread, how
+// long ago the account was read, and whether trading is on.
+func (a *application) mt5Status() string {
+	s := a.mt5View()
+	if s.Terminal == "" {
+		return lang.T("未选择终端")
+	}
+	if !s.Updated.IsZero() {
+		return s.Updated.Format("15:04:05")
+	}
+	return lang.T("读取中")
+}
+
+// mt5AccountPill shows the account, its equity and whether it is a demo one,
+// and opens the account menu.
+func (a *application) mt5AccountPill(c *ui.Context, t *ui.Theme, k palette, compact bool) {
+	s := a.mt5View()
+	text := lang.T("选择终端")
+	col := t.Text
+	if s.Account.Login != 0 {
+		text = lang.F("模拟 %s", mt5Num2(s.Account.Equity))
+		col = t.Text
+	} else if s.Terminal != "" {
+		text = lang.T("未连接")
+		col = t.TextMuted
+	}
+	b := ui.ButtonBase(c.Key("mt5-account")).Height(28).PaddingX(8).Shrink(0).Center().Radius(6).
+		Cursor(ui.CursorPointer).Label(lang.T("MT5 账户")).
+		Tooltip(lang.T("查看 MT5 账户、余额与持仓"))
+	switch {
+	case s.Open:
+		b.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
+	case b.Hovered():
+		b.Background(k.hover).Border(1, k.line)
+	default:
+		b.Background(k.bg.Alpha(0.5)).Border(1, k.line)
+	}
+	if b.Children(func() {
+		fixedText(c, ui.Span{Text: text, Size: 12, Weight: 600, Color: col, Features: "tnum"})
+	}).Clicked() {
+		s.Open = !s.Open
+		if s.Open {
+			a.afterBuild(func() { a.refreshMT5(true) })
+		}
+	}
+}
+
+// mt5OrderControls is the typed order: its kind, its size, its stops and the
+// two buttons that send it.
+func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, compact bool) {
+	s := a.mt5View()
+	a.paperMenuButton(c, t, k, "mt5-kind", mt5KindText(s.Kind), lang.T("订单类型"), &s.Kinds, nil, func() {
+		ui.Column(c).Width(160).Padding(4).Gap(2).Children(func() {
+			for _, kind := range []struct {
+				id    mt5trade.Kind
+				label string
+			}{
+				{mt5trade.Market, "市价"},
+				{mt5trade.Limit, "限价"},
+				{mt5trade.Stop, "止损单"},
+			} {
+				if paperChoice(c, t, k, "mt5-kind-"+string(kind.id), lang.T(kind.label), s.Kind == kind.id, s.Writing) {
+					s.Kind, s.Kinds = kind.id, false
+					if kind.id != mt5trade.Market && s.Price == "" {
+						if p, ok := a.livePrice(); ok {
+							s.Price = mt5PriceText(p, s.Spec.Digits)
+						}
+					}
+				}
+			}
+		})
+	})
+	if s.Kind != mt5trade.Market {
+		ui.TextInput(c.Key("mt5-price"), &s.Price).Width(84).Height(28).FontSize(12).FontFeatures("tnum").
+			Background(k.bg).Placeholder(lang.T("价格")).Label(lang.T("MT5 委托价格")).ReadOnly(s.Writing)
+	}
+	ui.TextInput(c.Key("mt5-volume"), &s.Volume).Width(66).Height(28).FontSize(12.5).FontFeatures("tnum").
+		Background(k.bg).Placeholder(lang.T("MT5 手数")).Label(lang.T("MT5 下单手数")).ReadOnly(s.Writing)
+	ui.Text(c, lang.T("手")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+	a.paperMenuButton(c, t, k, "mt5-stops", a.mt5StopsLabel(), lang.T("入场止损止盈"), &s.Stops, nil, func() {
+		ui.Column(c).Width(200).Padding(4).Gap(4).Children(func() {
+			for _, in := range []struct {
+				key, name string
+				text      *string
+			}{{"mt5-entry-sl", "止损价格", &s.SL}, {"mt5-entry-tp", "止盈价格", &s.TP}} {
+				ui.Column(c).Gap(2).Children(func() {
+					ui.Text(c, lang.T(in.name)).FontSize(11).TextColor(t.TextMuted)
+					ui.TextInput(c.Key(in.key), in.text).FillWidth().Height(28).FontSize(12).FontFeatures("tnum").
+						Background(k.bg).Placeholder(lang.T("不设")).Label(lang.T(in.name)).ReadOnly(s.Writing)
+				})
+			}
+			if p := a.mt5Position(); p != nil {
+				ui.Text(c, lang.T("止损止盈随第一笔市价单一起交给服务器")).FontSize(10.5).TextColor(t.TextMuted)
+			}
+		})
+	})
+	padX := float32(9)
+	if compact {
+		padX = 6
+	}
+	for _, o := range []struct {
+		key, label string
+		tint, ink  ui.Color
+		side       mt5trade.Side
+	}{
+		{"mt5-buy", lang.T("MT5 买入"), k.up, k.upInk, mt5trade.Buy},
+		{"mt5-sell", lang.T("MT5 卖出"), k.down, k.downInk, mt5trade.Sell},
+	} {
+		b := ui.ButtonBase(c.Key(o.key)).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
+			Cursor(ui.CursorPointer).Label(o.label).Border(1, o.tint.Alpha(0.45)).
+			Disabled(!a.mt5CanWrite())
+		bg := o.tint.Alpha(0.16)
+		if b.Hovered() {
+			bg = o.tint.Alpha(0.28)
+		}
+		b.Background(bg)
+		if b.Children(func() {
+			fixedText(c, ui.Span{Text: o.label, Size: 12.5, Weight: 600, Color: o.ink})
+		}).Clicked() {
+			side := o.side
+			a.afterBuild(func() { a.reviewMT5Entry(side) })
+		}
+	}
+}
+
+// mt5StopsLabel says what the stops menu holds: set, or not.
+func (a *application) mt5StopsLabel() string {
+	s := a.mt5View()
+	if s.SL != "" || s.TP != "" {
+		return lang.T("止损止盈已设")
+	}
+	return lang.T("止盈 止损")
+}
+
+// mt5PositionControls shows the open position's size and gain, and the button
+// that shuts it.
+func (a *application) mt5PositionControls(c *ui.Context, t *ui.Theme, k palette, compact bool, p mt5trade.Position) {
+	side := lang.T("多")
+	if p.Side == mt5trade.Sell {
+		side = lang.T("空")
+	}
+	ui.Text(c, lang.F("%s %s", side, mt5Num(p.Volume))).FontSize(12).TextColor(t.Text).Shrink(0).SingleLine()
+	if !compact {
+		ui.Text(c, formatCompactSignedUSD(p.Profit)).FontSize(12).FontFeatures("tnum").
+			TextColor(k.move(p.Profit)).Shrink(0).SingleLine()
+	}
+	b := ui.ButtonBase(c.Key("mt5-close")).Height(28).PaddingX(9).Shrink(0).Center().Radius(6).
+		Cursor(ui.CursorPointer).Label(lang.T("MT5 平仓")).Border(1, k.line).Disabled(!a.mt5CanWrite())
+	if b.Hovered() {
+		b.Background(k.hover)
+	}
+	if b.Children(func() {
+		fixedText(c, ui.Span{Text: lang.T("MT5 平仓"), Size: 12, Weight: 600, Color: t.Text})
+	}).Clicked() {
+		a.afterBuild(func() { a.closeMT5Position(p) })
+	}
+}
+
+// mt5ConfirmDialog asks before an order is sent, with every field the server
+// will be told. Confirm can be switched off in the panel; it is on by default.
+func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	if s.Pending == nil {
+		return
+	}
+	p := s.Pending
+	w := float32(340)
+	x := (a.plotW - w) / 2
+	y := max((a.plotH-300)/2, 60)
+	ui.Column(c.Key("mt5-confirm")).Absolute().Left(max(x, 8)).Top(y).Width(w).Padding(16).Gap(10).Radius(10).
+		Background(k.field).Border(1, k.accent.Alpha(0.7)).
+		Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.32)).Label(lang.T("确认 MT5 下单")).Children(func() {
+		ui.Text(c, lang.T("确认 MT5 下单")).FontSize(14).FontWeight(600).TextColor(t.Text)
+		ui.Text(c, lang.F("账户 %d（%s）", p.Account.Login, lang.T("MT5 模拟"))).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		replayDivider(c, k, false)
+		for _, row := range []struct{ name, value string }{
+			{"品种", mt5SymbolText(p.Request.Symbol)},
+			{"方向", mt5SideText(p.Request.Side)},
+			{"类型", mt5KindText(p.Request.Kind)},
+			{"MT5 手数", mt5Num(p.Request.Volume)},
+			{"价格", mt5OrderPriceText(p)},
+			{"止损", mt5StopText(p.Request.SL, p.Spec.Digits)},
+			{"止盈", mt5StopText(p.Request.TP, p.Spec.Digits)},
+		} {
+			ui.Row(c).FillWidth().Children(func() {
+				ui.Text(c, lang.T(row.name)).FontSize(12).TextColor(t.TextMuted).Width(60).Shrink(0).SingleLine()
+				ui.Text(c, row.value).FontSize(12.5).FontFeatures("tnum").TextColor(t.Text).Grow(1)
+			})
+		}
+		replayDivider(c, k, false)
+		ui.Row(c).Gap(8).Children(func() {
+			cancel := ui.ButtonBase(c.Key("mt5-confirm-cancel")).Height(30).Grow(1).Center().Radius(6).
+				Cursor(ui.CursorPointer).Label(lang.T("取消")).Background(k.bg).Border(1, k.line)
+			if cancel.Children(func() {
+				fixedText(c, ui.Span{Text: lang.T("取消"), Size: 12.5, Weight: 600, Color: t.Text})
+			}).Clicked() {
+				s.Pending = nil
+			}
+			send := ui.ButtonBase(c.Key("mt5-confirm-send")).Height(30).Grow(1).Center().Radius(6).
+				Cursor(ui.CursorPointer).Label(lang.T("确认下单")).
+				Background(k.accent.Alpha(0.18)).Border(1, k.accent.Alpha(0.6))
+			if send.Children(func() {
+				fixedText(c, ui.Span{Text: lang.T("确认下单"), Size: 12.5, Weight: 600, Color: k.accent})
+			}).Clicked() {
+				a.afterBuild(a.confirmMT5Trade)
+			}
+		})
+	})
+}
+
+// mt5OrderPriceText is the price the confirmation shows: the quote's for a
+// market order, the typed one otherwise.
+func mt5OrderPriceText(p *mt5Pending) string {
+	if p.Request.Kind == mt5trade.Market {
+		if p.Request.Side == mt5trade.Buy {
+			return lang.F("市价（约 %s）", mt5PriceText(p.Spec.Ask, p.Spec.Digits))
+		}
+		return lang.F("市价（约 %s）", mt5PriceText(p.Spec.Bid, p.Spec.Digits))
+	}
+	return mt5PriceText(p.Request.Price, p.Spec.Digits)
+}
+
+// mt5StopText is a stop as the dialog shows it, "不设" when there is none.
+func mt5StopText(v float64, digits int) string {
+	if v <= 0 {
+		return lang.T("不设")
+	}
+	return mt5PriceText(v, digits)
+}
+
+// mt5AccountPanel is the account's own window: balance, free margin, the open
+// positions and the terminals to choose from.
+func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	if !s.Open {
+		return
+	}
+	w := float32(380)
+	x := min(float32(60), a.plotW-w-10)
+	ui.Column(c.Key("mt5-account-panel")).Absolute().Left(max(x, 8)).Top(60).Width(w).Padding(14).Gap(8).Radius(10).
+		Background(k.field).Border(1, k.line).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.3)).
+		Label(lang.T("MT5 账户")).Children(func() {
+		ui.Row(c).FillWidth().Children(func() {
+			ui.Text(c, lang.T("MT5 账户")).FontSize(14).FontWeight(600).TextColor(t.Text).Grow(1)
+			if a.replayIconButton(c, t, k, "mt5-acct-close", "关闭", "关闭 MT5 账户面板", clearIcon, false, true) {
+				s.Open = false
+			}
+		})
+		if s.Account.Login != 0 {
+			ui.Text(c, lang.F("%d  %s", s.Account.Login, s.Account.Server)).FontSize(12.5).TextColor(t.Text).SingleLine()
+			ui.Text(c, lang.F("余额 %s", mt5Money(s.Account.Balance, s.Account.Currency))).FontSize(12).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, lang.F("净值 %s · 可用 %s", mt5Num2(s.Account.Equity), mt5Num2(s.Account.FreeMargin))).FontSize(12).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, lang.F("杠杆 1:%d · %s", s.Account.Leverage, mt5PositionModeText2(s.Account.Hedge))).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		}
+		replayDivider(c, k, false)
+		ui.Text(c, lang.T("终端")).FontSize(12).FontWeight(600).TextColor(t.Text)
+		for _, term := range a.mt5Terminals() {
+			title := term.Title
+			demo := mt5IsDemoTitle(title)
+			label := mt5ShortTitle(title)
+			row := ui.Row(c.Key("mt5-term-"+title)).FillWidth().Height(30).Padding(0, 8).AlignItems(ui.Center).Radius(4).
+				Cursor(ui.CursorPointer).Label(label)
+			switch {
+			case title == s.Terminal:
+				row.Background(k.chosen)
+			case row.Hovered():
+				row.Background(k.hover)
+			}
+			row.Children(func() {
+				ui.Text(c, label).FontSize(12).TextColor(t.Text).Grow(1).SingleLine()
+				badge := lang.T("MT5 模拟")
+				bg := k.up.Alpha(0.18)
+				ink := k.upInk
+				if !demo {
+					badge, bg, ink = lang.T("MT5 实盘"), k.down.Alpha(0.18), k.downInk
+				}
+				ui.Box(c).Padding(3, 6).Radius(4).Background(bg).Children(func() {
+					fixedText(c, ui.Span{Text: badge, Size: 10, Weight: 600, Color: ink})
+				})
+			})
+			if row.Clicked() {
+				a.afterBuild(func() { a.pickMT5Terminal(title) })
+			}
+		}
+		replayDivider(c, k, false)
+		ui.Text(c, lang.T("下单前二次确认")).FontSize(12).TextColor(t.Text)
+		if paperChoice(c, t, k, "mt5-confirm-toggle", lang.T("开启二次确认"), s.Confirm, false) {
+			s.Confirm = !s.Confirm
+		}
+	})
+}
+
+// mt5PositionModeText2 says whether opposite positions may stand at once.
+func mt5PositionModeText2(hedge bool) string {
+	if hedge {
+		return lang.T("对冲账户")
+	}
+	return lang.T("净额账户")
+}
+
+// mt5ShortTitle is a terminal's title without the broker's boilerplate: the
+// account, the server and the mode are what a trader picks by. The mode is
+// the broker's own word ("模拟账户"), so it is read into one OpenBar has in
+// both languages; anything else the broker wrote stays as it wrote it.
+func mt5ShortTitle(title string) string {
+	parts := make([]string, 0, 3)
+	for i, f := range splitOn(title, " - ") {
+		if i > 2 {
+			break
+		}
+		parts = append(parts, mt5ModeText(f))
+	}
+	return joinOn(parts, " · ")
+}
+
+// mt5ModeText is a title's field with the account's mode named in the
+// language shown, where the field says it.
+func mt5ModeText(f string) string {
+	if mt5SaysDemo(f) {
+		return lang.T("模拟账户")
+	}
+	return f
+}
+
+// mt5SaysDemo is whether a title's field says the account is a demo one:
+// "demo" as brokers without Chinese write it, 模拟 as the demo terminal here
+// is titled.
+func mt5SaysDemo(f string) bool {
+	low := strings.ToLower(f)
+	return strings.Contains(low, "demo") || strings.Contains(f, "模拟")
+}
+
+// splitOn splits s on sep.
+func splitOn(s, sep string) []string {
+	var out []string
+	for {
+		i := indexOf(s, sep)
+		if i < 0 {
+			return append(out, s)
+		}
+		out = append(out, s[:i])
+		s = s[i+len(sep):]
+	}
+}
+
+// joinOn joins with sep.
+func joinOn(parts []string, sep string) string {
+	out := ""
+	for i, p := range parts {
+		if i > 0 {
+			out += sep
+		}
+		out += p
+	}
+	return out
+}
+
+// indexOf is the first index of sub in s, -1 where there is none.
+func indexOf(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}
+
+// pickMT5Terminal binds the panel to a terminal and reads it: the login comes
+// from the title, and a live terminal's orders are refused by the client.
+func (a *application) pickMT5Terminal(title string) {
+	s := a.mt5View()
+	s.Terminal, s.Login = title, mt5LoginOf(title)
+	s.Open = false
+	s.Account, s.Spec, s.Positions, s.Orders = mt5trade.Account{}, mt5trade.Spec{}, nil, nil
+	s.Message = ""
+	a.refreshMT5(true)
+}
+
+// mt5VolumeStepText is the market's lot step, for the size field's hint.
+func mt5VolumeStepText(sp mt5trade.Spec) string {
+	return strconv.FormatFloat(sp.VolumeStep, 'f', -1, 64)
+}
