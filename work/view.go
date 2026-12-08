@@ -573,6 +573,7 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		a.mt5TradingBar(c, t, k)
 		a.mt5AccountPanel(c, t, k)
 		a.mt5ConfirmDialog(c, t, k)
+		a.mt5StopsDialog(c, t, k)
 	}
 	if a.older {
 		ui.Text(c, lang.T("正在加载更早的 K 线…")).Absolute().Left(14).Bottom(timeH + 10).FontSize(12).TextColor(t.TextMuted).PassThrough()

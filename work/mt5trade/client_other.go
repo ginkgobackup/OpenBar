@@ -49,6 +49,10 @@ func (c *Client) Close(context.Context, Position, int) (Result, error) {
 	return Result{}, ErrUnsupported
 }
 
+func (c *Client) SetStops(context.Context, Position, float64, float64) (Result, error) {
+	return Result{}, ErrUnsupported
+}
+
 func (c *Client) Margin(context.Context, Request) (float64, error) { return 0, ErrUnsupported }
 
 func (c *Client) Profit(context.Context, Request, float64, float64) (float64, error) {

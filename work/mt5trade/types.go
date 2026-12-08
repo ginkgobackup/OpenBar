@@ -192,6 +192,7 @@ const (
 	CodeNoTerminal          // no terminal answered: closed, logged out, or not here
 	CodeNoSymbol            // the request names no market
 	CodeNoTicket            // the position carries no ticket
+	CodeNoStopsTicket       // the position to set stops on carries no ticket
 	CodeWatch               // Args: symbol. Cause: the terminal's answer
 	CodeSpec                // Args: symbol. Cause: the terminal's answer
 	CodeAccount             // Cause: the terminal's answer
@@ -262,6 +263,7 @@ var codeNames = map[Code]string{
 	CodeNoTerminal:     "mt5: no terminal",
 	CodeNoSymbol:       "mt5: no symbol",
 	CodeNoTicket:       "mt5: no ticket",
+	CodeNoStopsTicket:  "mt5: no ticket for stops",
 	CodeWatch:          "mt5: watch failed",
 	CodeSpec:           "mt5: spec failed",
 	CodeAccount:        "mt5: account failed",

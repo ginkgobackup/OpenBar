@@ -165,7 +165,7 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 	ui.TextInput(c.Key("mt5-volume"), &s.Volume).Width(66).Height(28).FontSize(12.5).FontFeatures("tnum").
 		Background(k.bg).Placeholder(lang.T("MT5 手数")).Label(lang.T("MT5 下单手数")).ReadOnly(s.Writing)
 	ui.Text(c, lang.T("手")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
-	a.paperMenuButton(c, t, k, "mt5-stops", a.mt5StopsLabel(), lang.T("入场止损止盈"), &s.Stops, nil, func() {
+	a.paperMenuButton(c, t, k, "mt5-stops", a.mt5StopsLabel(), lang.T("随下一笔订单一起交给服务器，不改动已有持仓"), &s.Stops, nil, func() {
 		ui.Column(c).Width(200).Padding(4).Gap(4).Children(func() {
 			for _, in := range []struct {
 				key, name string
@@ -177,9 +177,11 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 						Background(k.bg).Placeholder(lang.T("不设")).Label(lang.T(in.name)).ReadOnly(s.Writing)
 				})
 			}
-			if len(a.mt5Positions()) > 0 {
-				ui.Text(c, lang.T("止损止盈随第一笔市价单一起交给服务器")).FontSize(10.5).TextColor(t.TextMuted)
-			}
+			// Said always, not only when something is held: a stop typed
+			// here that is meant for a position already open goes nowhere,
+			// and the trader would have to guess why.
+			ui.Text(c, lang.T("只随下一笔订单发出；已有持仓请在持仓行里设置")).
+				FontSize(10.5).TextColor(t.TextMuted)
 		})
 	})
 	padX := float32(9)
@@ -211,17 +213,38 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 	}
 }
 
-// mt5StopsLabel says what the stops menu holds: set, or not.
+// mt5StopsLabel says what the stops menu holds: set, or not. It names the
+// order, since the other stops in this panel belong to positions already held.
 func (a *application) mt5StopsLabel() string {
 	s := a.mt5View()
 	if s.SL != "" || s.TP != "" {
-		return lang.T("止损止盈已设")
+		return lang.T("新单止损止盈已设")
 	}
-	return lang.T("止盈 止损")
+	return lang.T("新单止损止盈")
 }
 
-// mt5PositionControls shows the open position's size and gain, and the button
-// that shuts it.
+// mt5StopsButton opens the stops dialog for p. Every position has one, since
+// its stops are its own: no pair of stops can stand for several positions.
+func (a *application) mt5StopsButton(c *ui.Context, t *ui.Theme, k palette, key string, p mt5trade.Position, height float32) {
+	// p is a copy of the position as it was read, so the ticket the dialog
+	// names is the one shown: a refresh between the click and the dialog
+	// must not turn it into whichever position sits in that slot now.
+	picked := p
+	b := ui.ButtonBase(c.Key(key)).Height(height).PaddingX(7).Shrink(0).Center().Radius(4).
+		Cursor(ui.CursorPointer).Label(lang.F("设置 #%d 的止损止盈", p.Ticket)).
+		Tooltip(lang.T("设置这个持仓的止损止盈")).Border(1, k.line).Disabled(!a.mt5CanWrite())
+	if b.Hovered() {
+		b.Background(k.hover)
+	}
+	if b.Children(func() {
+		fixedText(c, ui.Span{Text: lang.T("止损止盈"), Size: 11, Weight: 600, Color: t.Text})
+	}).Clicked() {
+		a.afterBuild(func() { a.reviewMT5Stops(picked) })
+	}
+}
+
+// mt5PositionControls shows the open position's size and gain, and the buttons
+// that change it: its stops, and the close.
 func (a *application) mt5PositionControls(c *ui.Context, t *ui.Theme, k palette, compact bool, p mt5trade.Position) {
 	side := lang.T("多")
 	if p.Side == mt5trade.Sell {
@@ -232,6 +255,7 @@ func (a *application) mt5PositionControls(c *ui.Context, t *ui.Theme, k palette,
 		ui.Text(c, formatCompactSignedUSD(p.Profit)).FontSize(12).FontFeatures("tnum").
 			TextColor(k.move(p.Profit)).Shrink(0).SingleLine()
 	}
+	a.mt5StopsButton(c, t, k, "mt5-stops-pos", p, 28)
 	b := ui.ButtonBase(c.Key("mt5-close")).Height(28).PaddingX(9).Shrink(0).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(lang.T("MT5 平仓")).Border(1, k.line).Disabled(!a.mt5CanWrite())
 	if b.Hovered() {
@@ -291,7 +315,8 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 				})
 			}
 			replayDivider(c, k, false)
-			a.mt5ConfirmButtons(c, t, k, sendLabel)
+			a.mt5ConfirmButtons(c, t, k, "mt5-confirm", sendLabel,
+				func() { s.Pending = nil }, a.confirmMT5Trade)
 			return
 		}
 		for _, row := range []struct{ name, value string }{
@@ -309,30 +334,73 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 			})
 		}
 		replayDivider(c, k, false)
-		a.mt5ConfirmButtons(c, t, k, sendLabel)
+		a.mt5ConfirmButtons(c, t, k, "mt5-confirm", sendLabel,
+			func() { s.Pending = nil }, a.confirmMT5Trade)
 	})
 }
 
-// mt5ConfirmButtons is the dialog's cancel and send, the send labelled with
-// what it will do.
-func (a *application) mt5ConfirmButtons(c *ui.Context, t *ui.Theme, k palette, sendLabel string) {
-	s := a.mt5View()
+// mt5ConfirmButtons is a dialog's cancel and send, the send labelled with what
+// it will do. key tells the dialogs apart; cancel and send are what they do,
+// since each dialog asks about a different write.
+func (a *application) mt5ConfirmButtons(c *ui.Context, t *ui.Theme, k palette, key, sendLabel string, cancel, send func()) {
 	ui.Row(c).Gap(8).Children(func() {
-		cancel := ui.ButtonBase(c.Key("mt5-confirm-cancel")).Height(30).Grow(1).Center().Radius(6).
+		no := ui.ButtonBase(c.Key(key+"-cancel")).Height(30).Grow(1).Center().Radius(6).
 			Cursor(ui.CursorPointer).Label(lang.T("取消")).Background(k.bg).Border(1, k.line)
-		if cancel.Children(func() {
+		if no.Children(func() {
 			fixedText(c, ui.Span{Text: lang.T("取消"), Size: 12.5, Weight: 600, Color: t.Text})
 		}).Clicked() {
-			s.Pending = nil
+			cancel()
 		}
-		send := ui.ButtonBase(c.Key("mt5-confirm-send")).Height(30).Grow(1).Center().Radius(6).
+		yes := ui.ButtonBase(c.Key(key+"-send")).Height(30).Grow(1).Center().Radius(6).
 			Cursor(ui.CursorPointer).Label(sendLabel).
 			Background(k.accent.Alpha(0.18)).Border(1, k.accent.Alpha(0.6))
-		if send.Children(func() {
+		if yes.Children(func() {
 			fixedText(c, ui.Span{Text: sendLabel, Size: 12.5, Weight: 600, Color: k.accent})
 		}).Clicked() {
-			a.afterBuild(a.confirmMT5Trade)
+			a.afterBuild(send)
 		}
+	})
+}
+
+// mt5StopsDialog edits the protective prices of one position: which position
+// it is, what it carries now, what will be sent, and the button that sends it.
+// It is the whole of setting stops on something already held, and it is its
+// own asking, so no second dialog stands over it.
+func (a *application) mt5StopsDialog(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	p := s.StopsFor
+	if p == nil {
+		return
+	}
+	w := float32(320)
+	x := (a.plotW - w) / 2
+	y := max((a.plotH-290)/2, 60)
+	side := lang.T("多")
+	if p.Side == mt5trade.Sell {
+		side = lang.T("空")
+	}
+	ui.Column(c.Key("mt5-stops-dialog")).Absolute().Left(max(x, 8)).Top(y).Width(w).Padding(16).Gap(10).Radius(10).
+		Background(k.field).Border(1, k.accent.Alpha(0.7)).
+		Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.32)).Label(lang.T("设置止损止盈")).Children(func() {
+		ui.Text(c, lang.F("设置 #%d 的止损止盈", p.Ticket)).FontSize(14).FontWeight(600).TextColor(t.Text)
+		ui.Text(c, lang.F("%s %s %s 手 · 现价 %s", mt5SymbolText(p.Symbol), side, mt5Num(p.Volume),
+			mt5PriceText(p.PriceNow, s.Spec.Digits))).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, lang.F("当前：%s", mt5StopsLine(*p, s.Spec.Digits))).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		replayDivider(c, k, false)
+		for _, in := range []struct {
+			key, name string
+			text      *string
+		}{{"mt5-stops-sl", "止损价格", &s.StopsSL}, {"mt5-stops-tp", "止盈价格", &s.StopsTP}} {
+			ui.Column(c).Gap(2).Children(func() {
+				ui.Text(c, lang.T(in.name)).FontSize(11).TextColor(t.TextMuted)
+				ui.TextInput(c.Key(in.key), in.text).FillWidth().Height(28).FontSize(12).FontFeatures("tnum").
+					Background(k.bg).Placeholder(lang.T("留空即撤掉")).Label(lang.T(in.name)).ReadOnly(s.Writing)
+			})
+		}
+		ui.Text(c, lang.T("留空的那一项会被撤掉")).FontSize(10.5).TextColor(t.TextMuted)
+		replayDivider(c, k, false)
+		a.mt5ConfirmButtons(c, t, k, "mt5-stops", lang.T("确认设置"),
+			func() { s.StopsFor = nil }, a.confirmMT5Stops)
 	})
 }
 
@@ -438,34 +506,60 @@ func (a *application) mt5PositionList(c *ui.Context, t *ui.Theme, k palette) {
 		if p.Side == mt5trade.Sell {
 			side = lang.T("空")
 		}
-		row := ui.Row(c.Key(fmt.Sprintf("mt5-pos-%d", p.Ticket))).FillWidth().Gap(6).AlignItems(ui.Center).
-			Padding(4, 6).Radius(4).Label(lang.F("#%d %s %s", p.Ticket, p.Symbol, side))
+		row := ui.Row(c.Key(fmt.Sprintf("mt5-pos-%d", p.Ticket))).FillWidth().
+			Padding(5, 6).Radius(4).Label(lang.F("#%d %s %s", p.Ticket, p.Symbol, side))
 		if row.Hovered() {
 			row.Background(k.hover)
 		}
 		row.Children(func() {
-			ui.Text(c, lang.F("#%d", p.Ticket)).FontSize(11).FontFeatures("tnum").
-				TextColor(t.TextMuted).Shrink(0).SingleLine()
-			ui.Text(c, lang.F("%s %s", side, mt5Num(p.Volume))).FontSize(12).
-				TextColor(t.Text).Shrink(0).SingleLine()
-			ui.Text(c, lang.F("%s → %s", mt5PriceText(p.PriceOpen, s.Spec.Digits),
-				mt5PriceText(p.PriceNow, s.Spec.Digits))).FontSize(11).FontFeatures("tnum").
-				TextColor(t.TextMuted).Grow(1).SingleLine()
-			ui.Text(c, formatCompactSignedUSD(p.Profit)).FontSize(11).FontFeatures("tnum").
-				TextColor(k.move(p.Profit)).Shrink(0).SingleLine()
-			b := ui.ButtonBase(c.Key(fmt.Sprintf("mt5-pos-close-%d", p.Ticket))).Height(22).PaddingX(7).
-				Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).
-				Label(lang.F("平仓 #%d", p.Ticket)).Border(1, k.line).Disabled(!a.mt5CanWrite())
-			if b.Hovered() {
-				b.Background(k.hover)
-			}
-			if b.Children(func() {
-				fixedText(c, ui.Span{Text: lang.T("MT5 平仓"), Size: 11, Weight: 600, Color: t.Text})
-			}).Clicked() {
-				a.afterBuild(func() { a.reviewMT5Close(picked) })
-			}
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				// What it is, what it is worth, and what can be done to it.
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, lang.F("#%d", p.Ticket)).FontSize(11).FontFeatures("tnum").
+						TextColor(t.TextMuted).Shrink(0).SingleLine()
+					ui.Text(c, lang.F("%s %s", side, mt5Num(p.Volume))).FontSize(12).
+						TextColor(t.Text).Shrink(0).SingleLine()
+					ui.Text(c, formatCompactSignedUSD(p.Profit)).FontSize(11).FontFeatures("tnum").
+						TextColor(k.move(p.Profit)).Grow(1).SingleLine()
+					a.mt5StopsButton(c, t, k, fmt.Sprintf("mt5-pos-stops-%d", p.Ticket), picked, 22)
+					b := ui.ButtonBase(c.Key(fmt.Sprintf("mt5-pos-close-%d", p.Ticket))).Height(22).PaddingX(7).
+						Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).
+						Label(lang.F("平仓 #%d", p.Ticket)).Border(1, k.line).Disabled(!a.mt5CanWrite())
+					if b.Hovered() {
+						b.Background(k.hover)
+					}
+					if b.Children(func() {
+						fixedText(c, ui.Span{Text: lang.T("MT5 平仓"), Size: 11, Weight: 600, Color: t.Text})
+					}).Clicked() {
+						a.afterBuild(func() { a.reviewMT5Close(picked) })
+					}
+				})
+				// Where it stands, and the stops it carries: what a trader
+				// reads before deciding whether to change them.
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, lang.F("%s → %s", mt5PriceText(p.PriceOpen, s.Spec.Digits),
+						mt5PriceText(p.PriceNow, s.Spec.Digits))).FontSize(11).FontFeatures("tnum").
+						TextColor(t.TextMuted).Shrink(0).SingleLine()
+					ui.Text(c, mt5StopsLine(p, s.Spec.Digits)).FontSize(11).FontFeatures("tnum").
+						TextColor(t.TextMuted).Grow(1).SingleLine()
+				})
+			})
 		})
 	}
+}
+
+// mt5StopsLine says what a position's protective prices are, or that it has
+// none: the one thing read before deciding to change them.
+func mt5StopsLine(p mt5trade.Position, digits int) string {
+	switch {
+	case p.SL > 0 && p.TP > 0:
+		return lang.F("止损 %s · 止盈 %s", mt5PriceText(p.SL, digits), mt5PriceText(p.TP, digits))
+	case p.SL > 0:
+		return lang.F("止损 %s · 无止盈", mt5PriceText(p.SL, digits))
+	case p.TP > 0:
+		return lang.F("无止损 · 止盈 %s", mt5PriceText(p.TP, digits))
+	}
+	return lang.T("没有止损止盈")
 }
 
 // mt5PositionModeText2 says whether opposite positions may stand at once.

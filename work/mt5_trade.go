@@ -54,6 +54,14 @@ type mt5TradeState struct {
 	Pending    *mt5Pending
 	Confirm    bool // ask before sending, on by default
 	ReportOpen bool
+
+	// StopsFor is the position whose protective prices are being edited, nil
+	// when that dialog is shut; StopsSL and StopsTP are what is typed in it,
+	// empty for none. They are kept apart from SL and TP above, which belong
+	// to the next order: one pair of stops cannot be meant for two things.
+	StopsFor *mt5trade.Position
+	StopsSL  string
+	StopsTP  string
 }
 
 // mt5Pending is an order as the confirmation dialog shows it: everything the
@@ -365,7 +373,8 @@ func mt5PriceField(text string) (float64, error) {
 }
 
 // mt5CheckStops is the server's minimum distance from the quote to a stop,
-// checked here so a trader is told before the server tells them.
+// checked here so a trader is told before the server tells them. An order is
+// priced on the quote it fills at: the ask for a buy, the bid for a sell.
 func mt5CheckStops(sp mt5trade.Spec, side mt5trade.Side, price, sl, tp float64) error {
 	if sp.StopsLevel <= 0 {
 		return nil
@@ -378,6 +387,31 @@ func mt5CheckStops(sp mt5trade.Spec, side mt5trade.Side, price, sl, tp float64) 
 			ref = sp.Bid
 		}
 	}
+	return mt5StopsClearOf(sp, ref, side, sl, tp)
+}
+
+// mt5CheckPositionStops is the same distance for a position already held,
+// which is marked at the quote it would be closed at: the bid for a long one,
+// the ask for a short. A long's stop is reached by the bid falling, so a stop
+// measured from the ask would pass here and be refused by the server.
+func mt5CheckPositionStops(sp mt5trade.Spec, p mt5trade.Position, sl, tp float64) error {
+	if sp.StopsLevel <= 0 {
+		return nil
+	}
+	ref := sp.Bid
+	if p.Side == mt5trade.Sell {
+		ref = sp.Ask
+	}
+	if ref <= 0 {
+		ref = p.PriceNow
+	}
+	return mt5StopsClearOf(sp, ref, p.Side, sl, tp)
+}
+
+// mt5StopsClearOf is whether sl and tp sit a stops level away from ref, on
+// the sides a position of side needs: the target beyond it, the stop short of
+// it.
+func mt5StopsClearOf(sp mt5trade.Spec, ref float64, side mt5trade.Side, sl, tp float64) error {
 	if ref <= 0 {
 		return nil
 	}
@@ -432,6 +466,7 @@ func (a *application) reviewMT5Entry(side mt5trade.Side) {
 		return
 	}
 	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec}
+	s.StopsFor = nil
 	if !s.Confirm {
 		a.confirmMT5Trade()
 	}
@@ -451,6 +486,7 @@ func (a *application) reviewMT5Close(p mt5trade.Position) {
 		return
 	}
 	closing := p
+	s.StopsFor = nil
 	s.Pending = &mt5Pending{Account: s.Account, Spec: s.Spec, Closing: &closing}
 	if !s.Confirm {
 		a.confirmMT5Trade()
@@ -567,6 +603,102 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 	}()
 }
 
+// reviewMT5Stops opens the dialog for p's protective prices, filled with what
+// the position carries now: a stop is changed from where it is, and taken
+// away by emptying its field.
+func (a *application) reviewMT5Stops(p mt5trade.Position) {
+	s := a.mt5View()
+	if !a.mt5CanWrite() {
+		return
+	}
+	if p.Ticket == 0 {
+		s.Message = lang.T("没有持仓的 ticket，无法设置止损止盈")
+		return
+	}
+	picked := p
+	s.Pending = nil // one dialog at a time: two asks on one screen is no ask
+	s.StopsFor = &picked
+	s.StopsSL, s.StopsTP = mt5StopsText(p.SL, s.Spec.Digits), mt5StopsText(p.TP, s.Spec.Digits)
+	s.Message = ""
+}
+
+// confirmMT5Stops sends the dialog's prices for the position the dialog names.
+// The dialog is itself the asking: it shows the ticket, the prices the position
+// holds now and the ones that will be sent, and nothing goes out until it is
+// confirmed. A second dialog on top of it would ask the same question twice.
+func (a *application) confirmMT5Stops() {
+	s := a.mt5View()
+	p := s.StopsFor
+	if p == nil || !a.mt5CanWrite() {
+		return
+	}
+	sl, err := mt5PriceField(s.StopsSL)
+	if err != nil {
+		s.Message = lang.T("止损价格无效")
+		return
+	}
+	tp, err := mt5PriceField(s.StopsTP)
+	if err != nil {
+		s.Message = lang.T("止盈价格无效")
+		return
+	}
+	if sl == p.SL && tp == p.TP {
+		s.StopsFor = nil
+		s.Message = lang.T("止损止盈没有改动")
+		return
+	}
+	if err := mt5CheckPositionStops(s.Spec, *p, sl, tp); err != nil {
+		s.Message = mt5ErrorText(err)
+		return
+	}
+	target := *p
+	s.StopsFor = nil
+	s.Writing = true
+	s.Message = lang.T("正在设置止损止盈…")
+	c := a.mt5Client()
+	go func() {
+		// As in sendMT5: a panic must not be the end of the window, and
+		// Writing must come back or the panel is shut for good.
+		defer func() {
+			if r := recover(); r != nil {
+				logCrash("mt5 stops", r)
+				a.post(func() {
+					mt5.mu.Lock()
+					s.Writing = false
+					s.Message = lang.T("设置止损止盈时出错，详见 crash.log")
+					mt5.mu.Unlock()
+				})
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		defer c.Disconnect()
+		_, err := c.SetStops(ctx, target, sl, tp)
+		var msg string
+		if err != nil {
+			msg = mt5ErrorText(err)
+		} else {
+			msg = lang.F("已设置 #%d 的止损止盈", target.Ticket)
+		}
+		a.post(func() {
+			mt5.mu.Lock()
+			s.Writing = false
+			s.Message = msg
+			mt5.mu.Unlock()
+		})
+		a.refreshMT5(true)
+	}()
+}
+
+// mt5StopsText is a protective price as its field starts: nothing where the
+// position has none.
+func mt5StopsText(v float64, digits int) string {
+	if v <= 0 {
+		return ""
+	}
+	return mt5PriceText(v, digits)
+}
+
 // mt5SideText is a side in Chinese.
 func mt5SideText(side mt5trade.Side) string {
 	if side == mt5trade.Sell {
@@ -652,6 +784,8 @@ func mt5ErrorText(err error) string {
 		return lang.T("没有指定交易品种")
 	case mt5trade.CodeNoTicket:
 		return lang.T("没有持仓的 ticket，无法平仓")
+	case mt5trade.CodeNoStopsTicket:
+		return lang.T("没有持仓的 ticket，无法设置止损止盈")
 	case mt5trade.CodeWatch:
 		return lang.F("%s 无法加入终端的市场报价：%v", argAt(a, 0), e.Cause)
 	case mt5trade.CodeSpec:

@@ -59,6 +59,7 @@ func TestEveryCodeIsCarriedByAnError(t *testing.T) {
 func allCodes() []Code {
 	return []Code{
 		CodeUnknown, CodeUnsupported, CodeNoTerminal, CodeNoSymbol, CodeNoTicket,
+		CodeNoStopsTicket,
 		CodeWatch, CodeSpec, CodeAccount, CodePositions, CodeOrders, CodeMargin,
 		CodeProfit, CodeCheck, CodeSend, CodeBadSide, CodeBadKind, CodeBadVolume,
 		CodeBadCloseVolume, CodeLoginMismatch, CodeLiveAccount, CodeTradeDisabled,
@@ -77,6 +78,7 @@ func allErrors() []error {
 		Errf(CodeUnsupported, nil),
 		Errf(CodeNoSymbol, nil),
 		Errf(CodeNoTicket, nil),
+		Errf(CodeNoStopsTicket, nil),
 		Errf(CodeNoTerminal, cause),
 		Errf(CodeWatch, cause, "XAUUSD"),
 		Errf(CodeSpec, cause, "XAUUSD"),

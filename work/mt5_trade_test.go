@@ -397,4 +397,17 @@ func TestMT5Shots(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-close-confirm")
+
+	// The stops of a position already held: the list says what each carries,
+	// and the dialog asks for the one that was clicked.
+	s.Pending = nil
+	mt5TestStops(a)
+	s.Open = true
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-stops-list")
+	a.reviewMT5Stops(s.Positions[0])
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-stops-dialog")
 }

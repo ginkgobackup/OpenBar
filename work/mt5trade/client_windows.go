@@ -552,6 +552,44 @@ func closeRequest(p Position, sp Spec, deviation int) (gomt5.TradeRequest, error
 // ErrNoTicket is a position given to Close without its ticket.
 var ErrNoTicket = Errf(CodeNoTicket, nil)
 
+// SetStops moves the protective prices of a position that is already open. A
+// zero takes one away: the server reads 0 as none, so clearing a stop is the
+// same request as setting one.
+//
+// It names the position by ticket, as Close does: a hedging account holds
+// several in one market at once, and the stops a trader sets belong to the
+// one they are looking at.
+func (c *Client) SetStops(ctx context.Context, p Position, sl, tp float64) (Result, error) {
+	if err := c.guard(ctx); err != nil {
+		return Result{}, err
+	}
+	if p.Ticket == 0 {
+		return Result{}, Errf(CodeNoStopsTicket, nil)
+	}
+	if p.Symbol == "" {
+		return Result{}, ErrNoSymbol
+	}
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	req := gomt5.TradeRequest{
+		Action:   gomt5.TradeActionSLTP,
+		Symbol:   p.Symbol,
+		Position: p.Ticket,
+		SL:       sl,
+		TP:       tp,
+		Comment:  clipComment("ob-stops"),
+		// The server matches on the ticket; the side is the position's own,
+		// which is what the terminal itself sends.
+		Type: gomt5.OrderTypeBuy,
+	}
+	if p.Side == Sell {
+		req.Type = gomt5.OrderTypeSell
+	}
+	return c.submit(ctx, conn, req)
+}
+
 // Check is Send without sending: the server prices the margin, and says
 // whether it would take the order. Nothing on the account changes.
 func (c *Client) Check(ctx context.Context, r Request) (*CheckResult, error) {
