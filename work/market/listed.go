@@ -168,8 +168,11 @@ func IsEastmoney(id string) bool {
 }
 
 // IsListed is whether a market is one of an exchange's, a future, a stock
-// or an index, rather than Binance's.
-func IsListed(id string) bool { return IsYahoo(id) || IsEastmoney(id) || IsCnFuture(id) || IsMT5(id) }
+// or an index, rather than Binance's. An MT5 market is an exchange's: its
+// broker is its exchange.
+func IsListed(id string) bool {
+	return IsYahoo(id) || IsEastmoney(id) || IsCnFuture(id) || IsMT5(id)
+}
 
 // session is when a market trades on a day, from its open: the morning's and
 // the afternoon's, as times of day on its exchange's clock.

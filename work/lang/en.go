@@ -229,6 +229,7 @@ var en = map[string]string{
 	"港股":                   "Hong Kong stocks",
 	"韩股":                   "Korean stocks",
 	"日股":                   "Japanese stocks",
+	"MT5":                  "MT5",
 	"外汇":                   "Forex",
 	"在上面搜索币、期货或美股，点一下就会加进来":                        "Search above for coins, futures or US stocks; a click adds one here",
 	"点一下收起，拖动标题可以调换分区的顺序":                          "Click to fold; drag the title to reorder the sections",

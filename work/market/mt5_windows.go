@@ -5,7 +5,6 @@ package market
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -457,9 +456,13 @@ func (m *MT5) Symbols(ctx context.Context, names ...string) ([]Symbol, error) {
 	return out, nil
 }
 
-// Watch passes on the last price of each of symbols as it changes, from the
-// tick the terminal's server stamps, the skew off its time: quotes fancier
-// than one in 20 seconds cost the terminal a request each, so the bid.
+// Watch passes on the last price of each of symbols as it changes, the bid,
+// and the close the move counts from: the last day's, the one before the
+// day now trading. The terminal reports a change too, but not the same one
+// in every market: gold's was the price less its move, the euro's was that
+// hundreds of times over, so the day's close is what is asked for. A market
+// the broker has closed nothing in yet has no close, 0, and the watchlist
+// leaves its move out rather than making one up.
 func (m *MT5) Watch(ctx context.Context, symbols []string, fn func(Ticker)) error {
 	codes := make([]string, 0, len(symbols))
 	byCode := map[string]string{}
@@ -480,30 +483,46 @@ func (m *MT5) Watch(ctx context.Context, symbols []string, fn func(Ticker)) erro
 			return err
 		}
 	}
-	quotes, err := c.PollQuotes(ctx, codes, 500*time.Millisecond)
-	if err != nil {
-		return fmt.Errorf("mt5: %w", err)
-	}
+	closes := map[string]float64{}
+	day := int64(0)
 	sent := map[string]float64{}
 	for {
+		now := time.Now().UnixMilli()
+		if today := now / 86_400_000; day != today { // the closes move once a day
+			day = today
+			for _, code := range codes {
+				closes[code] = m.prevClose(ctx, code, now)
+			}
+		}
+		for _, code := range codes {
+			si, err := c.SymbolInfo(ctx, code)
+			if err != nil || si == nil {
+				continue
+			}
+			p := si.Bid
+			if p <= 0 {
+				p = si.Last
+			}
+			if p <= 0 || sent[code] == p {
+				continue
+			}
+			sent[code] = p
+			fn(Ticker{Symbol: byCode[code], Last: p, Open: closes[code]})
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case batch, ok := <-quotes:
-			if !ok {
-				return fmt.Errorf("%w（%s）", ErrMT5, strings.Join(codes, ", "))
-			}
-			for code, t := range batch {
-				p := t.Bid
-				if p <= 0 {
-					p = t.Last
-				}
-				if p <= 0 || sent[code] == p {
-					continue
-				}
-				sent[code] = p
-				fn(Ticker{Symbol: byCode[code], Last: p})
-			}
+		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+// prevClose is the close of the day before the one now trading, in UTC,
+// 0 where the broker has no two days of the market.
+func (m *MT5) prevClose(ctx context.Context, code string, now int64) float64 {
+	bars, err := m.Klines(ctx, MT5Prefix+code, "1d", now, 2)
+	if err != nil || len(bars) < 2 {
+		return 0
+	}
+	return bars[len(bars)-1].O // the trading day's open is the close before it
 }
