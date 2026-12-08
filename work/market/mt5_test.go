@@ -27,6 +27,27 @@ func TestMT5BarsAreUTC(t *testing.T) {
 	}
 }
 
+// TestMT5AsksForAPlot fills a plot of a month's minutes. The terminal answers
+// five thousand at most in one request, so a page as long as the plot takes
+// several: capped at exactly that, the days before them never come.
+func TestMT5AsksForAPlot(t *testing.T) {
+	const plot = 5280
+	if got := clampMT5Limit(plot); got != plot {
+		t.Fatalf("a plot's %d bars are asked for as %d", plot, got)
+	}
+	// A month of a day's minutes: 1440 of them a day, the market open five.
+	if want := 1440 * 26; clampMT5Limit(want) != want {
+		t.Fatalf("a month's %d bars are asked for as %d", want, clampMT5Limit(want))
+	}
+	for _, ask := range []struct{ in, want int }{
+		{0, 1}, {-5, 1}, {mt5Most, mt5Most}, {mt5Most + 1, mt5Most},
+	} {
+		if got := clampMT5Limit(ask.in); got != ask.want {
+			t.Errorf("%d bars asked for as %d, want %d", ask.in, got, ask.want)
+		}
+	}
+}
+
 func TestMT5IsMT5(t *testing.T) {
 	for _, id := range []string{"MT5:XAUUSD", "MT5:NAS100", "MT5:0005.HKG"} {
 		if !IsMT5(id) {

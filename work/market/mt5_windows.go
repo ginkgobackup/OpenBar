@@ -36,9 +36,9 @@ type MT5 struct {
 	tf       sync.Map // interval key -> gomt5.Timeframe
 	sel      sync.Map // the terminal's symbols already in its Market Watch
 
-	listMu   sync.Mutex // the broker's list of its markets
-	list     []MT5Symbol
-	listed   time.Time
+	listMu sync.Mutex // the broker's list of its markets
+	list   []MT5Symbol
+	listed time.Time
 }
 
 var _ Feed = (*MT5)(nil)
@@ -212,6 +212,16 @@ func mt5Bars(rates []gomt5.Rate, skew time.Duration) []Bar {
 	return out
 }
 
+// mt5Most is the most bars one Klines asks for. A plot zoomed out to the
+// smallest spacing shows some five thousand bars, more than the terminal
+// answers in one request, so a page meant to fill it is longer than that and
+// paged asks back as many requests as it takes: a month of a day's 1440
+// minutes is some 30 thousand, which is what a month of the chart costs.
+const mt5Most = 40_000
+
+// clampMT5Limit is limit within what Klines asks for, one bar at least.
+func clampMT5Limit(limit int) int { return min(max(limit, 1), mt5Most) }
+
 // Klines returns up to limit bars opening at or before end (Unix ms, 0 for
 // now), oldest first, in UTC.
 func (m *MT5) Klines(ctx context.Context, symbol, interval string, end int64, limit int) ([]Bar, error) {
@@ -226,7 +236,7 @@ func (m *MT5) Klines(ctx context.Context, symbol, interval string, end int64, li
 	if limit <= 0 || end <= 0 {
 		end = time.Now().UnixMilli()
 	}
-	limit = min(max(limit, 1), 5000)
+	limit = clampMT5Limit(limit)
 	tf, err := m.timeframe(interval)
 	if err != nil {
 		return nil, err
@@ -287,7 +297,7 @@ func (m *MT5) span(ctx context.Context, code string, tf gomt5.Timeframe, size in
 		return nil, err
 	}
 	skew := m.skewOf(c, code)
-	from := time.UnixMilli(end-(int64(limit)+1)*size).Add(skew).Unix()
+	from := time.UnixMilli(end - (int64(limit)+1)*size).Add(skew).Unix()
 	rates, err := c.CopyRatesRange(ctx, code, tf, from, time.UnixMilli(end).Add(skew).Unix())
 	if err != nil {
 		return nil, fmt.Errorf("mt5 %s: %w", code, err)

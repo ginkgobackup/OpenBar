@@ -601,7 +601,7 @@ func holdPrices(sc *prices, shown prices) bool {
 // the last of the bars.
 const (
 	olderPage = 1000
-	olderMax  = 8000 // the longest run of older bars one request asks for
+	olderMax  = 40_000 // the longest run of older bars one request asks for
 	olderEdge = 200
 )
 
