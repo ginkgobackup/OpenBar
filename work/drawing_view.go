@@ -769,6 +769,7 @@ func (a *application) drawingBarItems(c *ui.Context, t *ui.Theme, k palette, d *
 				ui.Text(c, lang.T(f.unit)).FontSize(12).TextColor(t.TextMuted).Margin(0, 0, 0, 6).SingleLine()
 				ui.NumberInput(c.Key("position-"+f.key), p, f.lo, f.hi, f.step).Width(150).Shrink(0).ReadOnly(a.drawingLocked(d)).Label(lang.T(f.name)).Tooltip(lang.T(f.tip))
 			}
+			a.mt5LineOrderControls(c, t, k, d)
 		default:
 			widthButtons(c, t, k, "width", d.Width, func(w float64) {
 				a.remember("")

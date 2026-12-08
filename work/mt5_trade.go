@@ -41,6 +41,12 @@ type mt5TradeState struct {
 	SL, TP    string
 	Deviation string // points, "" for the terminal's own spread
 
+	// How the next order's size is decided, and what it is decided from. An
+	// empty Size is the lots typed, as it always was.
+	Size     mt5SizeMode
+	RiskPct  string // of the balance, when sized by risk
+	Leverage string // times the equity, when sized by leverage
+
 	Writing  bool
 	Querying bool
 	Message  string
@@ -49,6 +55,7 @@ type mt5TradeState struct {
 	// The menus the bar's buttons open.
 	Kinds bool
 	Stops bool
+	Sizes bool
 
 	// Pending is the order waiting for its confirmation, if any: a trade
 	// that spends money is not sent on a single click by default.
@@ -93,6 +100,11 @@ type mt5Pending struct {
 	// close spends what the position holds as surely as an order spends
 	// margin, so it is asked about the same way.
 	Closing *mt5trade.Position
+
+	// Note is what the confirmation adds to the order's own rows: how what
+	// was drawn or typed became the prices the server is told. "" for an
+	// order whose rows say everything.
+	Note string
 }
 
 var mt5 = struct {
@@ -306,48 +318,48 @@ func (a *application) refreshMT5(sync bool) {
 	}()
 }
 
-// mt5CanWrite is whether an order may be sent right now.
-func (a *application) mt5CanWrite() bool {
+// mt5WriteBlocked says why an order may not be sent right now, "" when it
+// may. A button that cannot be pressed has to say why, so the reason is kept
+// and mt5CanWrite only asks it.
+func (a *application) mt5WriteBlocked() string {
 	s := a.mt5View()
-	if s.Writing || s.Querying {
-		return false
-	}
-	if s.Terminal == "" || !s.Account.Trading || !s.Account.Expert {
-		return false
-	}
-	if !s.Account.Demo {
-		return false // the client refuses it too; not showing a live button
+	switch {
+	case s.Writing:
+		return lang.T("上一笔交易还没回来")
+	case s.Querying:
+		return lang.T("正在读取账户")
+	case s.Terminal == "":
+		return lang.T("未选择终端")
+	case !s.Account.Trading || !s.Account.Expert:
+		return lang.T("终端不允许交易")
+	case !s.Account.Demo:
+		return lang.T("终端登录的是实盘账户：本面板只做模拟账户，已拒绝交易")
 	}
 	if _, ok := mt5SymbolOf(a.symbol); !ok {
-		return false
+		return lang.T("MT5 下单只能在 MetaTrader 5 的品种图上")
 	}
-	return s.Spec.VolumeStep > 0
+	if s.Spec.VolumeStep <= 0 {
+		return lang.T("还没有读到品种的规则")
+	}
+	return ""
 }
+
+// mt5CanWrite is whether an order may be sent right now.
+func (a *application) mt5CanWrite() bool { return a.mt5WriteBlocked() == "" }
 
 // mt5Request is the order the panel has typed, as the terminal will be told
 // it. The price is the quote's for a market order and the typed one
-// otherwise; the stops are 0 where they are left empty.
+// otherwise; the stops are 0 where they are left empty. The size follows the
+// panel's mode: the lots typed, what the stop may lose, or the leverage the
+// position would run at.
 func (a *application) mt5Request(side mt5trade.Side) (mt5trade.Request, error) {
 	s := a.mt5View()
 	symbol, ok := mt5SymbolOf(a.symbol)
 	if !ok {
 		return mt5trade.Request{}, errors.New(lang.T("MT5 下单只能在 MetaTrader 5 的品种图上"))
 	}
-	vol, err := strconv.ParseFloat(strings.TrimSpace(s.Volume), 64)
-	if err != nil || vol <= 0 {
-		return mt5trade.Request{}, errors.New(lang.T("请填写有效的手数"))
-	}
-	// The market's step is checked here rather than after the round trip:
-	// 0.001 lots on gold is under the minimum the terminal would refuse.
-	if s.Spec.VolumeStep > 0 {
-		if _, ok := mt5trade.RoundVolume(vol, s.Spec.VolumeStep, s.Spec.MinVolume, s.Spec.MaxVolume); !ok {
-			return mt5trade.Request{}, errors.New(lang.F("手数 %s 不在 %s 的 %s~%s 之内（步长 %s）",
-				strings.TrimSpace(s.Volume), symbol,
-				mt5trade.Num(s.Spec.MinVolume), mt5trade.Num(s.Spec.MaxVolume), mt5trade.Num(s.Spec.VolumeStep)))
-		}
-	}
 	req := mt5trade.Request{
-		Symbol: symbol, Side: side, Kind: s.Kind, Volume: vol,
+		Symbol: symbol, Side: side, Kind: s.Kind,
 		Comment: "openbar", Magic: mt5Magic,
 	}
 	if s.Kind != mt5trade.Market {
@@ -371,10 +383,93 @@ func (a *application) mt5Request(side mt5trade.Side) (mt5trade.Request, error) {
 		return mt5trade.Request{}, errors.New(lang.T("止盈价格无效"))
 	}
 	req.SL, req.TP = sl, tp
+	vol, err := a.mt5SizeFor(side, req.Price, sl)
+	if err != nil {
+		return mt5trade.Request{}, err
+	}
+	req.Volume = vol
+	if err := mt5StopsSide(side, mt5OrderRef(s.Spec, side, req.Price), sl, tp); err != nil {
+		return mt5trade.Request{}, err
+	}
 	if err := mt5CheckStops(s.Spec, side, req.Price, sl, tp); err != nil {
 		return mt5trade.Request{}, err
 	}
 	return req, nil
+}
+
+// mt5VolumeOf reads a typed size in lots and checks it against the market's
+// own limits, which the server would refuse rather than round.
+func mt5VolumeOf(text string, sp mt5trade.Spec, symbol string) (float64, error) {
+	vol, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+	if err != nil || vol <= 0 {
+		return 0, errors.New(lang.T("请填写有效的手数"))
+	}
+	// The market's step is checked here rather than after the round trip:
+	// 0.001 lots on gold is under the minimum the terminal would refuse.
+	if sp.VolumeStep > 0 {
+		if _, ok := mt5trade.RoundVolume(vol, sp.VolumeStep, sp.MinVolume, sp.MaxVolume); !ok {
+			return 0, errors.New(lang.F("手数 %s 不在 %s 的 %s~%s 之内（步长 %s）",
+				strings.TrimSpace(text), symbol,
+				mt5trade.Num(sp.MinVolume), mt5trade.Num(sp.MaxVolume), mt5trade.Num(sp.VolumeStep)))
+		}
+	}
+	return vol, nil
+}
+
+// mt5SizeFor is the lots the next order takes, by the panel's mode: the lots
+// typed, what the stop may lose of the balance, or the leverage the position
+// would run at. price is a pending order's own price, 0 for a market one,
+// which is then measured at the quote it fills at. sl is the stop the order
+// carries, which is what a risk is measured against.
+func (a *application) mt5SizeFor(side mt5trade.Side, price, sl float64) (float64, error) {
+	s := a.mt5View()
+	symbol, _ := mt5SymbolOf(a.symbol)
+	if s.Size != mt5ByRisk && s.Size != mt5ByLev {
+		return mt5VolumeOf(s.Volume, s.Spec, symbol)
+	}
+	entry := price
+	if entry <= 0 {
+		entry = s.Spec.Ask
+		if side == mt5trade.Sell {
+			entry = s.Spec.Bid
+		}
+	}
+	if entry <= 0 {
+		return 0, errors.New(lang.T("还没有行情报价，无法计算手数"))
+	}
+	if s.Size == mt5ByLev {
+		lev := mt5SizeNumber(s.Leverage)
+		if lev <= 0 {
+			return 0, errors.New(lang.T("请填写有效的杠杆倍数"))
+		}
+		// A market order is measured at the dearer of the two quotes, so that
+		// the fill cannot run at more leverage than was asked for.
+		at := entry
+		if price <= 0 && s.Spec.Ask > at {
+			at = s.Spec.Ask
+		}
+		lots, ok := mt5LeverageLots(s.Spec, s.Account.Equity, lev, at)
+		if !ok {
+			return 0, errors.New(lang.F("按 %s 倍杠杆算不出 %s 的手数：不足最小手数 %s，或还没读到品种的规则",
+				mt5Num(lev), symbol, mt5trade.Num(s.Spec.MinVolume)))
+		}
+		return lots, nil
+	}
+	// By risk the stop is what the risk is measured against, so an order
+	// without one cannot be sized — and is refused rather than sent bare.
+	if sl <= 0 {
+		return 0, errors.New(lang.T("风控模式必须先设止损：没有止损就不知道这一单能亏多少"))
+	}
+	pct := mt5SizeNumber(s.RiskPct)
+	if pct <= 0 || pct > 100 {
+		return 0, errors.New(lang.T("请填写 0 到 100 之间的风险比例"))
+	}
+	lots, ok := mt5RiskLots(s.Spec, s.Account.Balance, pct, entry, sl)
+	if !ok {
+		return 0, errors.New(lang.F("按 %s%% 风险算不出 %s 的手数：不足最小手数 %s，或还没读到品种的规则",
+			mt5Num(pct), symbol, mt5trade.Num(s.Spec.MinVolume)))
+	}
+	return lots, nil
 }
 
 // mt5Magic tags this app's orders in the terminal, so the panel can find the
@@ -392,6 +487,37 @@ func mt5PriceField(text string) (float64, error) {
 		return 0, errors.New("invalid price")
 	}
 	return v, nil
+}
+
+// mt5OrderRef is the price an order's stops are measured from: its own for a
+// pending order, the quote it fills at for a market one.
+func mt5OrderRef(sp mt5trade.Spec, side mt5trade.Side, price float64) float64 {
+	if price > 0 {
+		return price
+	}
+	if side == mt5trade.Buy {
+		return sp.Ask
+	}
+	return sp.Bid
+}
+
+// mt5StopsSide is whether the stops sit on the sides a position of side
+// needs, whatever the market's minimum distance is: the target beyond the
+// price it is measured from, the stop short of it. A market that asks for no
+// minimum distance still refuses a stop on the wrong side, and one at the
+// price itself is no stop at all.
+func mt5StopsSide(side mt5trade.Side, ref, sl, tp float64) error {
+	if ref <= 0 {
+		return nil
+	}
+	dir := direction(side)
+	if sl > 0 && (ref-sl)*dir <= 0 {
+		return errors.New(lang.T("止损在现价的错误一侧：多单的止损要低于现价，空单的止损要高于现价"))
+	}
+	if tp > 0 && (tp-ref)*dir <= 0 {
+		return errors.New(lang.T("止盈在现价的错误一侧：多单的止盈要高于现价，空单的止盈要低于现价"))
+	}
+	return nil
 }
 
 // mt5CheckStops is the server's minimum distance from the quote to a stop,

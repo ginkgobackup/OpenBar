@@ -172,9 +172,31 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 		ui.TextInput(c.Key("mt5-price"), &s.Price).Width(84).Height(28).FontSize(12).FontFeatures("tnum").
 			Background(k.bg).Placeholder(lang.T("价格")).Label(lang.T("MT5 委托价格")).ReadOnly(s.Writing)
 	}
-	ui.TextInput(c.Key("mt5-volume"), &s.Volume).Width(66).Height(28).FontSize(12.5).FontFeatures("tnum").
-		Background(k.bg).Placeholder(lang.T("MT5 手数")).Label(lang.T("MT5 下单手数")).ReadOnly(s.Writing)
-	ui.Text(c, lang.T("手")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+	a.paperMenuButton(c, t, k, "mt5-size", mt5SizeModeText(s.Size), lang.T("手数怎么定"), &s.Sizes, nil, func() {
+		ui.Column(c).Width(150).Padding(4).Gap(2).Children(func() {
+			for _, o := range mt5SizeModes {
+				if paperChoice(c, t, k, "mt5-size-"+string(o.mode), lang.T(o.label), s.Size == o.mode, s.Writing) {
+					s.Size, s.Sizes = o.mode, false
+				}
+			}
+		})
+	})
+	switch s.Size {
+	case mt5ByRisk:
+		ui.TextInput(c.Key("mt5-risk"), &s.RiskPct).Width(56).Height(28).FontSize(12.5).FontFeatures("tnum").
+			Background(k.bg).Placeholder(lang.T("风险")).Label(lang.T("风险占余额的百分比")).ReadOnly(s.Writing).
+			Tooltip(lang.T("打到止损时亏掉余额的百分之几；必须先在「新单止损止盈」里设止损"))
+		ui.Text(c, lang.T("%")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+	case mt5ByLev:
+		ui.TextInput(c.Key("mt5-leverage"), &s.Leverage).Width(56).Height(28).FontSize(12.5).FontFeatures("tnum").
+			Background(k.bg).Placeholder(lang.T("杠杆")).Label(lang.T("杠杆倍数")).ReadOnly(s.Writing).
+			Tooltip(lang.T("这一单的市值是净值的多少倍；手数向下取整，不会超过这个倍数"))
+		ui.Text(c, lang.T("倍")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+	default:
+		ui.TextInput(c.Key("mt5-volume"), &s.Volume).Width(66).Height(28).FontSize(12.5).FontFeatures("tnum").
+			Background(k.bg).Placeholder(lang.T("MT5 手数")).Label(lang.T("MT5 下单手数")).ReadOnly(s.Writing)
+		ui.Text(c, lang.T("手")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+	}
 	a.paperMenuButton(c, t, k, "mt5-stops", a.mt5StopsLabel(), lang.T("随下一笔订单一起交给服务器，不改动已有持仓"), &s.Stops, nil, func() {
 		ui.Column(c).Width(200).Padding(4).Gap(4).Children(func() {
 			for _, in := range []struct {
@@ -198,6 +220,10 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 	if compact {
 		padX = 6
 	}
+	// A size worked out from a risk or a leverage is written on the button
+	// that sends it: the trader reads the lots before pressing, not after.
+	px, sl := mt5TypedPrice(s), mt5TypedStop(s)
+	sized := s.Size == mt5ByRisk || s.Size == mt5ByLev
 	for _, o := range []struct {
 		key, label string
 		tint, ink  ui.Color
@@ -206,16 +232,31 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 		{"mt5-buy", lang.T("MT5 买入"), k.up, k.upInk, mt5trade.Buy},
 		{"mt5-sell", lang.T("MT5 卖出"), k.down, k.downInk, mt5trade.Sell},
 	} {
+		label, tip, ready := o.label, "", true
+		switch {
+		case !a.mt5CanWrite():
+			ready, tip = false, a.mt5WriteBlocked()
+		case sized:
+			vol, err := a.mt5SizeFor(o.side, px, sl)
+			if err != nil {
+				ready, tip = false, mt5ErrorText(err)
+			} else {
+				label, tip = lang.F("%s %s", o.label, mt5Num(vol)), lang.F("这一单 %s 手", mt5Num(vol))
+			}
+		}
 		b := ui.ButtonBase(c.Key(o.key)).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
-			Cursor(ui.CursorPointer).Label(o.label).Border(1, o.tint.Alpha(0.45)).
-			Disabled(!a.mt5CanWrite())
+			Cursor(ui.CursorPointer).Label(label).Border(1, o.tint.Alpha(0.45)).
+			Disabled(!ready)
+		if tip != "" {
+			b.Tooltip(tip)
+		}
 		bg := o.tint.Alpha(0.16)
 		if b.Hovered() {
 			bg = o.tint.Alpha(0.28)
 		}
 		b.Background(bg)
 		if b.Children(func() {
-			fixedText(c, ui.Span{Text: o.label, Size: 12.5, Weight: 600, Color: o.ink})
+			fixedText(c, ui.Span{Text: label, Size: 12.5, Weight: 600, Color: o.ink, Features: "tnum"})
 		}).Clicked() {
 			side := o.side
 			a.afterBuild(func() { a.reviewMT5Entry(side) })
@@ -337,11 +378,15 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 			{"价格", mt5OrderPriceText(p)},
 			{"止损", mt5StopText(p.Request.SL, p.Spec.Digits)},
 			{"止盈", mt5StopText(p.Request.TP, p.Spec.Digits)},
+			{"杠杆", mt5OrderLeverageText(p)},
 		} {
 			ui.Row(c).FillWidth().Children(func() {
 				ui.Text(c, lang.T(row.name)).FontSize(12).TextColor(t.TextMuted).Width(60).Shrink(0).SingleLine()
 				ui.Text(c, row.value).FontSize(12.5).FontFeatures("tnum").TextColor(t.Text).Grow(1)
 			})
+		}
+		if p.Note != "" {
+			ui.Text(c, p.Note).FontSize(11.5).TextColor(t.TextMuted).MaxWidth(w - 32)
 		}
 		replayDivider(c, k, false)
 		a.mt5ConfirmButtons(c, t, k, "mt5-confirm", sendLabel,

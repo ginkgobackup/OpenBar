@@ -209,6 +209,49 @@ func init() {
 		"MT5 终端": "MT5 terminal",
 		"找到 %d 个终端；两个以上要选一个，选错了看到的是另一个账户的报价。": "Found %d terminals; pick one when there is more than one, since the wrong one shows another account's quotes.",
 		"留空自动测：券商服务器时间比 UTC 快的钟点":             "Leave empty to measure it: how far the broker's server clock runs ahead of UTC",
+
+		// How the next order's size is decided, and what it is decided from.
+		"固定手数":             "Fixed lots",
+		"风控":               "Risk",
+		"手数怎么定":            "How the size is decided",
+		"风险占余额的百分比":        "Risk as a percent of the balance",
+		"杠杆倍数":             "Leverage multiple",
+		"倍":                "×",
+		"%.1f 倍":           "%.1f×",
+		"这一单 %s 手":         "This order is %s lots",
+		"账户 1:%d":          "Account 1:%d",
+		"账户 1:%d · 这一单 %s": "Account 1:%d · this order %s",
+		"打到止损时亏掉余额的百分之几；必须先在「新单止损止盈」里设止损":          "What the stop-loss loses of the balance; a stop-loss must be set under New order stops first",
+		"这一单的市值是净值的多少倍；手数向下取整，不会超过这个倍数":            "How many times the equity this order's worth is; the size is cut down, never above this multiple",
+		"风控模式必须先设止损：没有止损就不知道这一单能亏多少":               "Risk sizing needs a stop-loss first: without one there is no telling what the order may lose",
+		"请填写 0 到 100 之间的风险比例":                      "Enter a risk between 0 and 100 percent",
+		"请填写有效的杠杆倍数":                               "Enter a valid leverage",
+		"按 %s%% 风险算不出 %s 的手数：不足最小手数 %s，或还没读到品种的规则": "No size for %s at %s%% risk: under the minimum of %s lots, or the market's rules are not read yet",
+		"按 %s 倍杠杆算不出 %s 的手数：不足最小手数 %s，或还没读到品种的规则":  "No size for %s at %s× leverage: under the minimum of %s lots, or the market's rules are not read yet",
+		"还没有行情报价，无法计算手数":                           "No quote yet, so the size cannot be worked out",
+		"还没有读到品种的规则":                               "The market's rules have not been read yet",
+
+		// Why an order cannot be sent right now, as a button says it.
+		"上一笔交易还没回来": "The last trade has not come back yet",
+		"正在读取账户":    "Reading the account",
+		"终端不允许交易":   "The terminal does not allow trading",
+
+		// 画线下单: an order from a long or short box drawn on the chart.
+		"只有多头和空头画线可以下单":          "Only a long or a short box can place an order",
+		"这个画线还没有入场价、止盈和止损":       "This drawing has no entry, target and stop yet",
+		"画线的入场价、止损和止盈都要有价格":      "The box's entry, stop and target all need a price",
+		"还没有行情报价，无法判断画线入场价的委托类型": "No quote yet, so the kind of order the box's entry asks for cannot be told",
+		"%s 不允许交易":               "%s does not allow trading",
+		"%s 只允许买入":               "%s allows buying only",
+		"%s 只允许卖出":               "%s allows selling only",
+		"%s 只允许平仓":               "%s allows closing only",
+		"%s %s 手，%s，止损 %s，止盈 %s": "%s %s lots, %s, stop %s, target %s",
+		"画线按图表的买价画：买入的委托价、卖出的止损止盈已加上点差，K 线触线即成交": "The box is drawn in the chart's bid: a buy's order price and a sell's stop and target have the spread added, so a bar touching the line fills it",
+
+		// A stop on the wrong side of the price, whatever the market's own
+		// minimum distance is.
+		"止损在现价的错误一侧：多单的止损要低于现价，空单的止损要高于现价": "The stop is on the wrong side of the price: a long's stop must sit below it, a short's above it",
+		"止盈在现价的错误一侧：多单的止盈要高于现价，空单的止盈要低于现价": "The target is on the wrong side of the price: a long's target must sit above it, a short's below it",
 	} {
 		if _, taken := en[zh]; taken {
 			continue

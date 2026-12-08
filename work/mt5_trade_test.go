@@ -425,4 +425,19 @@ func TestMT5Shots(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-levels-off")
+
+	// A long box drawn on the chart, with the panel sizing by risk: the box's
+	// bar offers the order it stands for, in the lots the risk works out.
+	s.Positions = nil
+	s.Spec = mt5TestSized()
+	s.Account.Balance, s.Account.Equity, s.Account.Leverage = 10000, 10000, 500
+	s.Size, s.RiskPct, s.SL, s.Volume = mt5ByRisk, "1", "1990", "0.10"
+	a.add(mt5TestBox("long", 1999.00, 2005.00, 1995.00))
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-line-bar")
+	a.reviewMT5Line(cloneDrawing(mt5TestBox("long", 1999.00, 2005.00, 1995.00)))
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-line-confirm")
 }
