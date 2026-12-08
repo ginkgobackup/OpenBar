@@ -21,6 +21,12 @@ type mt5Level struct {
 	Y      float32
 	Pos    mt5trade.Position
 
+	// Off is where the line is when the price it sits at is not on the
+	// chart: -1 above the pane, 1 below it, 0 drawn across it. A position
+	// opened far from the price on screen has no line to show, and its tag
+	// says which way it lies rather than leaving a tag with nothing under it.
+	Off int
+
 	// Revision is when the positions were read, so that a tag is never drawn
 	// where a line no longer is.
 	Revision int64
@@ -81,7 +87,13 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 		if math.IsNaN(float64(yy)) || math.IsInf(float64(yy), 0) {
 			continue
 		}
-		if yy >= plot.Y && yy <= plot.Y+plot.H {
+		switch {
+		case yy < plot.Y:
+			lv.Off = -1
+		case yy > plot.Y+plot.H:
+			lv.Off = 1
+		default:
+			lv.Off = 0
 			dash(p, plot.X, yy, plot.X+plot.W, yy, 1, k.move(lv.Pos.Profit), "dotted")
 		}
 		// The tag is an overlay, laid out against the window rather than the
@@ -119,7 +131,7 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		if picked.Side == mt5trade.Sell {
 			side = lang.T("空")
 		}
-		ui.Row(c.Key(lv.Key)).Absolute().Right(axisW + 8).Top(y).Gap(4).AlignItems(ui.Center).
+		ui.Row(c.Key(lv.Key)).Absolute().Right(axisW+8).Top(y).Gap(4).AlignItems(ui.Center).
 			Padding(3, 6).Radius(4).Background(k.field).Border(1, k.accent.Alpha(0.7)).
 			Label(lang.F("#%d %s %s", picked.Ticket, side, mt5Num(picked.Volume))).Children(func() {
 			ui.Text(c, lang.F("#%d", picked.Ticket)).FontSize(11).FontFeatures("tnum").
@@ -128,6 +140,17 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 				TextColor(t.Text).Shrink(0).SingleLine()
 			ui.Text(c, formatCompactSignedUSD(picked.Profit)).FontSize(11).FontFeatures("tnum").
 				TextColor(k.move(picked.Profit)).Shrink(0).SingleLine()
+			// A position whose entry price is off the chart has no line under
+			// its tag: say which way it lies, and at what price, so that a tag
+			// with nothing under it is never a mystery.
+			if lv.Off != 0 {
+				arrow, why := "▲", lang.T("开仓价在图表上方")
+				if lv.Off > 0 {
+					arrow, why = "▼", lang.T("开仓价在图表下方")
+				}
+				ui.Text(c, arrow+" "+mt5PriceText(picked.PriceOpen, s.Spec.Digits)).FontSize(11).
+					FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0).SingleLine().Tooltip(why)
+			}
 			a.mt5StopsButton(c, t, k, fmt.Sprintf("mt5-level-stops-%d", picked.Ticket), picked, 22)
 			b := ui.ButtonBase(c.Key(fmt.Sprintf("mt5-level-close-%d", picked.Ticket))).Height(22).PaddingX(7).
 				Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).

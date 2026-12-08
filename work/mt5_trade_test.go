@@ -418,4 +418,11 @@ func TestMT5Shots(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-levels")
+
+	// One of them opened far above the chart: no line to draw, and the tag
+	// says which way its entry price lies.
+	s.Positions[0].PriceOpen = 95000
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-levels-off")
 }

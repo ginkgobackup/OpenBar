@@ -80,3 +80,43 @@ func TestMT5ChartDrawsNothingOffAnMT5Chart(t *testing.T) {
 		t.Fatalf("levels drawn off an MT5 chart: %+v", lv)
 	}
 }
+
+// A position opened far from the price on screen has no line to draw, and its
+// tag must say so: which way its entry price lies, and at what price. A tag
+// with nothing under it is otherwise a mystery, and two positions of one
+// market would look like one of them had lost its line.
+func TestMT5ChartSaysWhereAnOffscreenPositionLies(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Positions = []mt5trade.Position{
+		{Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Sell, Volume: 0.49,
+			PriceOpen: 80120.00, PriceNow: 80000.00, Profit: 1709},
+		{Ticket: 765468805, Symbol: "XAUUSD", Side: mt5trade.Sell, Volume: 0.43,
+			PriceOpen: 95000.00, PriceNow: 80000.00, Profit: -171},
+	}
+	tt.Frame()
+	tt.Frame()
+	levels := a.mt5View().Levels
+	if len(levels) != 2 {
+		t.Fatalf("levels %d, want both positions: %+v", len(levels), levels)
+	}
+	// Levels are oldest ticket first, which is not the order they were given.
+	off := map[int64]int{}
+	for _, lv := range levels {
+		off[lv.Ticket] = lv.Off
+	}
+	if off[776215821] != 0 {
+		t.Fatalf("#776215821 is on the chart but marked off it (%d)", off[776215821])
+	}
+	if off[765468805] != -1 {
+		t.Fatalf("#765468805 opened above the chart is marked %d, want -1", off[765468805])
+	}
+	price := mt5PriceText(95000, s.Spec.Digits)
+	if !tt.HasText("▲ " + price) {
+		t.Fatalf("the tag does not say the entry price lies above: %v", tt.Texts())
+	}
+	// And the one on the chart says nothing of the kind.
+	if tt.HasText("▼ " + mt5PriceText(80120, s.Spec.Digits)) {
+		t.Fatal("a position drawn on the chart is marked as lying below it")
+	}
+}

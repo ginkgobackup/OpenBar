@@ -57,6 +57,8 @@ func init() {
 		"止损 %s · 无止盈":            "SL %s · no TP",
 		"无止损 · 止盈 %s":            "No SL · TP %s",
 		"没有止损止盈":                 "No stops",
+		"开仓价在图表上方":               "The entry price is above the chart",
+		"开仓价在图表下方":               "The entry price is below the chart",
 
 		"市价":                 "Market",
 		"限价":                 "Limit",
