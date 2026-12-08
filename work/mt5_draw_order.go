@@ -346,7 +346,7 @@ func (a *application) mt5LineButton(c *ui.Context, t *ui.Theme, k palette) {
 	col := t.Text
 	b := ui.ButtonBase(c.Key("mt5-line")).Height(28).PaddingX(9).Shrink(0).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(label).
-		Tooltip(lang.T("在现价上下各画一条线并跟随鼠标，点一下图表落定：止损线在现价下方是买多，在上方是卖空；落定后点一下止损线或止盈线可以再移动，再点一下放下，然后按市价下单"))
+		Tooltip(mt5KeyTip(lang.T("在现价上下各画一条线并跟随鼠标，点一下图表落定：止损线在现价下方是买多，在上方是卖空；落定后点一下止损线或止盈线可以再移动，再点一下放下，然后按市价下单"), "L"))
 	switch {
 	case on:
 		b.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
@@ -401,9 +401,7 @@ func (a *application) mt5LineSendButton(c *ui.Context, t *ui.Theme, k palette, p
 	}
 	b := ui.ButtonBase(c.Key("mt5-line-send-bar")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(label).Border(1, tint.Alpha(0.45)).Disabled(!ready)
-	if tip != "" {
-		b.Tooltip(tip)
-	}
+	b.Tooltip(mt5KeyTip(tip, "Enter"))
 	bg := tint.Alpha(0.16)
 	if b.Hovered() {
 		bg = tint.Alpha(0.28)

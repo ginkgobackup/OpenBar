@@ -230,11 +230,12 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 		key, label string
 		tint, ink  ui.Color
 		side       mt5trade.Side
+		hotkey     string
 	}{
-		{"mt5-buy", lang.T("MT5 买入"), k.up, k.upInk, mt5trade.Buy},
-		{"mt5-sell", lang.T("MT5 卖出"), k.down, k.downInk, mt5trade.Sell},
+		{"mt5-buy", lang.T("MT5 买入"), k.up, k.upInk, mt5trade.Buy, "B"},
+		{"mt5-sell", lang.T("MT5 卖出"), k.down, k.downInk, mt5trade.Sell, "S"},
 	} {
-		label, tip, ready := o.label, "", true
+		key, label, tip, ready := o.key, o.label, "", true
 		switch {
 		case !a.mt5CanWrite():
 			ready, tip = false, a.mt5WriteBlocked()
@@ -246,12 +247,10 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 				label, tip = lang.F("%s %s", o.label, mt5Num(vol)), lang.F("这一单 %s 手", mt5Num(vol))
 			}
 		}
-		b := ui.ButtonBase(c.Key(o.key)).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
+		b := ui.ButtonBase(c.Key(key)).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
 			Cursor(ui.CursorPointer).Label(label).Border(1, o.tint.Alpha(0.45)).
 			Disabled(!ready)
-		if tip != "" {
-			b.Tooltip(tip)
-		}
+		b.Tooltip(mt5KeyTip(tip, o.hotkey))
 		bg := o.tint.Alpha(0.16)
 		if b.Hovered() {
 			bg = o.tint.Alpha(0.28)
