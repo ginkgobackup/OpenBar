@@ -113,7 +113,10 @@ func (a *application) mt5AccountPill(c *ui.Context, t *ui.Theme, k palette, comp
 	text := lang.T("选择终端")
 	col := t.Text
 	if s.Account.Login != 0 {
-		text = lang.F("模拟 %s", mt5Num2(s.Account.Equity))
+		// The login is named, not only "模拟": two demo accounts on one
+		// machine look alike in every other figure, and the one an order
+		// goes to has to be plain before it is pressed.
+		text = lang.F("模拟 %d · %s", s.Account.Login, mt5Num2(s.Account.Equity))
 		col = t.Text
 	} else if s.Terminal != "" {
 		text = lang.T("未连接")
@@ -652,6 +655,7 @@ func (a *application) pickMT5Terminal(title string) {
 	s.Open = false
 	s.Account, s.Spec, s.Positions, s.Orders = mt5trade.Account{}, mt5trade.Spec{}, nil, nil
 	s.Message = ""
+	a.mt5RememberTerminal(title)
 	a.stopMT5Follow()
 	a.refreshMT5(true)
 	a.startMT5Follow()

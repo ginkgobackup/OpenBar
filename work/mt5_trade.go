@@ -127,10 +127,15 @@ func (a *application) mt5Client() *mt5trade.Client {
 	return mt5trade.ForLogin(s.Terminal, s.Login)
 }
 
+// mt5TerminalsOf is where the panel's list of terminals comes from. A test
+// puts its own there: this machine's terminals are not a fixture, and a test
+// that reads them passes or fails with whatever the user happens to have open.
+var mt5TerminalsOf = market.MT5Terminals
+
 // mt5Terminals lists this computer's terminals, the demo ones first: only a
 // demo login is ever traded, so that is what the panel offers.
 func (a *application) mt5Terminals() []market.MT5Terminal {
-	terms := market.MT5Terminals()
+	terms := mt5TerminalsOf()
 	demo := make([]market.MT5Terminal, 0, len(terms))
 	live := make([]market.MT5Terminal, 0, len(terms))
 	for _, t := range terms {
@@ -204,15 +209,41 @@ func (a *application) toggleMT5Trade() {
 	a.startMT5Follow()
 }
 
-// autoMT5Terminal is the terminal to bind by itself: the first demo login,
-// which is the only kind this panel trades.
+// autoMT5Terminal is the terminal to bind by itself: the one orders last went
+// to, where it is still running and still a demo login, and the first demo
+// login otherwise. Only a demo login is ever traded.
+//
+// The remembered one comes first because two demo terminals on one machine
+// are two brokers' accounts: binding whichever is listed first would send an
+// order to an account the trader did not choose, and a live title among them
+// is turned away by the client rather than traded.
 func autoMT5Terminal(a *application) string {
-	for _, t := range a.mt5Terminals() {
+	terms := a.mt5Terminals()
+	if want := a.set.MT5TradeTerminal; want != "" && mt5IsDemoTitle(want) {
+		for _, t := range terms {
+			if t.Title == want {
+				return want
+			}
+		}
+	}
+	for _, t := range terms {
 		if mt5IsDemoTitle(t.Title) {
 			return t.Title
 		}
 	}
 	return ""
+}
+
+// mt5RememberTerminal keeps the terminal the panel was bound to by hand, so
+// that the next run binds the same account. It is written only for a choice
+// somebody made: an automatic bind must leave the preference alone, or
+// closing a terminal for the afternoon would forget it.
+func (a *application) mt5RememberTerminal(title string) {
+	if title == "" || a.set.MT5TradeTerminal == title {
+		return
+	}
+	a.set.MT5TradeTerminal = title
+	a.save()
 }
 
 // mt5PickTerminal binds the panel to another terminal. Its login comes from

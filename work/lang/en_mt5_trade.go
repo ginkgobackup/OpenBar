@@ -20,6 +20,9 @@ func init() {
 		"未选择终端":           "No terminal chosen",
 		"读取中":             "Reading",
 		"未连接":             "Not connected",
+		// The login is named beside the equity: two demo accounts on one
+		// machine look alike in every other figure.
+		"模拟 %d · %s": "Demo %d · %s",
 
 		"MT5 手数":      "Lot size",
 		"MT5 下单手数":    "Order size",

@@ -39,6 +39,15 @@ type settings struct {
 	// markets come from, by its window's title: two terminals at once are
 	// two brokers' accounts, and "" reads the one there is.
 	MT5Terminal string `json:",omitempty"`
+	// MT5TradeTerminal is which terminal the order panel trades with, by its
+	// window's title: "" binds the first demo one, as it always did. It is
+	// picked in the panel's own list of terminals and kept here, because two
+	// demo accounts on one machine are two brokers' money, and an order sent
+	// to whichever happened to be listed first is not one the trader chose.
+	// It is apart from MT5Terminal because a quote and an order are two
+	// decisions: a chart may follow one broker's feed while orders go to
+	// another.
+	MT5TradeTerminal string `json:",omitempty"`
 	// MT5Skew is how far the terminal's server clock is ahead of UTC, set
 	// by hand where it cannot be measured: nil measures it.
 	MT5Skew *time.Duration `json:",omitempty"`
