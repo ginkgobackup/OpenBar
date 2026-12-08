@@ -350,6 +350,29 @@ func fillingType(mode int64, pending bool) gomt5.OrderFilling {
 	return gomt5.OrderFillingFOK
 }
 
+// pendingType is the terminal's order type for a pending order of kind on
+// one side, and whether kind is a pending one at all.
+func pendingType(buy bool, kind Kind) (gomt5.OrderType, bool) {
+	switch kind {
+	case Limit:
+		if buy {
+			return gomt5.OrderTypeBuyLimit, true
+		}
+		return gomt5.OrderTypeSellLimit, true
+	case Stop:
+		if buy {
+			return gomt5.OrderTypeBuyStop, true
+		}
+		return gomt5.OrderTypeSellStop, true
+	case StopLim:
+		if buy {
+			return gomt5.OrderTypeBuyStopLimit, true
+		}
+		return gomt5.OrderTypeSellStopLimit, true
+	}
+	return 0, false
+}
+
 // build turns a trader's request into the terminal's, fixing the volume to
 // the market's step and choosing the order type and filling mode it accepts.
 func build(sp Spec, r Request) (gomt5.TradeRequest, error) {
@@ -393,20 +416,11 @@ func build(sp Spec, r Request) (gomt5.TradeRequest, error) {
 		req.TypeFilling = fillingType(sp.FillingMode, true)
 		req.Price = r.Price
 		req.StopLimit = r.StopLim
-		switch {
-		case r.Kind == Limit && buy:
-			req.Type = gomt5.OrderTypeBuyLimit
-		case r.Kind == Limit && !buy:
-			req.Type = gomt5.OrderTypeSellLimit
-		case r.Kind == Stop && buy:
-			req.Type = gomt5.OrderTypeBuyStop
-		case r.Kind == Stop && !buy:
-			req.Type = gomt5.OrderTypeSellStop
-		case buy:
-			req.Type = gomt5.OrderTypeBuyStopLimit
-		default:
-			req.Type = gomt5.OrderTypeSellStopLimit
+		t, ok := pendingType(buy, r.Kind)
+		if !ok {
+			return gomt5.TradeRequest{}, Errf(CodeBadKind, nil, string(r.Kind))
 		}
+		req.Type = t
 	default:
 		return gomt5.TradeRequest{}, Errf(CodeBadKind, nil, string(r.Kind))
 	}
@@ -520,16 +534,40 @@ func (c *Client) Close(ctx context.Context, p Position, deviation int) (Result, 
 
 // closeRequest is the terminal's order for shutting p.
 func closeRequest(p Position, sp Spec, deviation int) (gomt5.TradeRequest, error) {
+	if !(p.Volume > 0) {
+		return gomt5.TradeRequest{}, Errf(CodeBadCloseVolume, nil, trimFloat(p.Volume))
+	}
+	return closePartRequest(p, sp, deviation, p.Volume)
+}
+
+// partVolume is the lots of a position holding held that a close of asked may
+// shut: on the market's own step, never less than its smallest lot, and never
+// more than the position holds. It is the whole of what stands between a
+// trader asking for part of a position and the server taking it.
+func partVolume(sp Spec, held, asked float64) (float64, error) {
+	vol, ok := roundVolume(asked, sp.VolumeStep, sp.MinVolume, sp.MaxVolume)
+	if !ok {
+		return 0, Errf(CodeBadCloseVolume, nil, trimFloat(asked))
+	}
+	if vol > held*(1+1e-9) {
+		return 0, Errf(CodeCloseTooMuch, nil, trimFloat(asked), trimFloat(held))
+	}
+	return vol, nil
+}
+
+// closePartRequest is the terminal's order for shutting volume lots of p, the
+// rest of it staying open.
+func closePartRequest(p Position, sp Spec, deviation int, volume float64) (gomt5.TradeRequest, error) {
 	if p.Ticket == 0 {
 		return gomt5.TradeRequest{}, ErrNoTicket
 	}
-	if !(p.Volume > 0) {
-		return gomt5.TradeRequest{}, Errf(CodeBadCloseVolume, nil, trimFloat(p.Volume))
+	if p.Symbol == "" {
+		return gomt5.TradeRequest{}, ErrNoSymbol
 	}
 	req := gomt5.TradeRequest{
 		Action:   gomt5.TradeActionDeal,
 		Symbol:   p.Symbol,
-		Volume:   p.Volume,
+		Volume:   volume,
 		Position: p.Ticket,
 		// The terminal asks for buy when selling and sell when buying, the
 		// way a closing deal offsets the one it closes.
@@ -551,6 +589,124 @@ func closeRequest(p Position, sp Spec, deviation int) (gomt5.TradeRequest, error
 
 // ErrNoTicket is a position given to Close without its ticket.
 var ErrNoTicket = Errf(CodeNoTicket, nil)
+
+// ClosePart shuts volume lots of p and leaves the rest open: a position cut
+// down on the way, which is what a line drawn to take profit off part of it
+// asks for. It names the position by ticket, as Close does.
+//
+// A server that closes the oldest position first cannot do this: on such an
+// account the server shuts whichever position it likes, and the caller has to
+// say so before offering it. Account.FIFO is that account.
+func (c *Client) ClosePart(ctx context.Context, p Position, volume float64, deviation int) (Result, error) {
+	if err := c.guard(ctx); err != nil {
+		return Result{}, err
+	}
+	if p.Ticket == 0 {
+		return Result{}, ErrNoTicket
+	}
+	if p.Symbol == "" {
+		return Result{}, ErrNoSymbol
+	}
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	sp, err := c.Spec(ctx, p.Symbol)
+	if err != nil {
+		return Result{}, err
+	}
+	vol, err := partVolume(sp, p.Volume, volume)
+	if err != nil {
+		return Result{}, err
+	}
+	req, err := closePartRequest(p, sp, deviation, vol)
+	if err != nil {
+		return Result{}, err
+	}
+	return c.submit(ctx, conn, req)
+}
+
+// modifyRequest is the terminal's order for moving o: a new price and stops,
+// each of which the caller may leave out by passing zero, in which case what
+// the order already carries is sent back unchanged. The server takes a modify
+// as the whole order, so nothing may be left for it to guess.
+func modifyRequest(o Order, price, sl, tp float64) (gomt5.TradeRequest, error) {
+	if o.Ticket == 0 {
+		return gomt5.TradeRequest{}, Errf(CodeNoOrderTicket, nil)
+	}
+	if o.Symbol == "" {
+		return gomt5.TradeRequest{}, ErrNoSymbol
+	}
+	t, ok := pendingType(o.Side == Buy, o.Kind)
+	if !ok {
+		return gomt5.TradeRequest{}, Errf(CodeBadKind, nil, string(o.Kind))
+	}
+	if price <= 0 {
+		price = o.Price
+	}
+	if sl <= 0 {
+		sl = o.SL
+	}
+	if tp <= 0 {
+		tp = o.TP
+	}
+	return gomt5.TradeRequest{
+		Action:    gomt5.TradeActionModify,
+		Order:     o.Ticket,
+		Symbol:    o.Symbol,
+		Price:     price,
+		StopLimit: o.StopLim,
+		SL:        sl,
+		TP:        tp,
+		Type:      t,
+		TypeTime:  gomt5.OrderTimeGTC,
+		Comment:   clipComment("ob-modify"),
+	}, nil
+}
+
+// ModifyOrder moves a pending order that is waiting: its price, and the stops
+// it carries. A zero leaves one as it is, so setting the stops of an order
+// that has none changes nothing else about it. The order is named by ticket.
+//
+// This is the only way to give a pending order protective prices: it has no
+// position to set them on until it fills.
+func (c *Client) ModifyOrder(ctx context.Context, o Order, price, sl, tp float64) (Result, error) {
+	if err := c.guard(ctx); err != nil {
+		return Result{}, err
+	}
+	req, err := modifyRequest(o, price, sl, tp)
+	if err != nil {
+		return Result{}, err
+	}
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	return c.submit(ctx, conn, req)
+}
+
+// DeleteOrder takes a pending order off the book before it fills.
+func (c *Client) DeleteOrder(ctx context.Context, o Order) (Result, error) {
+	if err := c.guard(ctx); err != nil {
+		return Result{}, err
+	}
+	if o.Ticket == 0 {
+		return Result{}, Errf(CodeNoOrderTicket, nil)
+	}
+	if o.Symbol == "" {
+		return Result{}, ErrNoSymbol
+	}
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	return c.submit(ctx, conn, gomt5.TradeRequest{
+		Action:  gomt5.TradeActionRemove,
+		Order:   o.Ticket,
+		Symbol:  o.Symbol,
+		Comment: clipComment("ob-cancel"),
+	})
+}
 
 // SetStops moves the protective prices of a position that is already open. A
 // zero takes one away: the server reads 0 as none, so clearing a stop is the

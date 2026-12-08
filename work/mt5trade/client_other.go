@@ -49,6 +49,18 @@ func (c *Client) Close(context.Context, Position, int) (Result, error) {
 	return Result{}, ErrUnsupported
 }
 
+func (c *Client) ClosePart(context.Context, Position, float64, int) (Result, error) {
+	return Result{}, ErrUnsupported
+}
+
+func (c *Client) ModifyOrder(context.Context, Order, float64, float64, float64) (Result, error) {
+	return Result{}, ErrUnsupported
+}
+
+func (c *Client) DeleteOrder(context.Context, Order) (Result, error) {
+	return Result{}, ErrUnsupported
+}
+
 func (c *Client) SetStops(context.Context, Position, float64, float64) (Result, error) {
 	return Result{}, ErrUnsupported
 }

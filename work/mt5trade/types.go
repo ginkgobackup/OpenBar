@@ -193,6 +193,8 @@ const (
 	CodeNoSymbol            // the request names no market
 	CodeNoTicket            // the position carries no ticket
 	CodeNoStopsTicket       // the position to set stops on carries no ticket
+	CodeNoOrderTicket       // the order to change or take off carries no ticket
+	CodeCloseTooMuch        // Args: the lots asked for, the lots held
 	CodeWatch               // Args: symbol. Cause: the terminal's answer
 	CodeSpec                // Args: symbol. Cause: the terminal's answer
 	CodeAccount             // Cause: the terminal's answer
@@ -264,6 +266,8 @@ var codeNames = map[Code]string{
 	CodeNoSymbol:       "mt5: no symbol",
 	CodeNoTicket:       "mt5: no ticket",
 	CodeNoStopsTicket:  "mt5: no ticket for stops",
+	CodeNoOrderTicket:  "mt5: no ticket for order",
+	CodeCloseTooMuch:   "mt5: close more than held",
 	CodeWatch:          "mt5: watch failed",
 	CodeSpec:           "mt5: spec failed",
 	CodeAccount:        "mt5: account failed",
