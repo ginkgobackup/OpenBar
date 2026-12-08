@@ -34,6 +34,7 @@ type cell struct {
 	share            *sharedFeed // the feed bringing its bars
 	loading          bool        // the first page is on its way
 	older            bool        // a page further back is on its way
+	olderWant        int         // how many bars it asked for, a page or the plot's worth
 	atStart          bool        // the market's first bar is loaded
 	olderFailed      time.Time
 	err              string

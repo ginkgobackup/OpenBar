@@ -594,6 +594,17 @@ func holdPrices(sc *prices, shown prices) bool {
 	return true
 }
 
+// olderPage is the bars loadOlder asks for at least, and olderEdge how near
+// the first bar the view comes before asking for them. A page comes short
+// when the market is shut through part of it, so it is read as the end of
+// the history only where it is well short: the feed answers the page before
+// the last of the bars.
+const (
+	olderPage = 1000
+	olderMax  = 8000 // the longest run of older bars one request asks for
+	olderEdge = 200
+)
+
 // loadOlder fetches the page before the first bar once the view nears it;
 // not in a replay, whose cut counts from the first bar.
 func (a *application) loadOlder() {
@@ -607,13 +618,22 @@ func (a *application) loadOlder() {
 	}
 	v := a.view
 	v.clamp(a.plotW, n)
-	if from, _ := v.span(a.plotW, n); from > 200 {
+	from, _ := v.span(a.plotW, n)
+	// Zoomed out far enough, the plot is wider than every bar loaded: the
+	// bars short of it are what to ask for, not a page of a thousand that
+	// leaves most of the plot empty again. The terminal answers a few
+	// thousand of them in one go, quicker than paging back over them.
+	want := olderPage
+	if plot := int(math.Ceil(float64(a.plotW / v.spacing))); plot-n > want {
+		want = min(plot-n, olderMax)
+	}
+	if from > olderEdge && want == olderPage {
 		return
 	}
-	a.older = true
+	a.older, a.olderWant = true, want
 	c, ctx, gen, sym, iv, end, feed := a.cell, a.ctx, a.gen, a.symbol, a.interval, a.bars[0].T-1, a.barFeed(a.symbol)
 	a.spawn(func() {
-		got, err := feed.Klines(ctx, sym, iv, end, 1000)
+		got, err := feed.Klines(ctx, sym, iv, end, want)
 		a.post(func() {
 			if gen != c.gen {
 				return
@@ -633,7 +653,10 @@ func (a *application) olderCame(got []market.Bar, err error) {
 		a.olderFailed = time.Now()
 		return
 	}
-	a.atStart = len(got) < 1000
+	// A page comes short for the market being shut through part of it, and
+	// only a run well short of what was asked for is the first bar: of the
+	// five days a week gold is open, a page is short by two sevenths.
+	a.atStart = len(got) < olderPage
 	if len(a.bars) > 0 {
 		got = got[:sort.Search(len(got), func(i int) bool { return got[i].T >= a.bars[0].T })]
 	}
