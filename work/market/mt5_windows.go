@@ -29,9 +29,12 @@ type MT5 struct {
 	Terminal string // its window title, "" for the first terminal that answers
 
 	mu       sync.Mutex
+	dialMu   sync.Mutex // one connection is opened at a time
 	client   *gomt5.Client
-	skew     time.Duration // the server's clock ahead of UTC, as measured
-	measured time.Time     // when it was
+	users    int             // the requests holding a client right now
+	dying    []*gomt5.Client // replaced while in use, closed when the last lets go
+	skew     time.Duration   // the server's clock ahead of UTC, as measured
+	measured time.Time       // when it was
 	fixed    *time.Duration
 	tf       sync.Map // interval key -> gomt5.Timeframe
 	sel      sync.Map // the terminal's symbols already in its Market Watch
@@ -67,8 +70,8 @@ func (m *MT5) SetTerminal(title string) {
 		m.Terminal, m.client, m.skew = title, nil, 0
 	}
 	m.mu.Unlock()
-	if !same && c != nil {
-		c.Close()
+	if !same {
+		m.retire(c)
 	}
 }
 
@@ -78,27 +81,68 @@ func (m *MT5) Close() {
 	c := m.client
 	m.client = nil
 	m.mu.Unlock()
-	if c != nil {
-		c.Close()
-	}
+	m.retire(c)
 }
 
-// conn is the terminal's client, opening it when there is none. A client
-// whose terminal went away is dropped instead of waited on, so a terminal
-// reopened, logged in again or started after OpenBar is picked up on the
-// next request without restarting anything.
-func (m *MT5) conn(ctx context.Context) (*gomt5.Client, error) {
+// retire puts a client aside. Closed at once when nobody holds one, else
+// when the last holder lets go: a request is still writing on it, and
+// closing it there said "the pipe is being closed".
+func (m *MT5) retire(c *gomt5.Client) {
+	if c == nil {
+		return
+	}
 	m.mu.Lock()
+	if m.users > 0 {
+		m.dying = append(m.dying, c)
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Unlock()
+	c.Close()
+}
+
+// borrow is the terminal's client for one request, opening it when there is
+// none, and must be given back with giveBack. A client whose terminal went
+// away is dropped instead of waited on, so a terminal reopened, logged in
+// again or started after OpenBar is picked up on the next request without
+// restarting anything.
+//
+// Every request shares one client, so a client that is replaced is not
+// closed under the request still writing on it. Seven of them run at once
+// here: the first page, the stream, the polling page, the older pages, the
+// watchlist, the broker's list and the symbols. Closing a replaced client
+// at once gave whoever held it "the pipe is being closed", which read as a
+// terminal that had gone away.
+func (m *MT5) borrow(ctx context.Context) (*gomt5.Client, error) {
+	// Counted before anything else: a client retired from here on must
+	// never be closed while this request is still to be handed one.
+	m.mu.Lock()
+	m.users++
 	if c := m.client; c != nil && c.Connected() {
 		m.mu.Unlock()
 		return c, nil
 	}
 	stale, title := m.client, m.Terminal
 	m.client = nil
-	m.mu.Unlock()
 	if stale != nil {
-		stale.Close()
+		m.dying = append(m.dying, stale)
 	}
+	m.mu.Unlock()
+
+	// One connection at a time. The terminal answers one pipe, and seven
+	// requests asking it to open seven at once found none of them
+	// responding, though the very same pipe answered a request made
+	// alone. Whoever gets here second finds the first one's client and
+	// shares it rather than opening another.
+	m.dialMu.Lock()
+	defer m.dialMu.Unlock()
+	m.mu.Lock()
+	if c := m.client; c != nil && c.Connected() {
+		m.mu.Unlock()
+		return c, nil
+	}
+	title = m.Terminal
+	m.mu.Unlock()
 
 	opts := []gomt5.Option{gomt5.WithTimeout(15 * time.Second)}
 	if title != "" {
@@ -108,17 +152,42 @@ func (m *MT5) conn(ctx context.Context) (*gomt5.Client, error) {
 	}
 	c, err := gomt5.NewClient(ctx, opts...)
 	if err != nil {
+		m.giveBack()
 		return nil, fmt.Errorf("%w（%v）", ErrMT5, err)
 	}
 	m.mu.Lock()
-	if m.client != nil { // another request opened one meanwhile
+	if m.client != nil { // opened while this one was being opened
+		open := m.client
 		m.mu.Unlock()
 		c.Close()
-		return m.conn(ctx)
+		return open, nil
 	}
 	m.client = c
 	m.mu.Unlock()
 	return c, nil
+}
+
+// giveBack lets go of a borrowed client, closing the replaced ones once
+// nobody holds a client at all.
+func (m *MT5) giveBack() {
+	m.mu.Lock()
+	// Never below zero: a count that went negative would make the next
+	// retire believe nobody holds a client, and close one that is in use.
+	if m.users > 0 {
+		m.users--
+	}
+	if m.users > 0 || len(m.dying) == 0 {
+		m.mu.Unlock()
+		return
+	}
+	dying := m.dying
+	m.dying = nil
+	m.mu.Unlock()
+	for _, c := range dying {
+		if c != nil {
+			c.Close()
+		}
+	}
 }
 
 // skewOf is how far the server's clock is ahead of UTC, to take off a
@@ -289,10 +358,11 @@ func last(bars []Bar, limit int) []Bar {
 // on the oldest bar kept, so the bar before it is the one left out, and that
 // is the one the next span back starts from: pages meet without a gap.
 func (m *MT5) span(ctx context.Context, code string, tf gomt5.Timeframe, size int64, end int64, limit int) ([]Bar, error) {
-	c, err := m.conn(ctx)
+	c, err := m.borrow(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer m.giveBack()
 	if err := m.watch(ctx, c, code); err != nil {
 		return nil, err
 	}
@@ -380,10 +450,11 @@ func (m *MT5) Stream(ctx context.Context, symbol, interval string, fn func(bar B
 	if !ok {
 		return fmt.Errorf("mt5: no market %q", symbol)
 	}
-	c, err := m.conn(ctx)
+	c, err := m.borrow(ctx)
 	if err != nil {
 		return err
 	}
+	defer m.giveBack()
 	if err := m.watch(ctx, c, code); err != nil {
 		return err
 	}
@@ -453,10 +524,11 @@ func (m *MT5) Stream(ctx context.Context, symbol, interval string, fn func(bar B
 // Symbols are the markets of names as the terminal's broker lists them,
 // with what it calls them and the smallest price step it trades them at.
 func (m *MT5) Symbols(ctx context.Context, names ...string) ([]Symbol, error) {
-	c, err := m.conn(ctx)
+	c, err := m.borrow(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer m.giveBack()
 	out := make([]Symbol, 0, len(names))
 	for _, n := range names {
 		code, ok := mt5Code(n)
@@ -486,10 +558,11 @@ func (m *MT5) All(ctx context.Context) ([]MT5Symbol, error) {
 	if m.list != nil && time.Since(m.listed) < time.Minute {
 		return m.list, nil
 	}
-	c, err := m.conn(ctx)
+	c, err := m.borrow(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer m.giveBack()
 	infos, err := c.SymbolsGet(ctx, "*")
 	if err != nil {
 		return nil, fmt.Errorf("mt5: %w", err)
@@ -523,10 +596,11 @@ func (m *MT5) Watch(ctx context.Context, symbols []string, fn func(Ticker)) erro
 		codes = append(codes, code)
 		byCode[code] = s
 	}
-	c, err := m.conn(ctx)
+	c, err := m.borrow(ctx)
 	if err != nil {
 		return err
 	}
+	defer m.giveBack()
 	for _, code := range codes {
 		if err := m.watch(ctx, c, code); err != nil {
 			return err
