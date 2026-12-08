@@ -4,7 +4,6 @@ package mt5trade
 
 import (
 	"context"
-	"errors"
 )
 
 // Client would trade through a MetaTrader 5 terminal, which only Windows
@@ -16,7 +15,7 @@ type Client struct {
 }
 
 // ErrUnsupported is why there is no trading here.
-var ErrUnsupported = errors.New("MT5 下单只在 Windows 上可用")
+var ErrUnsupported = Errf(CodeUnsupported, nil)
 
 // New makes a client that says why it cannot trade.
 func New(string) *Client { return &Client{} }

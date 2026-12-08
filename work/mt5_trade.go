@@ -225,7 +225,7 @@ func (a *application) refreshMT5(sync bool) {
 		if err != nil {
 			a.post(func() {
 				s.Querying = false
-				s.Message = err.Error()
+				s.Message = mt5ErrorText(err)
 			})
 			return
 		}
@@ -234,7 +234,7 @@ func (a *application) refreshMT5(sync bool) {
 			a.post(func() {
 				s.Querying = false
 				s.Account = acct
-				s.Message = err.Error()
+				s.Message = mt5ErrorText(err)
 			})
 			return
 		}
@@ -250,9 +250,9 @@ func (a *application) refreshMT5(sync bool) {
 			}
 			switch {
 			case perr != nil:
-				s.Message = perr.Error()
+				s.Message = mt5ErrorText(perr)
 			case oerr != nil:
-				s.Message = oerr.Error()
+				s.Message = mt5ErrorText(oerr)
 			case !acct.Demo:
 				s.Message = lang.T("终端登录的是实盘账户：本面板只做模拟账户，已拒绝交易")
 			default:
@@ -415,7 +415,7 @@ func (a *application) reviewMT5Entry(side mt5trade.Side) {
 	}
 	req, err := a.mt5Request(side)
 	if err != nil {
-		s.Message = err.Error()
+		s.Message = mt5ErrorText(err)
 		return
 	}
 	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec}
@@ -474,7 +474,7 @@ func (a *application) sendMT5(req mt5trade.Request) {
 		res, err := c.Send(ctx, req)
 		var msg string
 		if err != nil {
-			msg = err.Error()
+			msg = mt5ErrorText(err)
 		} else {
 			msg = lang.F("已成交：%s %s %s 手，成交价 %s",
 				mt5SideText(req.Side), req.Symbol, mt5Num(req.Volume), mt5PriceText(res.Price, s.Spec.Digits))
@@ -509,7 +509,7 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 		res, err := c.Close(ctx, p, 50)
 		var msg string
 		if err != nil {
-			msg = err.Error()
+			msg = mt5ErrorText(err)
 		} else {
 			msg = lang.F("已平仓 #%d，成交价 %s", p.Ticket, mt5PriceText(res.Price, s.Spec.Digits))
 		}
@@ -578,3 +578,148 @@ func mt5Money(v float64, currency string) string {
 
 // mt5Num2 is a money amount with two decimals.
 func mt5Num2(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
+
+// mt5ErrorText is why a call to the terminal failed, in the panel's language.
+// Package mt5trade answers in codes, since it is asked by a panel that speaks
+// two languages: this is where a code becomes a sentence.
+func mt5ErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	var rej *mt5trade.ErrRejected
+	if errors.As(err, &rej) {
+		why := mt5RetcodeText(rej.Retcode)
+		if rej.Comment != "" {
+			return lang.F("%s（服务器：%s）", why, rej.Comment)
+		}
+		return why
+	}
+	var e *mt5trade.Error
+	if !errors.As(err, &e) {
+		return err.Error() // the terminal's or the pipe's own words
+	}
+	a := e.Args
+	switch e.Code {
+	case mt5trade.CodeUnsupported:
+		return lang.T("MT5 下单只在 Windows 上可用")
+	case mt5trade.CodeNoTerminal:
+		return lang.T("MT5 终端没有应答：先在电脑上打开并登录 MetaTrader 5")
+	case mt5trade.CodeNoSymbol:
+		return lang.T("没有指定交易品种")
+	case mt5trade.CodeNoTicket:
+		return lang.T("没有持仓的 ticket，无法平仓")
+	case mt5trade.CodeWatch:
+		return lang.F("%s 无法加入终端的市场报价：%v", argAt(a, 0), e.Cause)
+	case mt5trade.CodeSpec:
+		return lang.F("%s 的规格读取失败：%v", argAt(a, 0), e.Cause)
+	case mt5trade.CodeAccount:
+		return lang.F("账户信息读取失败：%v", e.Cause)
+	case mt5trade.CodePositions:
+		return lang.F("持仓读取失败：%v", e.Cause)
+	case mt5trade.CodeOrders:
+		return lang.F("挂单读取失败：%v", e.Cause)
+	case mt5trade.CodeMargin:
+		return lang.F("保证金计算失败：%v", e.Cause)
+	case mt5trade.CodeProfit:
+		return lang.F("盈亏计算失败：%v", e.Cause)
+	case mt5trade.CodeCheck:
+		return lang.F("下单检查失败：%v", e.Cause)
+	case mt5trade.CodeSend:
+		return lang.F("下单请求失败：%v", e.Cause)
+	case mt5trade.CodeBadSide:
+		return lang.F("方向无效：%s", argAt(a, 0))
+	case mt5trade.CodeBadKind:
+		return lang.F("订单类型无效：%s", argAt(a, 0))
+	case mt5trade.CodeBadVolume:
+		return lang.F("手数 %s 无效：%s 的最小手数 %s、步长 %s、最大 %s", argAt(a, 0), argAt(a, 1), argAt(a, 2), argAt(a, 3), argAt(a, 4))
+	case mt5trade.CodeBadCloseVolume:
+		return lang.F("平仓手数无效：%s", argAt(a, 0))
+	case mt5trade.CodeLoginMismatch:
+		return lang.F("终端现在登录的是账户 %s（%s），不是 %s：拒绝发单", argAt(a, 0), argAt(a, 1), argAt(a, 2))
+	case mt5trade.CodeLiveAccount:
+		return lang.F("终端登录的是实盘账户 %s（%s）：只允许模拟账户，拒绝发单", argAt(a, 0), argAt(a, 1))
+	case mt5trade.CodeTradeDisabled:
+		return lang.F("%s 的服务器禁止交易", argAt(a, 0))
+	case mt5trade.CodeSellOnly:
+		return lang.F("%s 只允许卖出（服务器限制）", argAt(a, 0))
+	case mt5trade.CodeCloseOnly:
+		return lang.F("%s 只允许平仓（服务器限制）", argAt(a, 0))
+	case mt5trade.CodeNoQuote:
+		return lang.F("%s 没有报价：市场可能已关闭", argAt(a, 0))
+	case mt5trade.CodeStopTooClose:
+		which := lang.T("止损")
+		if argAt(a, 0) == mt5trade.TakeProfit {
+			which = lang.T("止盈")
+		}
+		return lang.F("%s离现价 %s 点以内，本品种要求至少 %s 点（%s，%s）",
+			which, argAt(a, 1), argAt(a, 2), argAt(a, 3), argAt(a, 4))
+	case mt5trade.CodeStopWrongSide:
+		which := lang.T("止损")
+		if argAt(a, 0) == mt5trade.TakeProfit {
+			which = lang.T("止盈")
+		}
+		return lang.F("%s在 %s 的错误一侧", which, argAt(a, 1))
+	}
+	return err.Error()
+}
+
+// argAt is args[i], "" where a code carried fewer than that: a wording must
+// never be the reason a panel panics.
+func argAt(args []string, i int) string {
+	if i < len(args) {
+		return args[i]
+	}
+	return ""
+}
+
+// mt5RetcodeText is what the trade server's code means, in the words the
+// terminal itself would use.
+func mt5RetcodeText(code uint32) string {
+	switch code {
+	case 10004:
+		return lang.T("价格已变动（requote），需按新价重报")
+	case 10006:
+		return lang.T("请求被服务器拒绝")
+	case 10007:
+		return lang.T("订单已取消")
+	case 10008:
+		return lang.T("订单已成交")
+	case 10009:
+		return lang.T("请求已完成")
+	case 10010:
+		return lang.T("仅部分成交")
+	case 10011:
+		return lang.T("订单处理出错")
+	case 10012:
+		return lang.T("请求超时")
+	case 10013:
+		return lang.T("请求无效")
+	case 10014:
+		return lang.T("请求中的价格无效")
+	case 10015:
+		return lang.T("手数无效：不在最小手数与步长之内")
+	case 10016:
+		return lang.T("止损或止盈价格无效")
+	case 10017:
+		return lang.T("不允许交易（账户或品种被禁止）")
+	case 10018:
+		return lang.T("市场已关闭")
+	case 10019:
+		return lang.T("资金不足")
+	case 10020:
+		return lang.T("价格已变动")
+	case 10021:
+		return lang.T("没有可用的报价")
+	case 10024:
+		return lang.T("下单过多，请稍后")
+	case 10025:
+		return lang.T("本品种不允许自动交易")
+	case 10026:
+		return lang.T("服务器已禁用自动交易")
+	case 10027:
+		return lang.T("终端已禁用自动交易：打开 MetaTrader 5 的「自动交易」按钮")
+	case 10030:
+		return lang.T("不支持的成交方式（filling）：终端与服务器不一致")
+	}
+	return lang.T("服务器返回未知错误")
+}

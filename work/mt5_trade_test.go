@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"testing"
 
@@ -141,6 +142,64 @@ func TestMT5CloseRefusesNoTicket(t *testing.T) {
 	a.reviewMT5Close(mt5trade.Position{Symbol: "XAUUSD", Volume: 0.01})
 	if s.Pending != nil {
 		t.Fatal("a close went ahead without a ticket")
+	}
+}
+
+// Every failure the terminal can report is worded in both languages: a code
+// with no English is an English panel showing Chinese. mt5trade's own test
+// keeps the codes free of sentences, this one keeps the wording complete.
+func TestMT5EveryFailureSpeaksEnglish(t *testing.T) {
+	for _, err := range mt5EveryError() {
+		if mt5ErrorText(err) == "" {
+			t.Fatalf("%v is worded as nothing", err)
+		}
+	}
+	was := lang.English()
+	lang.Set("en")
+	defer lang.Set(map[bool]string{true: "en", false: ""}[was])
+	for _, err := range mt5EveryError() {
+		text := mt5ErrorText(err)
+		for _, r := range text {
+			if r >= '\u4e00' && r <= '\u9fff' {
+				t.Fatalf("an English panel shows Chinese for %v: %q", err, text)
+			}
+		}
+	}
+}
+
+// mt5EveryError is one error of every code the terminal answers with.
+func mt5EveryError() []error {
+	cause := errors.New("pipe closed")
+	mk := func(c mt5trade.Code, args ...string) error { return mt5trade.Errf(c, cause, args...) }
+	return []error{
+		mk(mt5trade.CodeUnsupported),
+		mk(mt5trade.CodeNoTerminal),
+		mk(mt5trade.CodeNoSymbol),
+		mk(mt5trade.CodeNoTicket),
+		mk(mt5trade.CodeWatch, "XAUUSD"),
+		mk(mt5trade.CodeSpec, "XAUUSD"),
+		mk(mt5trade.CodeAccount),
+		mk(mt5trade.CodePositions),
+		mk(mt5trade.CodeOrders),
+		mk(mt5trade.CodeMargin),
+		mk(mt5trade.CodeProfit),
+		mk(mt5trade.CodeCheck),
+		mk(mt5trade.CodeSend),
+		mk(mt5trade.CodeBadSide, "hold"),
+		mk(mt5trade.CodeBadKind, "straddle"),
+		mk(mt5trade.CodeBadVolume, "0.001", "XAUUSD", "0.01", "0.01", "80"),
+		mk(mt5trade.CodeBadCloseVolume, "0"),
+		mk(mt5trade.CodeLoginMismatch, "60150934", "TradeMaxGlobal-Demo", "50152895"),
+		mk(mt5trade.CodeLiveAccount, "50152895", "TradeMaxGlobal-Live"),
+		mk(mt5trade.CodeTradeDisabled, "XAUUSD"),
+		mk(mt5trade.CodeSellOnly, "XAUUSD"),
+		mk(mt5trade.CodeCloseOnly, "XAUUSD"),
+		mk(mt5trade.CodeNoQuote, "XAUUSD"),
+		mk(mt5trade.CodeStopTooClose, mt5trade.StopLoss, "3", "10", "0.1", "XAUUSD"),
+		mk(mt5trade.CodeStopTooClose, mt5trade.TakeProfit, "3", "10", "0.1", "XAUUSD"),
+		mk(mt5trade.CodeStopWrongSide, mt5trade.TakeProfit, "XAUUSD"),
+		&mt5trade.ErrRejected{Retcode: 10019, Comment: "No money"},
+		&mt5trade.ErrRejected{Retcode: 10004},
 	}
 }
 

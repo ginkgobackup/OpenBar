@@ -4,7 +4,6 @@ package mt5trade
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -103,7 +102,7 @@ func (c *Client) dial(ctx context.Context) (*gomt5.Client, error) {
 	}
 	conn, err := gomt5.NewClient(ctx, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("%w：%v", ErrNoTerminal, err)
+		return nil, Errf(CodeNoTerminal, err)
 	}
 	c.mu.Lock()
 	if c.conn != nil { // another call opened one meanwhile
@@ -126,7 +125,7 @@ func (c *Client) choose(ctx context.Context, conn *gomt5.Client, symbol string) 
 		return nil
 	}
 	if err := conn.SymbolSelect(ctx, symbol, true); err != nil {
-		return fmt.Errorf("%s 无法加入终端的市场报价：%v", symbol, err)
+		return Errf(CodeWatch, err, symbol)
 	}
 	c.mu.Lock()
 	c.sel[symbol] = true
@@ -145,7 +144,7 @@ func (c *Client) Spec(ctx context.Context, symbol string) (Spec, error) {
 	}
 	info, err := conn.SymbolInfo(ctx, symbol)
 	if err != nil {
-		return Spec{}, fmt.Errorf("%s 的规格读取失败：%v", symbol, err)
+		return Spec{}, Errf(CodeSpec, err, symbol)
 	}
 	sp := Spec{
 		Symbol:       info.SymbolName,
@@ -185,7 +184,7 @@ func (c *Client) Account(ctx context.Context) (Account, error) {
 	}
 	info, err := conn.AccountInfo(ctx)
 	if err != nil {
-		return Account{}, fmt.Errorf("账户信息读取失败：%v", err)
+		return Account{}, Errf(CodeAccount, err)
 	}
 	title := c.Terminal
 	if title == "" {
@@ -229,12 +228,11 @@ func (c *Client) guard(ctx context.Context) error {
 		return err
 	}
 	if c.Login != 0 && acct.Login != c.Login {
-		return fmt.Errorf("终端现在登录的是账户 %d（%s），不是 %d：拒绝发单",
-			acct.Login, acct.Server, c.Login)
+		return Errf(CodeLoginMismatch, nil,
+			strconv.FormatInt(acct.Login, 10), acct.Server, strconv.FormatInt(c.Login, 10))
 	}
 	if c.DemoOnly && !acct.Demo {
-		return fmt.Errorf("终端登录的是实盘账户 %d（%s）：只允许模拟账户，拒绝发单",
-			acct.Login, acct.Server)
+		return Errf(CodeLiveAccount, nil, strconv.FormatInt(acct.Login, 10), acct.Server)
 	}
 	return nil
 }
@@ -266,7 +264,7 @@ func (c *Client) Positions(ctx context.Context, symbol string) ([]Position, erro
 	}
 	rows, err := conn.PositionsGet(ctx, filter)
 	if err != nil {
-		return nil, fmt.Errorf("持仓读取失败：%v", err)
+		return nil, Errf(CodePositions, err)
 	}
 	out := make([]Position, 0, len(rows))
 	for _, p := range rows {
@@ -300,7 +298,7 @@ func (c *Client) Orders(ctx context.Context, symbol string) ([]Order, error) {
 	}
 	rows, err := conn.OrdersGet(ctx, filter)
 	if err != nil {
-		return nil, fmt.Errorf("挂单读取失败：%v", err)
+		return nil, Errf(CodeOrders, err)
 	}
 	out := make([]Order, 0, len(rows))
 	for _, o := range rows {
@@ -360,11 +358,11 @@ func build(sp Spec, r Request) (gomt5.TradeRequest, error) {
 		return gomt5.TradeRequest{}, ErrNoSymbol
 	}
 	if r.Side != Buy && r.Side != Sell {
-		return gomt5.TradeRequest{}, fmt.Errorf("方向无效：%q", r.Side)
+		return gomt5.TradeRequest{}, Errf(CodeBadSide, nil, string(r.Side))
 	}
 	vol, ok := roundVolume(r.Volume, sp.VolumeStep, sp.MinVolume, sp.MaxVolume)
 	if !ok {
-		return gomt5.TradeRequest{}, fmt.Errorf("手数 %s 无效：%s 的最小手数 %s、步长 %s、最大 %s",
+		return gomt5.TradeRequest{}, Errf(CodeBadVolume, nil,
 			trimFloat(r.Volume), symbol, trimFloat(sp.MinVolume), trimFloat(sp.VolumeStep), trimFloat(sp.MaxVolume))
 	}
 	buy := r.Side == Buy
@@ -410,7 +408,7 @@ func build(sp Spec, r Request) (gomt5.TradeRequest, error) {
 			req.Type = gomt5.OrderTypeSellStopLimit
 		}
 	default:
-		return gomt5.TradeRequest{}, fmt.Errorf("订单类型无效：%q", r.Kind)
+		return gomt5.TradeRequest{}, Errf(CodeBadKind, nil, string(r.Kind))
 	}
 	return req, nil
 }
@@ -470,7 +468,7 @@ func (c *Client) Margin(ctx context.Context, r Request) (float64, error) {
 	action := gomt5.TradeActionDeal
 	m, err := conn.OrderCalcMargin(ctx, action, req.Symbol, req.Volume, price)
 	if err != nil {
-		return 0, fmt.Errorf("保证金计算失败：%v", err)
+		return 0, Errf(CodeMargin, err)
 	}
 	return m, nil
 }
@@ -493,7 +491,7 @@ func (c *Client) Profit(ctx context.Context, r Request, openPrice, closePrice fl
 	}
 	p, err := conn.OrderCalcProfit(ctx, gomt5.TradeActionDeal, req.Symbol, req.Volume, openPrice, closePrice)
 	if err != nil {
-		return 0, fmt.Errorf("盈亏计算失败：%v", err)
+		return 0, Errf(CodeProfit, err)
 	}
 	return p, nil
 }
@@ -526,7 +524,7 @@ func closeRequest(p Position, sp Spec, deviation int) (gomt5.TradeRequest, error
 		return gomt5.TradeRequest{}, ErrNoTicket
 	}
 	if !(p.Volume > 0) {
-		return gomt5.TradeRequest{}, fmt.Errorf("平仓手数无效：%g", p.Volume)
+		return gomt5.TradeRequest{}, Errf(CodeBadCloseVolume, nil, trimFloat(p.Volume))
 	}
 	req := gomt5.TradeRequest{
 		Action:   gomt5.TradeActionDeal,
@@ -552,7 +550,7 @@ func closeRequest(p Position, sp Spec, deviation int) (gomt5.TradeRequest, error
 }
 
 // ErrNoTicket is a position given to Close without its ticket.
-var ErrNoTicket = fmt.Errorf("没有持仓的 ticket，无法平仓")
+var ErrNoTicket = Errf(CodeNoTicket, nil)
 
 // Check is Send without sending: the server prices the margin, and says
 // whether it would take the order. Nothing on the account changes.
@@ -571,7 +569,7 @@ func (c *Client) Check(ctx context.Context, r Request) (*CheckResult, error) {
 	}
 	res, err := conn.OrderCheck(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("下单检查失败：%v", err)
+		return nil, Errf(CodeCheck, err)
 	}
 	return &CheckResult{
 		Retcode: res.Retcode, Balance: res.Balance, Equity: res.Equity,
@@ -584,7 +582,7 @@ func (c *Client) Check(ctx context.Context, r Request) (*CheckResult, error) {
 func (c *Client) submit(ctx context.Context, conn *gomt5.Client, req gomt5.TradeRequest) (Result, error) {
 	res, err := conn.OrderSend(ctx, req)
 	if err != nil {
-		return Result{}, fmt.Errorf("下单请求失败：%v", err)
+		return Result{}, Errf(CodeSend, err)
 	}
 	out := result(res)
 	if !out.OK() {
@@ -607,20 +605,20 @@ func result(res *gomt5.TradeResult) Result {
 func checkTradeable(sp Spec) error {
 	switch sp.TradeMode {
 	case 0:
-		return fmt.Errorf("%s 的服务器禁止交易", sp.Symbol)
+		return Errf(CodeTradeDisabled, nil, sp.Symbol)
 	case 2:
-		return fmt.Errorf("%s 只允许卖出（服务器限制）", sp.Symbol)
+		return Errf(CodeSellOnly, nil, sp.Symbol)
 	case 3:
-		return fmt.Errorf("%s 只允许平仓（服务器限制）", sp.Symbol)
+		return Errf(CodeCloseOnly, nil, sp.Symbol)
 	}
 	if sp.Bid <= 0 && sp.Ask <= 0 {
-		return fmt.Errorf("%s 没有报价：市场可能已关闭", sp.Symbol)
+		return Errf(CodeNoQuote, nil, sp.Symbol)
 	}
 	return nil
 }
 
 // ErrNoSymbol is a request that names no market.
-var ErrNoSymbol = fmt.Errorf("没有指定交易品种")
+var ErrNoSymbol = Errf(CodeNoSymbol, nil)
 
 // CheckStops is whether a stop or target sits close enough to the quote, and
 // on the right side of it, for the server to accept it.
@@ -636,24 +634,26 @@ func (c *Client) CheckStops(sp Spec, side Side, price, sl, tp float64) error {
 	switch side {
 	case Buy:
 		if sl > 0 && ref-sl < gap {
-			return fmt.Errorf("止损离现价 %d 点以内，本品种要求至少 %d 点（%s）",
-				int((ref-sl)/sp.Point+0.5), sp.StopsLevel, trimFloat(gap))
+			return stopTooClose(StopLoss, int((ref-sl)/sp.Point+0.5), sp.StopsLevel, gap, sp.Symbol)
 		}
 		if tp > 0 && tp-ref < gap {
-			return fmt.Errorf("止盈离现价 %d 点以内，本品种要求至少 %d 点（%s）",
-				int((tp-ref)/sp.Point+0.5), sp.StopsLevel, trimFloat(gap))
+			return stopTooClose(TakeProfit, int((tp-ref)/sp.Point+0.5), sp.StopsLevel, gap, sp.Symbol)
 		}
 	case Sell:
 		if sl > 0 && sl-ref < gap {
-			return fmt.Errorf("止损离现价 %d 点以内，本品种要求至少 %d 点（%s）",
-				int((sl-ref)/sp.Point+0.5), sp.StopsLevel, trimFloat(gap))
+			return stopTooClose(StopLoss, int((sl-ref)/sp.Point+0.5), sp.StopsLevel, gap, sp.Symbol)
 		}
 		if tp > 0 && ref-tp < gap {
-			return fmt.Errorf("止盈离现价 %d 点以内，本品种要求至少 %d 点（%s）",
-				int((ref-tp)/sp.Point+0.5), sp.StopsLevel, trimFloat(gap))
+			return stopTooClose(TakeProfit, int((ref-tp)/sp.Point+0.5), sp.StopsLevel, gap, sp.Symbol)
 		}
 	}
 	return nil
+}
+
+// stopTooClose is a stop the server would refuse for sitting inside the
+// market's own stops level.
+func stopTooClose(which string, now, need int, gap float64, symbol string) error {
+	return Errf(CodeStopTooClose, nil, which, strconv.Itoa(now), strconv.Itoa(need), trimFloat(gap), symbol)
 }
 
 // SymbolText is how a trader says a volume and price: the market's own digits.

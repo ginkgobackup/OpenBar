@@ -10,9 +10,10 @@
 package mt5trade
 
 import (
-	"errors"
+	"fmt"
 	"math"
 	"strconv"
+	"strings"
 )
 
 // Side is which way an order goes.
@@ -178,79 +179,141 @@ const (
 	RetcodeDone   uint32 = 10008
 )
 
-// ErrNoTerminal is that no MetaTrader 5 terminal answered: it is closed,
-// logged out, or not on this computer.
-var ErrNoTerminal = errors.New("MT5 终端没有应答：先在电脑上打开并登录 MetaTrader 5")
+// Code says why a call failed. It is data, not a sentence: this package is
+// asked the same thing by a panel that speaks two languages, so it answers in
+// neither. Whatever a person reads is worded where the reading happens.
+//
+// Args carry the values a Code names, in the order Code's comment lists them.
+type Code int
 
-// ErrRejected is a trade the server refused: the retcode says why.
+const (
+	CodeUnknown        Code = iota
+	CodeUnsupported         // trading is Windows only
+	CodeNoTerminal          // no terminal answered: closed, logged out, or not here
+	CodeNoSymbol            // the request names no market
+	CodeNoTicket            // the position carries no ticket
+	CodeWatch               // Args: symbol. Cause: the terminal's answer
+	CodeSpec                // Args: symbol. Cause: the terminal's answer
+	CodeAccount             // Cause: the terminal's answer
+	CodePositions           // Cause: the terminal's answer
+	CodeOrders              // Cause: the terminal's answer
+	CodeMargin              // Cause: the terminal's answer
+	CodeProfit              // Cause: the terminal's answer
+	CodeCheck               // Cause: the terminal's answer
+	CodeSend                // Cause: the terminal's answer
+	CodeBadSide             // Args: the side as typed
+	CodeBadKind             // Args: the kind as typed
+	CodeBadVolume           // Args: volume, symbol, min, step, max
+	CodeBadCloseVolume      // Args: volume
+	CodeLoginMismatch       // Args: the login found, its server, the login wanted
+	CodeLiveAccount         // Args: the login found, its server
+	CodeTradeDisabled       // Args: symbol
+	CodeSellOnly            // Args: symbol
+	CodeCloseOnly           // Args: symbol
+	CodeNoQuote             // Args: symbol
+	CodeStopTooClose        // Args: which stop, points now, points needed, the gap, symbol
+	CodeStopWrongSide       // Args: which stop, symbol
+)
+
+// Which stop a CodeStopTooClose or CodeStopWrongSide is about.
+const (
+	StopLoss   = "sl"
+	TakeProfit = "tp"
+)
+
+// Error is a failure as data: what went wrong, the values it went wrong with,
+// and the answer underneath where there is one.
+type Error struct {
+	Code  Code
+	Args  []string
+	Cause error
+}
+
+func (e *Error) Error() string {
+	out := e.Code.String()
+	if len(e.Args) > 0 {
+		out += " " + strings.Join(e.Args, " ")
+	}
+	if e.Cause != nil {
+		out += ": " + e.Cause.Error()
+	}
+	return out
+}
+
+func (e *Error) Unwrap() error { return e.Cause }
+
+// Errf makes an Error. The arguments are already formatted: they are values
+// shown to a trader, and the wording around them belongs to whoever words it.
+func Errf(code Code, cause error, args ...string) *Error {
+	return &Error{Code: code, Args: args, Cause: cause}
+}
+
+// String is the code's name, for a log line: never for a panel.
+func (c Code) String() string {
+	if name, ok := codeNames[c]; ok {
+		return name
+	}
+	return "mt5: unknown code"
+}
+
+var codeNames = map[Code]string{
+	CodeUnknown:        "mt5: unknown",
+	CodeUnsupported:    "mt5: unsupported",
+	CodeNoTerminal:     "mt5: no terminal",
+	CodeNoSymbol:       "mt5: no symbol",
+	CodeNoTicket:       "mt5: no ticket",
+	CodeWatch:          "mt5: watch failed",
+	CodeSpec:           "mt5: spec failed",
+	CodeAccount:        "mt5: account failed",
+	CodePositions:      "mt5: positions failed",
+	CodeOrders:         "mt5: orders failed",
+	CodeMargin:         "mt5: margin failed",
+	CodeProfit:         "mt5: profit failed",
+	CodeCheck:          "mt5: check failed",
+	CodeSend:           "mt5: send failed",
+	CodeBadSide:        "mt5: bad side",
+	CodeBadKind:        "mt5: bad kind",
+	CodeBadVolume:      "mt5: bad volume",
+	CodeBadCloseVolume: "mt5: bad close volume",
+	CodeLoginMismatch:  "mt5: login mismatch",
+	CodeLiveAccount:    "mt5: live account",
+	CodeTradeDisabled:  "mt5: trading disabled",
+	CodeSellOnly:       "mt5: sell only",
+	CodeCloseOnly:      "mt5: close only",
+	CodeNoQuote:        "mt5: no quote",
+	CodeStopTooClose:   "mt5: stop too close",
+	CodeStopWrongSide:  "mt5: stop on the wrong side",
+}
+
+// ErrRejected is a trade the server refused: the retcode says why, and the
+// server's own comment says it in its own words. Neither is translated here.
 type ErrRejected struct {
 	Retcode uint32
 	Comment string
 	Result  Result
 }
 
-func (e *ErrRejected) Error() string { return Rejection(e.Retcode, e.Comment) }
-
-// Rejection is a refused trade in Chinese, the retcode's plain meaning first
-// and the server's own comment after it.
-func Rejection(code uint32, comment string) string {
-	why := retcodeText(code)
-	if comment != "" {
-		why = comment + "（" + why + "）"
+func (e *ErrRejected) Error() string {
+	if e.Comment != "" {
+		return fmt.Sprintf("mt5: rejected retcode %d (%s)", e.Retcode, e.Comment)
 	}
-	return why
+	return fmt.Sprintf("mt5: rejected retcode %d", e.Retcode)
 }
 
-// retcodeText is what the trade server's code means, in the words the
-// terminal itself would use.
-func retcodeText(code uint32) string {
-	switch code {
-	case 10004:
-		return "价格已变动（requote），需按新价重报"
-	case 10006:
-		return "请求被服务器拒绝"
-	case 10007:
-		return "订单已取消"
-	case 10008:
-		return "订单已成交"
-	case 10009:
-		return "请求已完成"
-	case 10010:
-		return "仅部分成交"
-	case 10011:
-		return "订单处理出错"
-	case 10012:
-		return "请求超时"
-	case 10013:
-		return "请求无效"
-	case 10014:
-		return "请求中的价格无效"
-	case 10015:
-		return "手数无效：不在最小手数与步长之内"
-	case 10016:
-		return "止损或止盈价格无效"
-	case 10017:
-		return "不允许交易（账户或品种被禁止）"
-	case 10018:
-		return "市场已关闭"
-	case 10019:
-		return "资金不足"
-	case 10020:
-		return "价格已变动"
-	case 10021:
-		return "没有可用的报价"
-	case 10024:
-		return "下单过多，请稍后"
-	case 10025:
-		return "本品种不允许自动交易"
-	case 10026:
-		return "服务器已禁用自动交易"
-	case 10027:
-		return "终端已禁用自动交易：打开 MetaTrader 5 的「自动交易」按钮"
-	case 10030:
-		return "不支持的成交方式（filling）：终端与服务器不一致"
-	}
-	return "服务器返回未知错误"
+// RetcodeKnown is whether a trade server's code is one this package lists.
+func RetcodeKnown(code uint32) bool {
+	_, ok := retcodes[code]
+	return ok
+}
+
+// retcodes are the trade server's codes this package knows by number. What
+// each means is worded by whoever shows it.
+var retcodes = map[uint32]bool{
+	10004: true, 10006: true, 10007: true, 10008: true, 10009: true,
+	10010: true, 10011: true, 10012: true, 10013: true, 10014: true,
+	10015: true, 10016: true, 10017: true, 10018: true, 10019: true,
+	10020: true, 10021: true, 10024: true, 10025: true, 10026: true,
+	10027: true, 10030: true,
 }
 
 // RoundVolume takes v down to the market's step without going under its
