@@ -496,14 +496,14 @@ func (a *application) dataPage(c *ui.Context, t *ui.Theme, k palette) {
 		ui.Text(c, lang.T("没找到运行中的终端：先打开并登录 MetaTrader 5。")).FontSize(12).TextColor(k.down).MaxWidth(440)
 	default:
 		// The terminals by title, whose own text lang.T leaves as it is.
-		opts := []option{{"", "自动（第一个应答的终端）"}}
+		opts := []option{{"", lang.T("自动（第一个应答的终端）")}}
 		for _, tm := range terms {
 			opts = append(opts, option{tm.Title, tm.Title})
 		}
 		row(c, "终端", func() {
 			a.dropdown(c, "MT5 终端", opts, a.set.MT5Terminal, func(v string) {
 				a.set.MT5Terminal = v
-			}).Width(300)
+			}).Width(400).MaxWidth(400)
 		})
 		ui.Text(c, lang.F("找到 %d 个终端；两个以上要选一个，选错了看到的是另一个账户的报价。", len(terms))).
 			FontSize(12).TextColor(t.TextMuted).MaxWidth(440).Padding(0, 0, 6, 0)
