@@ -12,6 +12,7 @@ import (
 // day lines and the 4-hour bars.
 type MT5Market struct {
 	Code, Name string
+	English    string // what it is in English, for a search in English: "gold"
 	Tick       float64
 	Pair       bool // a currency pair: its day begins at midnight London's
 	Index      bool
@@ -27,72 +28,72 @@ type MT5Market struct {
 // back to the settings' own.
 var MT5Markets = func() []MT5Market {
 	var out []MT5Market
-	gold := func(code, name string, tick float64) {
-		out = append(out, MT5Market{Code: code, Name: name, Tick: tick, Venue: "贵金属"})
+	gold := func(code, name, english string, tick float64) {
+		out = append(out, MT5Market{Code: code, Name: name, English: english, Tick: tick, Venue: "贵金属"})
 	}
-	fx := func(code, name string, tick float64) {
-		out = append(out, MT5Market{Code: code, Name: name, Tick: tick, Pair: true, Venue: "外汇"})
+	fx := func(code, name, english string, tick float64) {
+		out = append(out, MT5Market{Code: code, Name: name, English: english, Tick: tick, Pair: true, Venue: "外汇"})
 	}
-	idx := func(code, name string, tick float64) {
-		out = append(out, MT5Market{Code: code, Name: name, Tick: tick, Index: true, Venue: "指数"})
+	idx := func(code, name, english string, tick float64) {
+		out = append(out, MT5Market{Code: code, Name: name, English: english, Tick: tick, Index: true, Venue: "指数"})
 	}
 	// Metals
-	gold("XAUUSD", "黄金/美元", 0.01)
-	gold("XAGUSD", "白银/美元", 0.001)
-	gold("XAUEUR", "黄金/欧元", 0.01)
-	gold("XPTUSD", "铂金/美元", 0.01)
-	gold("XPDUSD", "钯金/美元", 0.01)
+	gold("XAUUSD", "黄金/美元", "gold spot", 0.01)
+	gold("XAGUSD", "白银/美元", "silver spot", 0.001)
+	gold("XAUEUR", "黄金/欧元", "gold in euro", 0.01)
+	gold("XPTUSD", "铂金/美元", "platinum spot", 0.01)
+	gold("XPDUSD", "钯金/美元", "palladium spot", 0.01)
 	// Majors and the crosses brokers carry
-	fx("EURUSD", "欧元/美元", 0.00001)
-	fx("GBPUSD", "英镑/美元", 0.00001)
-	fx("USDJPY", "美元/日元", 0.001)
-	fx("USDCHF", "美元/瑞郎", 0.00001)
-	fx("USDCAD", "美元/加元", 0.00001)
-	fx("AUDUSD", "澳元/美元", 0.00001)
-	fx("NZDUSD", "纽元/美元", 0.00001)
-	fx("EURGBP", "欧元/英镑", 0.00001)
-	fx("EURJPY", "欧元/日元", 0.001)
-	fx("GBPJPY", "英镑/日元", 0.001)
-	fx("AUDJPY", "澳元/日元", 0.001)
-	fx("EURAUD", "欧元/澳元", 0.00001)
-	fx("EURCHF", "欧元/瑞郎", 0.00001)
-	fx("EURNZD", "欧元/纽元", 0.00001)
-	fx("GBPCHF", "英镑/瑞郎", 0.00001)
-	fx("GBPAUD", "英镑/澳元", 0.00001)
-	fx("GBPCAD", "英镑/加元", 0.00001)
-	fx("AUDCAD", "澳元/加元", 0.00001)
-	fx("AUDCHF", "澳元/瑞郎", 0.00001)
-	fx("AUDNZD", "澳元/纽元", 0.00001)
-	fx("CADJPY", "加元/日元", 0.001)
-	fx("CHFJPY", "瑞郎/日元", 0.001)
-	fx("NZDJPY", "纽元/日元", 0.001)
-	fx("USDCNH", "美元/离岸人民币", 0.00001)
-	fx("USDMXN", "美元/墨西哥比索", 0.00001)
-	fx("USDZAR", "美元/南非兰特", 0.00001)
-	fx("USDTRY", "美元/土耳其里拉", 0.00001)
-	fx("USDSGD", "美元/新加坡元", 0.00001)
-	fx("USDHKD", "美元/港币", 0.00001)
+	fx("EURUSD", "欧元/美元", "euro dollar", 0.00001)
+	fx("GBPUSD", "英镑/美元", "pound cable", 0.00001)
+	fx("USDJPY", "美元/日元", "dollar yen", 0.001)
+	fx("USDCHF", "美元/瑞郎", "dollar franc", 0.00001)
+	fx("USDCAD", "美元/加元", "dollar canadian", 0.00001)
+	fx("AUDUSD", "澳元/美元", "aussie dollar", 0.00001)
+	fx("NZDUSD", "纽元/美元", "kiwi dollar", 0.00001)
+	fx("EURGBP", "欧元/英镑", "euro pound", 0.00001)
+	fx("EURJPY", "欧元/日元", "euro yen", 0.001)
+	fx("GBPJPY", "英镑/日元", "pound yen", 0.001)
+	fx("AUDJPY", "澳元/日元", "aussie yen", 0.001)
+	fx("EURAUD", "欧元/澳元", "euro aussie", 0.00001)
+	fx("EURCHF", "欧元/瑞郎", "euro franc", 0.00001)
+	fx("EURNZD", "欧元/纽元", "euro kiwi", 0.00001)
+	fx("GBPCHF", "英镑/瑞郎", "pound franc", 0.00001)
+	fx("GBPAUD", "英镑/澳元", "pound aussie", 0.00001)
+	fx("GBPCAD", "英镑/加元", "pound canadian", 0.00001)
+	fx("AUDCAD", "澳元/加元", "aussie canadian", 0.00001)
+	fx("AUDCHF", "澳元/瑞郎", "aussie franc", 0.00001)
+	fx("AUDNZD", "澳元/纽元", "aussie kiwi", 0.00001)
+	fx("CADJPY", "加元/日元", "canadian yen", 0.001)
+	fx("CHFJPY", "瑞郎/日元", "franc yen", 0.001)
+	fx("NZDJPY", "纽元/日元", "kiwi yen", 0.001)
+	fx("USDCNH", "美元/离岸人民币", "dollar offshore yuan", 0.00001)
+	fx("USDMXN", "美元/墨西哥比索", "dollar mexican peso", 0.00001)
+	fx("USDZAR", "美元/南非兰特", "dollar south african rand", 0.00001)
+	fx("USDTRY", "美元/土耳其里拉", "dollar turkish lira", 0.00001)
+	fx("USDSGD", "美元/新加坡元", "dollar singapore", 0.00001)
+	fx("USDHKD", "美元/港币", "dollar hong kong", 0.00001)
 	// Stock indices, as CFDs
-	idx("US30", "道琼斯工业指数", 0.1)
-	idx("NAS100", "纳斯达克100指数", 0.1)
-	idx("SPX500", "标普500指数", 0.1)
-	idx("US2000", "罗素2000指数", 0.01)
-	idx("GER40", "德国DAX40指数", 0.1)
-	idx("UK100", "英国富时100指数", 0.1)
-	idx("FRA40", "法国CAC40指数", 0.1)
-	idx("EU50", "欧洲斯托克50指数", 0.01)
-	idx("JP225", "日经225指数", 1)
-	idx("HK50", "恒生指数", 1)
-	idx("AUS200", "澳洲ASX200指数", 0.1)
-	idx("CHINA50", "富时中国A50指数", 0.1)
+	idx("US30", "道琼斯工业指数", "dow jones", 0.1)
+	idx("NAS100", "纳斯达克100指数", "nasdaq", 0.1)
+	idx("SPX500", "标普500指数", "s p 500", 0.1)
+	idx("US2000", "罗素2000指数", "russell 2000", 0.01)
+	idx("GER40", "德国DAX40指数", "dax germany", 0.1)
+	idx("UK100", "英国富时100指数", "ftse london", 0.1)
+	idx("FRA40", "法国CAC40指数", "cac france", 0.1)
+	idx("EU50", "欧洲斯托克50指数", "euro stoxx", 0.01)
+	idx("JP225", "日经225指数", "nikkei japan", 1)
+	idx("HK50", "恒生指数", "hang seng hong kong", 1)
+	idx("AUS200", "澳洲ASX200指数", "asx australia", 0.1)
+	idx("CHINA50", "富时中国A50指数", "china a50", 0.1)
 	// Energy and metals as CFDs
-	gold("USOIL", "WTI原油", 0.01)
-	gold("UKOIL", "布伦特原油", 0.01)
-	gold("NGAS", "天然气", 0.001)
-	gold("COPPER", "铜", 0.0001)
+	gold("USOIL", "WTI原油", "wti oil crude", 0.01)
+	gold("UKOIL", "布伦特原油", "brent oil crude", 0.01)
+	gold("NGAS", "天然气", "natural gas", 0.001)
+	gold("COPPER", "铜", "copper", 0.0001)
 	// Crypto, where the broker's CFD differs from the exchange's spot
-	gold("BTCUSD", "比特币", 0.01)
-	gold("ETHUSD", "以太坊", 0.01)
+	gold("BTCUSD", "比特币", "bitcoin", 0.01)
+	gold("ETHUSD", "以太坊", "ethereum", 0.01)
 	return out
 }()
 
@@ -166,18 +167,30 @@ func equalFoldASCII(a, b string) bool {
 }
 
 // MT5Search finds the markets of a query: by their codes and by what they
-// are ("黄金", "nas", "eurusd").
+// are ("黄金", "nas", "eurusd", "dollar-yen"). The watchlist's heading
+// finds them all, "mt5" as "metatrader": what a click on the heading of the
+// search's MT5 section is.
 func MT5Search(q string) []Instrument {
 	q = strings.ToLower(strings.TrimSpace(q))
 	if q == "" {
 		return nil
 	}
 	code := strings.ToUpper(strings.TrimPrefix(strings.ToUpper(q), "MT5:"))
+	if strings.HasPrefix("mt5", q) || strings.HasPrefix("metatrader", q) ||
+		strings.HasPrefix("metatrader5", q) || strings.HasPrefix("mt5:", q) || strings.HasPrefix("meta", q) {
+		out := make([]Instrument, 0, len(MT5Markets))
+		for _, m := range MT5Markets {
+			in, _ := mt5MarketOf(m.Code)
+			out = append(out, in)
+		}
+		return out
+	}
 	var out []Instrument
 	for _, m := range MT5Markets {
 		in, _ := mt5MarketOf(strings.ToUpper(m.Code))
 		if strings.Contains(strings.ToLower(m.Code), q) || strings.EqualFold(m.Name, q) ||
-			strings.Contains(strings.ToLower(m.Name), q) || equalFoldASCII(m.Code, code) {
+			strings.Contains(strings.ToLower(m.Name), q) || strings.Contains(strings.ToLower(m.English), q) ||
+			equalFoldASCII(m.Code, code) {
 			out = append(out, in)
 		}
 	}

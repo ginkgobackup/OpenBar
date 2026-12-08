@@ -74,6 +74,25 @@ func TestMT5SearchFindsByCodeAndName(t *testing.T) {
 	}
 }
 
+// The MT5 heading of the search's sections finds them all, as its name does,
+// and a market is found by what it is in English too: gold, nasdaq, dow.
+func TestMT5SearchFindsTheWholeSection(t *testing.T) {
+	for _, q := range []string{"mt5", "MT5:", "meta", "metatrader"} {
+		if got := MT5Search(q); len(got) != len(MT5Markets) {
+			t.Errorf("%q found %d of %d", q, len(got), len(MT5Markets))
+		}
+	}
+	for q, want := range map[string]string{
+		"gold": "MT5:XAUUSD", "nasdaq": "MT5:NAS100", "dow": "MT5:US30",
+		"bitcoin": "MT5:BTCUSD", "hang seng": "MT5:HK50",
+	} {
+		got := MT5Search(q)
+		if len(got) == 0 || got[0].ID != want {
+			t.Errorf("%q found %+v, want %s first", q, got, want)
+		}
+	}
+}
+
 func TestMT5PipeForPathIsTheTerminals(t *testing.T) {
 	// The pipes C:\MetaTrader 5 and the TMGM install answer on, as they
 	// exist on this machine: the terminal names its pipe after a hash of
