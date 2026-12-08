@@ -55,25 +55,31 @@ func mt5TestPositions(a *application) {
 	}
 }
 
-// Two positions of one market are a choice, and the toolbar is a line too
-// short to make it: the close button goes away there, so that nothing can be
-// shut blind. It used to close whichever the terminal listed first.
-func TestMT5BarClosesNothingWithTwoPositions(t *testing.T) {
+// The bar acts on no position at all: a close and a pair of stops are the
+// chart tag's, where the ticket is named and the line is drawn. It used to
+// close whichever the terminal listed first.
+func TestMT5BarActsOnNoPosition(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	mt5TestPositions(a)
 	tt.Frame()
 	tt.Frame()
-	if tt.HasText(lang.T("MT5 平仓")) {
-		t.Fatal("the toolbar still offers a close with two positions open: which one would it shut?")
+	for _, gone := range []string{lang.T("MT5 平仓"), lang.T("止损止盈")} {
+		if tt.HasText(gone) {
+			t.Fatalf("the toolbar still offers %q: a position is acted on from its own tag", gone)
+		}
 	}
-	if !tt.HasText(lang.F("%d 个持仓", 2)) {
+	// What is open is still known from here, on the button that opens the
+	// panel which looks after it.
+	if !tt.HasText(lang.T("持仓管理")) || !tt.HasText(" 2") {
 		t.Fatalf("the toolbar does not say how many are open: %v", tt.Texts())
 	}
 }
 
-// The panel lists every open position by its ticket, and each has a close of
-// its own: what is shut is read before it is shut.
-func TestMT5PanelListsPositionsByTicket(t *testing.T) {
+// The account panel is the account and its settings: positions are not
+// listed there — they are what the 持仓管理 panel is for, opened from the
+// toolbar — so a trader who looks there for a position finds the account
+// instead of a second list of the same rows.
+func TestMT5AccountPanelShowsNoPositions(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	mt5TestPositions(a)
 	s := a.mt5View()
@@ -81,12 +87,18 @@ func TestMT5PanelListsPositionsByTicket(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	for _, p := range s.Positions {
-		if !tt.HasText(lang.F("#%d", p.Ticket)) {
-			t.Fatalf("position #%d is not listed: %v", p.Ticket, tt.Texts())
+		side := lang.T("多")
+		if p.Side == mt5trade.Sell {
+			side = lang.T("空")
+		}
+		if tt.HasText(lang.F("#%d %s %s", p.Ticket, p.Symbol, side)) {
+			t.Fatalf("the account panel still lists position #%d: %v", p.Ticket, tt.Texts())
 		}
 	}
-	if !tt.HasText(lang.F("平仓 #%d", 776215821)) || !tt.HasText(lang.F("平仓 #%d", 765468805)) {
-		t.Fatalf("a position has no close of its own: %v", tt.Texts())
+	for _, want := range []string{lang.T("终端"), lang.T("下单前二次确认"), lang.F("余额 %s", mt5Money(s.Account.Balance, s.Account.Currency))} {
+		if !tt.HasText(want) {
+			t.Fatalf("the account panel does not say %q: %v", want, tt.Texts())
+		}
 	}
 }
 
@@ -398,22 +410,18 @@ func TestMT5Shots(t *testing.T) {
 	tt.Frame()
 	shot(t, tt, "mt5-close-confirm")
 
-	// The stops of a position already held: the list says what each carries,
-	// and the dialog asks for the one that was clicked.
+	// The stops of a position already held: the chart's tags say what each
+	// carries, and each has the buttons that draw its own stops.
 	s.Pending = nil
 	mt5TestStops(a)
 	s.Open = true
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-stops-list")
-	a.reviewMT5Stops(s.Positions[0])
-	tt.Frame()
-	tt.Frame()
-	shot(t, tt, "mt5-stops-dialog")
 
 	// The positions on the chart: a line at each entry price, in the colour
 	// of its gain, and a tag of its own on each.
-	s.Pending, s.StopsFor, s.Open = nil, nil, false
+	s.Pending, s.Open = nil, false
 	mt5TestLevels(a)
 	tt.Frame()
 	tt.Frame()

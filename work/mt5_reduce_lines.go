@@ -409,7 +409,7 @@ func (a *application) mt5ReduceSyncStop(l *mt5ReduceLine, p mt5trade.Position) {
 	s.Writing = true
 	s.Message = lang.F("正在把 #%d 的%s线交给服务器…", p.Ticket, mt5ReduceStopName(which))
 	client := a.mt5ReduceClientOf(*l)
-	go func() {
+	a.spawn(func() {
 		defer func() {
 			if rec := recover(); rec != nil {
 				logCrash("mt5 reduce line", rec)
@@ -451,7 +451,7 @@ func (a *application) mt5ReduceSyncStop(l *mt5ReduceLine, p mt5trade.Position) {
 			a.mt5ReduceLinesSave()
 		})
 		a.mt5RefreshPanel()
-	}()
+	})
 }
 
 // mt5ReduceLineByKey is the line a key names, nil where it is gone.
@@ -511,7 +511,7 @@ func (a *application) mt5ReduceRestoreStops(line mt5ReduceLine, p mt5trade.Posit
 	s.Writing = true
 	s.Message = lang.F("正在撤掉 #%d 的%s线…", p.Ticket, mt5ReduceLineName(line))
 	client := a.mt5ReduceClientOf(line)
-	go func() {
+	a.spawn(func() {
 		defer func() {
 			if rec := recover(); rec != nil {
 				logCrash("mt5 reduce line", rec)
@@ -540,7 +540,7 @@ func (a *application) mt5ReduceRestoreStops(line mt5ReduceLine, p mt5trade.Posit
 				mt5ReduceLineName(line))
 		})
 		a.mt5RefreshPanel()
-	}()
+	})
 }
 
 // mt5ReduceLinesClear cancels every line at once.
@@ -763,7 +763,7 @@ func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp m
 	s.Writing = true
 	s.Message = lang.F("%s线触发：正在平掉 #%d %s 手…", mt5ReduceLineName(l), p.Ticket, mt5Num(vol))
 	client := mt5trade.ForLogin(term, login)
-	go func() {
+	a.spawn(func() {
 		defer func() {
 			if rec := recover(); rec != nil {
 				logCrash("mt5 reduce line", rec)
@@ -824,7 +824,7 @@ func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp m
 			a.mt5ReduceLinesSave()
 		})
 		a.mt5RefreshPanel()
-	}()
+	})
 }
 
 // mt5RefreshPanel reads the terminal again for the panel, where the panel is

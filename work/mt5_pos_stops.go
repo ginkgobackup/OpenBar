@@ -481,15 +481,15 @@ func (a *application) mt5StopRemove() {
 }
 
 // mt5SendStops sends a position's stops and says in the panel what came of
-// it; okMsg is what the panel says when the server took them. As in
-// confirmMT5Stops: a panic must not be the end of the window, and Writing must
-// come back or the panel is shut for good.
+// it; okMsg is what the panel says when the server took them. A panic must
+// not be the end of the window, and Writing must come back or the panel is
+// shut for good.
 func (a *application) mt5SendStops(target mt5trade.Position, sl, tp float64, okMsg string) {
 	s := a.mt5View()
 	s.Writing = true
 	s.Message = lang.T("正在设置止损止盈…")
 	client := a.mt5Client()
-	go func() {
+	a.spawn(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				logCrash("mt5 stop line", r)
@@ -516,7 +516,7 @@ func (a *application) mt5SendStops(target mt5trade.Position, sl, tp float64, okM
 			mt5.mu.Unlock()
 		})
 		a.refreshMT5(true)
-	}()
+	})
 }
 
 // mt5StopLineButtons are a position's two protective prices on its own tag:

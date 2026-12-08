@@ -264,19 +264,82 @@ func TestMT5ReduceValueIsWhatIsTyped(t *testing.T) {
 	}
 }
 
-// The account panel is where the panel is opened from, and it says what is
-// in it: a trader who has never seen it has to be able to find it.
-func TestMT5ReduceIsOpenedFromTheAccountPanel(t *testing.T) {
+// The MT5 toolbar is where the panel is opened from, and it says what is in
+// it: a trader who has never seen it has to be able to find it. The account
+// panel is the account and its settings, and offers nothing of the sort.
+func TestMT5ReduceIsOpenedFromTheToolbar(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
-	s.Open = true
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText(lang.T("打开持仓管理")) {
-		t.Fatalf("the account panel does not offer the position panel: %v", tt.Texts())
+		t.Fatalf("the toolbar does not offer the position panel: %v", tt.Texts())
+	}
+	s.Open = true // the account panel, on top of the toolbar
+	tt.Frame()
+	tt.Frame()
+	offers := 0
+	for _, text := range tt.Texts() {
+		if text == lang.T("打开持仓管理") {
+			offers++
+		}
+	}
+	if offers != 1 {
+		t.Fatalf("%d places offer the position panel, want the toolbar alone: %v", offers, tt.Texts())
 	}
 	a.mt5ReduceOpen(true)
 	if !s.Reduce.Open {
 		t.Fatal("the position panel did not open")
+	}
+}
+
+// The panel sits over the chart, so the pointer moves it: a press on it that
+// is not on a button drags it, and it stays inside the plot, so that its
+// title can always be reached again.
+func TestMT5ReducePanelIsDragged(t *testing.T) {
+	a, tt, _, _ := mt5TestReduce(t)
+	s := a.mt5View()
+	tt.Frame()
+	tt.Frame()
+	// A press on the panel's own count of positions: a text takes no press
+	// of its own, so it is the panel that the pointer moves. The toolbar's
+	// button of the same name is elsewhere entirely.
+	pos := a.mt5ReducePositions()
+	vol := 0.0
+	for _, p := range pos {
+		vol += p.Volume
+	}
+	count, ok := tt.Find(lang.F("%d 笔 · %s 手", len(pos), mt5Num2(vol)))
+	if !ok {
+		t.Fatalf("the panel's count of positions is not shown: %v", tt.Texts())
+	}
+	x, y := count.X+count.W/2, count.Y+count.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Move(x+60, y+40)
+	tt.Frame()
+	tt.Release(x+60, y+40)
+	tt.Frame()
+	tt.Frame()
+	if !s.Reduce.Open {
+		t.Fatal("the press on the panel shut it")
+	}
+	moved := s.Reduce.PanelAt
+	if moved.X == 0 && moved.Y == 0 {
+		t.Fatalf("the panel did not move with the pointer: %+v", moved)
+	}
+	if moved.X > a.plotW || moved.Y > a.plotH {
+		t.Fatalf("the panel was dragged out of the plot: %+v", moved)
+	}
+	// However far it is thrown, it stays where it can be caught again.
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Move(a.plotW*4, a.plotH*4)
+	tt.Frame()
+	tt.Release(a.plotW*4, a.plotH*4)
+	tt.Frame()
+	tt.Frame()
+	if at := s.Reduce.PanelAt; at.X > a.plotW || at.Y > a.plotH {
+		t.Fatalf("the panel left the plot: %+v", at)
 	}
 }

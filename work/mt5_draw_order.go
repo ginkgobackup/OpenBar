@@ -327,7 +327,6 @@ func (a *application) reviewMT5LineOrder() {
 		return
 	}
 	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec, Note: mt5LineOrderNote(s.Spec, req.Side)}
-	s.StopsFor = nil
 	if !s.Confirm {
 		a.confirmMT5Trade()
 	}

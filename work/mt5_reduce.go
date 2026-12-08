@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"candle/lang"
 	"candle/market"
 	"candle/mt5trade"
@@ -172,6 +174,11 @@ type mt5ReduceState struct {
 	// closed, rather than left showing an empty list over the chart.
 	Activity time.Time
 	Had      bool
+
+	// PanelAt is where the pointer has dragged the panel to, from the place
+	// it sits in the layout: it sits over the chart, so it has to be moved
+	// out of the way of what is being watched.
+	PanelAt ui.Point
 
 	loadedLines bool
 }
@@ -454,7 +461,7 @@ func (a *application) closeMT5Part(p mt5trade.Position, vol float64) {
 	s.Message = lang.F("正在减仓 #%d %s 手…", p.Ticket, mt5Num(vol))
 	c := a.mt5Client()
 	target := p
-	go func() {
+	a.spawn(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				logCrash("mt5 reduce", r)
@@ -484,7 +491,7 @@ func (a *application) closeMT5Part(p mt5trade.Position, vol float64) {
 			mt5.mu.Unlock()
 		})
 		a.refreshMT5(true)
-	}()
+	})
 }
 
 // mt5ReversePosition shuts p and opens the same size the other way, at
@@ -517,7 +524,7 @@ func (a *application) mt5ReversePosition(p mt5trade.Position) {
 	s.Message = lang.F("正在反手 #%d…", p.Ticket)
 	c := a.mt5Client()
 	target, open := p, req
-	go func() {
+	a.spawn(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				logCrash("mt5 reverse", r)
@@ -548,7 +555,7 @@ func (a *application) mt5ReversePosition(p mt5trade.Position) {
 			mt5.mu.Unlock()
 		})
 		a.refreshMT5(true)
-	}()
+	})
 }
 
 // mt5ReduceLineKey names a line, for the panel's chips and the chart's tags.

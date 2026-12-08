@@ -82,9 +82,20 @@ func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
 
 	w := min(float32(520), a.plotW-16)
 	x := max((a.plotW-w)/2, 8)
-	ui.Column(c.Key("mt5-reduce")).Absolute().Left(x).Top(56).Width(w).Padding(12).Gap(6).Radius(10).
+	top := float32(56)
+	panel := ui.Column(c.Key("mt5-reduce")).Absolute().Left(x).Top(top).Width(w).Padding(12).Gap(6).Radius(10).
 		Background(k.field).Border(1, k.line).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.3)).
-		Label(lang.T("持仓管理")).Children(func() {
+		Label(lang.T("持仓管理"))
+	// The panel sits over the chart, so the pointer moves it: it follows a
+	// press anywhere on it that is not a button or a field, and stays
+	// within the plot, so that its title can always be reached again.
+	loX, hiX := 8-x, a.plotW-8-w-x
+	loY, hiY := 8-top, a.plotH-8-mt5ReducePanelHeight(len(pos), len(r.Lines))-top
+	panel.Draggable(&r.PanelAt, ui.DraggableOptions{
+		Bounds: &ui.Rect{X: loX, Y: loY, W: max(hiX-loX, 0), H: max(hiY-loY, 0)},
+		Rigid:  true,
+	})
+	panel.Children(func() {
 		a.mt5ReduceHeader(c, t, k, pos)
 		a.mt5ReduceControls(c, t, k)
 		a.mt5ReduceSpread(c, t, k)
@@ -94,6 +105,14 @@ func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
 		replayDivider(c, k, false)
 		a.mt5ReduceFooter(c, t, k, pos)
 	})
+}
+
+// mt5ReducePanelHeight is what the panel comes to, near enough for the
+// bounds that keep it inside the plot: its fixed parts, a row for each
+// position shown and a band for the lines under each.
+func mt5ReducePanelHeight(positions, lines int) float32 {
+	rows := min(positions, mt5ReduceRowsPerPage)
+	return 190 + float32(rows)*30 + float32(lines)*24
 }
 
 // mt5ReduceHeader is the title, what the market's positions come to, and the
@@ -106,7 +125,8 @@ func (a *application) mt5ReduceHeader(c *ui.Context, t *ui.Theme, k palette, pos
 		gain += p.Profit + p.Swap
 	}
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, lang.T("持仓管理")).FontSize(14).FontWeight(600).TextColor(t.Text).Shrink(0).SingleLine()
+		ui.Text(c, lang.T("持仓管理")).FontSize(14).FontWeight(600).TextColor(t.Text).Shrink(0).SingleLine().
+			Tooltip(lang.T("按住面板的空白处拖动，可以把它移到别处"))
 		ui.Text(c, lang.F("%d 笔 · %s 手", len(pos), mt5Num2(vol))).FontSize(11).FontFeatures("tnum").
 			TextColor(t.TextMuted).Grow(1).SingleLine()
 		ui.Text(c, mt5SignedMoney(gain, s.Account.Currency)).FontSize(12).FontFeatures("tnum").

@@ -575,7 +575,6 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		a.mt5TradingBar(c, t, k)
 		a.mt5AccountPanel(c, t, k)
 		a.mt5ConfirmDialog(c, t, k)
-		a.mt5StopsDialog(c, t, k)
 		a.mt5PositionOverlay(c, t, k)
 		a.mt5ReduceLinesOverlay(c, t, k)
 		a.mt5LineOrderOverlay(c, t, k)
