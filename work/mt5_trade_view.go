@@ -252,7 +252,7 @@ func (a *application) mt5PositionControls(c *ui.Context, t *ui.Theme, k palette,
 	}
 	ui.Text(c, lang.F("%s %s", side, mt5Num(p.Volume))).FontSize(12).TextColor(t.Text).Shrink(0).SingleLine()
 	if !compact {
-		ui.Text(c, formatCompactSignedUSD(p.Profit)).FontSize(12).FontFeatures("tnum").
+		ui.Text(c, mt5SignedMoney(p.Profit, a.mt5View().Account.Currency)).FontSize(12).FontFeatures("tnum").
 			TextColor(k.move(p.Profit)).Shrink(0).SingleLine()
 	}
 	a.mt5StopsButton(c, t, k, "mt5-stops-pos", p, 28)
@@ -307,7 +307,7 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 				{"方向", lang.F("%s %s 手", side, mt5Num(cl.Volume))},
 				{"开仓价", mt5PriceText(cl.PriceOpen, p.Spec.Digits)},
 				{"现价", mt5PriceText(cl.PriceNow, p.Spec.Digits)},
-				{"盈亏", formatCompactSignedUSD(cl.Profit)},
+				{"盈亏", mt5SignedMoney(cl.Profit, p.Account.Currency)},
 			} {
 				ui.Row(c).FillWidth().Children(func() {
 					ui.Text(c, lang.T(row.name)).FontSize(12).TextColor(t.TextMuted).Width(60).Shrink(0).SingleLine()
@@ -519,7 +519,7 @@ func (a *application) mt5PositionList(c *ui.Context, t *ui.Theme, k palette) {
 						TextColor(t.TextMuted).Shrink(0).SingleLine()
 					ui.Text(c, lang.F("%s %s", side, mt5Num(p.Volume))).FontSize(12).
 						TextColor(t.Text).Shrink(0).SingleLine()
-					ui.Text(c, formatCompactSignedUSD(p.Profit)).FontSize(11).FontFeatures("tnum").
+					ui.Text(c, mt5SignedMoney(p.Profit, s.Account.Currency)).FontSize(11).FontFeatures("tnum").
 						TextColor(k.move(p.Profit)).Grow(1).SingleLine()
 					a.mt5StopsButton(c, t, k, fmt.Sprintf("mt5-pos-stops-%d", p.Ticket), picked, 22)
 					b := ui.ButtonBase(c.Key(fmt.Sprintf("mt5-pos-close-%d", p.Ticket))).Height(22).PaddingX(7).

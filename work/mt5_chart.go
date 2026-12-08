@@ -81,20 +81,33 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 		return
 	}
 	levels := a.mt5Levels()
+	above, below := 0, 0
 	for i := range levels {
 		lv := &levels[i]
 		yy := y(lv.Price)
 		if math.IsNaN(float64(yy)) || math.IsInf(float64(yy), 0) {
 			continue
 		}
+		col := k.move(lv.Pos.Profit)
 		switch {
 		case yy < plot.Y:
+			// The entry price is above the chart: the line is pinned to the
+			// top edge, so that every position has one, and its price is
+			// written against the axis there. Several of them stack.
 			lv.Off = -1
+			edge := plot.Y + 2 + float32(above)*4
+			above++
+			dash(p, plot.X, edge, plot.X+plot.W, edge, 1, col, "dotted")
+			mt5EdgeTag(p, plot, edge, mt5PriceText(lv.Price, s.Spec.Digits), col, k)
 		case yy > plot.Y+plot.H:
 			lv.Off = 1
+			edge := plot.Y + plot.H - 2 - float32(below)*4
+			below++
+			dash(p, plot.X, edge, plot.X+plot.W, edge, 1, col, "dotted")
+			mt5EdgeTag(p, plot, edge, mt5PriceText(lv.Price, s.Spec.Digits), col, k)
 		default:
 			lv.Off = 0
-			dash(p, plot.X, yy, plot.X+plot.W, yy, 1, k.move(lv.Pos.Profit), "dotted")
+			dash(p, plot.X, yy, plot.X+plot.W, yy, 1, col, "dotted")
 		}
 		// The tag is an overlay, laid out against the window rather than the
 		// plot: keep it on the line where it can, and inside the pane where
@@ -102,6 +115,20 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 		lv.Y = max(float32(48), min(yy-a.bounds.Y-11, a.plotH-230))
 	}
 	s.Levels = levels
+}
+
+// mt5EdgeTag paints the price of a line pinned to the chart's edge, right
+// against the price axis, in the same frame and with the same mapping as the
+// line: a number with no line under it would be a number to distrust.
+func mt5EdgeTag(p *ui.Painter, plot ui.Rect, yy float32, text string, col ui.Color, k palette) {
+	sp := span(text, 11.5, col, 600)
+	tw, _ := p.MeasureText(0, sp)
+	const padX, tagH = float32(7), float32(20)
+	w := tw + 2*padX
+	x := plot.X + plot.W - axisW - 8 - w
+	p.Fill(ui.Rect{X: x - 1, Y: yy - tagH/2 - 1, W: w + 2, H: tagH + 2}, k.accent.Alpha(0.7), 5)
+	p.Fill(ui.Rect{X: x, Y: yy - tagH/2, W: w, H: tagH}, k.field, 4)
+	label(p, x+padX, yy, sp, alignStart)
 }
 
 // mt5PositionOverlay is the tag of each position on the chart: its ticket,
@@ -138,19 +165,21 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 				TextColor(t.TextMuted).Shrink(0).SingleLine()
 			ui.Text(c, lang.F("%s %s", side, mt5Num(picked.Volume))).FontSize(11).
 				TextColor(t.Text).Shrink(0).SingleLine()
-			ui.Text(c, formatCompactSignedUSD(picked.Profit)).FontSize(11).FontFeatures("tnum").
+			ui.Text(c, mt5SignedMoney(picked.Profit, s.Account.Currency)).FontSize(11).FontFeatures("tnum").
 				TextColor(k.move(picked.Profit)).Shrink(0).SingleLine()
-			// A position whose entry price is off the chart has no line under
-			// its tag: say which way it lies, and at what price, so that a tag
-			// with nothing under it is never a mystery.
-			if lv.Off != 0 {
-				arrow, why := "▲", lang.T("开仓价在图表上方")
-				if lv.Off > 0 {
-					arrow, why = "▼", lang.T("开仓价在图表下方")
-				}
-				ui.Text(c, arrow+" "+mt5PriceText(picked.PriceOpen, s.Spec.Digits)).FontSize(11).
-					FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0).SingleLine().Tooltip(why)
+			// Every tag says the same things: where it was opened, where it
+			// stands, and — when the entry price is off the chart, where its
+			// line is pinned to the edge — which way it lies.
+			arrow, why := "", ""
+			switch {
+			case lv.Off < 0:
+				arrow, why = "▲", lang.T("开仓价在图表上方")
+			case lv.Off > 0:
+				arrow, why = "▼", lang.T("开仓价在图表下方")
 			}
+			ui.Text(c, arrow+" "+mt5PriceText(picked.PriceOpen, s.Spec.Digits)+" → "+
+				mt5PriceText(picked.PriceNow, s.Spec.Digits)).FontSize(11).FontFeatures("tnum").
+				TextColor(t.TextMuted).Shrink(0).SingleLine().Tooltip(why)
 			a.mt5StopsButton(c, t, k, fmt.Sprintf("mt5-level-stops-%d", picked.Ticket), picked, 22)
 			b := ui.ButtonBase(c.Key(fmt.Sprintf("mt5-level-close-%d", picked.Ticket))).Height(22).PaddingX(7).
 				Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).

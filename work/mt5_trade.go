@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -754,6 +755,18 @@ func mt5PriceText(v float64, digits int) string {
 // mt5Money is an amount in the account's currency.
 func mt5Money(v float64, currency string) string {
 	return mt5Num2(v) + " " + currency
+}
+
+// mt5SignedMoney is a gain or a loss in the account's own currency. The "$"
+// the replay bar writes is that account's, not this one's: a broker's account
+// is in whatever it is in, and a figure labelled with the wrong unit is worse
+// than none.
+func mt5SignedMoney(v float64, currency string) string {
+	sign := "+"
+	if v < 0 {
+		sign = "-"
+	}
+	return sign + mt5Money(math.Abs(v), currency)
 }
 
 // mt5Num2 is a money amount with two decimals.

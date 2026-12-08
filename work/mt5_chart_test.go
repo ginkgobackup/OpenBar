@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"candle/lang"
@@ -118,5 +119,27 @@ func TestMT5ChartSaysWhereAnOffscreenPositionLies(t *testing.T) {
 	// And the one on the chart says nothing of the kind.
 	if tt.HasText("▼ " + mt5PriceText(80120, s.Spec.Digits)) {
 		t.Fatal("a position drawn on the chart is marked as lying below it")
+	}
+}
+
+// The gain is written in the account's own currency. The "$" the replay bar
+// writes belongs to that account, not to a broker's: a figure labelled with
+// the wrong unit is worse than none, and the panel's balance already says
+// which one it is.
+func TestMT5ChartMoneyIsTheAccountsOwnCurrency(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	mt5TestLevels(a)
+	s := a.mt5View()
+	s.Account.Currency = "CNY"
+	tt.Frame()
+	tt.Frame()
+	want := mt5SignedMoney(3146.68, "CNY")
+	if !tt.HasText(want) {
+		t.Fatalf("the gain is not written in CNY (%q): %v", want, tt.Texts())
+	}
+	for _, text := range tt.Texts() {
+		if strings.Contains(text, "$") && strings.Contains(text, "3,146") {
+			t.Fatalf("a gain is still written in dollars: %q", text)
+		}
 	}
 }
