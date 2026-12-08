@@ -47,6 +47,7 @@ type application struct {
 	yahoo market.Yahoo     // CME futures and US stocks
 	east  market.Eastmoney // the search by Chinese names
 	tq    *market.TqSdk    // China's futures, with a 快期 account
+	mt5   *market.MT5       // a MetaTrader 5 terminal on this machine, Windows only
 	post  func(func())     // runs fn on the main thread
 	spawn func(func())     // starts background work; the tests drop it
 	file  string
@@ -191,6 +192,8 @@ type application struct {
 	dialog, editing bool
 	before          style
 	beforeTq        [2]string
+	beforeMT5       [2]string // the terminal and the skew, as the settings opened on them
+	mt5SkewInput    string    // the server skew as typed, "" to measure it
 	beforeAPI       bool
 	beforeAPIPort   int
 	apiPortInput    string
@@ -263,9 +266,15 @@ type application struct {
 func newApplication(set settings, file string, bin market.Binance, post func(func())) *application {
 	tq := &market.TqSdk{HTTP: bin.HTTP}
 	tq.SetLogin(set.TqUser, set.TqPass)
+	mt5 := &market.MT5{Terminal: set.MT5Terminal}
+	mt5.SetSkew(set.MT5Skew)
+	skewInput := ""
+	if set.MT5Skew != nil {
+		skewInput = set.MT5Skew.String()
+	}
 	a := &application{
 		bin: bin, yahoo: market.NewYahoo(bin.HTTP), east: market.Eastmoney{HTTP: bin.HTTP},
-		tq: tq, post: post, file: file, set: set,
+		tq: tq, mt5: mt5, mt5SkewInput: skewInput, post: post, file: file, set: set,
 		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, priced: map[string]time.Time{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
 		usFetch:        func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
@@ -760,6 +769,9 @@ func (a *application) foundFor(query string) *foundCache {
 		if in, ok := market.CnContract(q); ok { // a month of China's futures: au2606
 			local = slices.Concat(local, []market.Instrument{in})
 		}
+		if mt5 := market.MT5Search(q); len(mt5) > 0 { // a MetaTrader terminal's markets
+			local = slices.Concat(local, mt5)
+		}
 		hits := searchAll(q, pairs, local, a.stocksFor(q), a.zhFound[q], math.MaxInt)
 		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits)}
 	}
@@ -1024,6 +1036,8 @@ func (a *application) feedOf(sym string) market.Feed {
 		return a.east
 	case market.IsCnFuture(sym):
 		return a.tq
+	case market.IsMT5(sym):
+		return a.mt5
 	}
 	ex, _ := market.ExchangeOf(sym)
 	return ex.Feed(a.bin.HTTP, sym)
@@ -1058,6 +1072,8 @@ func byFeed(names []string) (groups [][]string) {
 			return "east"
 		case market.IsCnFuture(n):
 			return "cnfuture"
+		case market.IsMT5(n):
+			return "mt5"
 		}
 		ex, _ := market.ExchangeOf(n)
 		if market.IsPerp(n) {
@@ -1073,7 +1089,7 @@ func byFeed(names []string) (groups [][]string) {
 	for _, ex := range market.Exchanges {
 		order = append(order, ex.Name, ex.Name+".P")
 	}
-	for _, s := range append(order, "yahoo", "east", "cnfuture") {
+	for _, s := range append(order, "yahoo", "east", "cnfuture", "mt5") {
 		if g := by[s]; len(g) > 0 {
 			groups = append(groups, g)
 		}

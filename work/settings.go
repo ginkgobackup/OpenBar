@@ -35,6 +35,13 @@ type settings struct {
 	// TqUser and TqPass are the 快期 account China's futures come with,
 	// kept as they are typed, as the rest of the file.
 	TqUser, TqPass string `json:",omitempty"`
+	// MT5Terminal is which MetaTrader 5 terminal on this machine MT5's
+	// markets come from, by its window's title: two terminals at once are
+	// two brokers' accounts, and "" reads the one there is.
+	MT5Terminal string `json:",omitempty"`
+	// MT5Skew is how far the terminal's server clock is ahead of UTC, set
+	// by hand where it cannot be measured: nil measures it.
+	MT5Skew *time.Duration `json:",omitempty"`
 	// Sections are the watchlist's sections in the order they show, by key
 	// (crypto, futures, us); Folded those folded away.
 	Sections []string `json:",omitempty"`

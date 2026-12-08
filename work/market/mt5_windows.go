@@ -1,0 +1,509 @@
+//go:build windows && amd64
+
+package market
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	gomt5 "github.com/mukbeast4/go-mt5"
+)
+
+// MT5 reads the markets of a MetaTrader 5 terminal on this machine, named
+// MT5:XAUUSD as the terminal's broker lists them. It speaks the terminal's
+// named pipe directly, the protocol the official MetaTrader5 Python package
+// speaks, so there is no Python, no expert adviser and no DLL between
+// OpenBar and the terminal. The terminal has to run and be logged in, and
+// only Windows has this route.
+//
+// Two of the terminal's numbers are not what OpenBar wants, and both are
+// corrected here. A bar's or a quote's time is the broker's server clock,
+// typically two hours ahead of UTC. And CopyRatesFromPos answers from the
+// terminal's own cache, which is full of holes: a month of 5-minute bars
+// came back as two fragments ten days apart. Bars are asked by time with
+// CopyRatesRange instead, which makes the terminal fetch them from its
+// server: the same month came back whole, and in 22 ms.
+type MT5 struct {
+	Terminal string // its window title, "" for the first terminal that answers
+
+	mu       sync.Mutex
+	client   *gomt5.Client
+	skew     time.Duration // the server's clock ahead of UTC, as measured
+	measured time.Time     // when it was
+	fixed    *time.Duration
+	tf       sync.Map // interval key -> gomt5.Timeframe
+	sel      sync.Map // the terminal's symbols already in its Market Watch
+}
+
+var _ Feed = (*MT5)(nil)
+
+// ErrMT5 is that no terminal answered: it is closed, logged out, or not
+// there.
+var ErrMT5 = fmt.Errorf("MT5 终端没有应答：先在电脑上打开并登录 MetaTrader 5")
+
+// SetSkew is how far the server's clock is known to be ahead of UTC, for
+// when it cannot be measured because every market is closed and the ticks
+// on hand are hours old. nil goes back to measuring it.
+func (m *MT5) SetSkew(d *time.Duration) {
+	m.mu.Lock()
+	m.fixed = d
+	m.mu.Unlock()
+}
+
+// SetTerminal is which terminal to read, by its window title ("TradeMax
+// Global-Demo"), "" for the first one to answer. A change drops the
+// connection: the next request opens the other terminal.
+func (m *MT5) SetTerminal(title string) {
+	m.mu.Lock()
+	same := title == m.Terminal
+	c := m.client
+	if !same {
+		m.Terminal, m.client, m.skew = title, nil, 0
+	}
+	m.mu.Unlock()
+	if !same && c != nil {
+		c.Close()
+	}
+}
+
+// Close drops the connection, and the terminal's pipe with it.
+func (m *MT5) Close() {
+	m.mu.Lock()
+	c := m.client
+	m.client = nil
+	m.mu.Unlock()
+	if c != nil {
+		c.Close()
+	}
+}
+
+// conn is the terminal's client, opening it when there is none. A client
+// whose terminal went away is dropped instead of waited on, so a terminal
+// reopened, logged in again or started after OpenBar is picked up on the
+// next request without restarting anything.
+func (m *MT5) conn(ctx context.Context) (*gomt5.Client, error) {
+	m.mu.Lock()
+	if c := m.client; c != nil && c.Connected() {
+		m.mu.Unlock()
+		return c, nil
+	}
+	stale, title := m.client, m.Terminal
+	m.client = nil
+	m.mu.Unlock()
+	if stale != nil {
+		stale.Close()
+	}
+
+	opts := []gomt5.Option{gomt5.WithTimeout(15 * time.Second)}
+	if title != "" {
+		if pipe := mt5Pipe(title); pipe != "" {
+			opts = append(opts, gomt5.WithPipeName(pipe))
+		}
+	}
+	c, err := gomt5.NewClient(ctx, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("%w（%v）", ErrMT5, err)
+	}
+	m.mu.Lock()
+	if m.client != nil { // another request opened one meanwhile
+		m.mu.Unlock()
+		c.Close()
+		return m.conn(ctx)
+	}
+	m.client = c
+	m.mu.Unlock()
+	return c, nil
+}
+
+// skewOf is how far the server's clock is ahead of UTC, to take off a
+// bar's or a quote's stamp. The pipe has no server-time command, so it is
+// measured off the open time of the market's current minute bar, which lags
+// the server's clock by less than a minute while the market trades: the
+// library's ClockSkew rounds it to the half hour brokers keep their clocks
+// on, and rejects a bar too stale for that, or an offset no server has.
+//
+// A measure lasts half an hour, a market trading around the clock keeping it
+// fresh. A terminal with everything closed cannot measure one, and the last
+// measure, or SetSkew's, is used instead: brokers shift it twice a year with
+// daylight saving, so a measure from before a shift can be an hour wrong
+// until the market trades again.
+func (m *MT5) skewOf(c *gomt5.Client, symbol string) time.Duration {
+	m.mu.Lock()
+	skew, measured, fixed := m.skew, m.measured, m.fixed
+	m.mu.Unlock()
+	if fixed != nil {
+		return *fixed
+	}
+	if skew != 0 && time.Since(measured) < 30*time.Minute {
+		return skew
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	if d, err := c.ClockSkew(ctx, symbol); err == nil {
+		m.mu.Lock()
+		m.skew, m.measured = d, time.Now()
+		m.mu.Unlock()
+		return d
+	}
+	return skew
+}
+
+// timeframe is the terminal's own bars for an interval: 0 where it has
+// none, and the interval is grouped of shorter ones. The terminal goes to 1
+// month, hourly to 12 hours, daily to 1 day; its weeks would not begin on
+// Mondays, a week's or a month's bars are grouped here, and so are days: its
+// own open at midnight of its server's clock, which is no trading day
+// anywhere.
+func (m *MT5) timeframe(key string) (gomt5.Timeframe, error) {
+	if v, ok := m.tf.Load(key); ok {
+		return v.(gomt5.Timeframe), nil
+	}
+	iv, ok := ParseInterval(key)
+	if !ok {
+		return 0, fmt.Errorf("mt5: no bars of %q", key)
+	}
+	var tf gomt5.Timeframe
+	switch {
+	case iv.Unit == 'm' && (iv.N == 1 || iv.N == 2 || iv.N == 3 || iv.N == 4 || iv.N == 5 || iv.N == 6 || iv.N == 10 || iv.N == 12 || iv.N == 15 || iv.N == 20 || iv.N == 30):
+		tf = gomt5.Timeframe(iv.N)
+	case iv.Unit == 'h' && (iv.N == 1 || iv.N == 2 || iv.N == 3 || iv.N == 4 || iv.N == 6 || iv.N == 8 || iv.N == 12):
+		tf = gomt5.Timeframe(16384 + iv.N)
+	}
+	m.tf.Store(key, tf)
+	return tf, nil
+}
+
+// watch puts a symbol in the terminal's Market Watch, whose absence makes
+// every bar and tick request for it fail.
+func (m *MT5) watch(ctx context.Context, c *gomt5.Client, symbol string) error {
+	if _, ok := m.sel.Load(symbol); ok {
+		return nil
+	}
+	if err := c.SymbolSelect(ctx, symbol, true); err != nil {
+		return fmt.Errorf("mt5 %s: %w", symbol, err)
+	}
+	m.sel.Store(symbol, true)
+	return nil
+}
+
+// mt5Bars turns the terminal's bars into OpenBar's, oldest first, the skew
+// off their times.
+func mt5Bars(rates []gomt5.Rate, skew time.Duration) []Bar {
+	out := make([]Bar, 0, len(rates))
+	for _, r := range rates {
+		if r.Open == 0 && r.Close == 0 {
+			continue
+		}
+		v := float64(r.RealVolume)
+		if v == 0 {
+			v = float64(r.TickVolume) // forex has no real volume, only ticks
+		}
+		out = append(out, Bar{
+			T: time.Unix(r.Time, 0).Add(-skew).UnixMilli(),
+			O: r.Open, H: r.High, L: r.Low, C: r.Close, V: v,
+		})
+	}
+	return out
+}
+
+// Klines returns up to limit bars opening at or before end (Unix ms, 0 for
+// now), oldest first, in UTC.
+func (m *MT5) Klines(ctx context.Context, symbol, interval string, end int64, limit int) ([]Bar, error) {
+	code, ok := mt5Code(symbol)
+	if !ok {
+		return nil, fmt.Errorf("mt5: no market %q", symbol)
+	}
+	iv, ok := ParseInterval(interval)
+	if !ok {
+		return nil, fmt.Errorf("mt5: no bars of %q", interval)
+	}
+	if limit <= 0 || end <= 0 {
+		end = time.Now().UnixMilli()
+	}
+	limit = min(max(limit, 1), 5000)
+	tf, err := m.timeframe(interval)
+	if err != nil {
+		return nil, err
+	}
+	if tf != 0 {
+		return m.paged(ctx, code, tf, iv.Ms(), end, limit)
+	}
+	// Days and longer are made of hours, since the terminal's own days
+	// open at midnight of its server's clock, two hours off UTC, which is
+	// not a trading day anywhere: the hours' day each is in is the
+	// calendar's. The run of days behind limit bars depends on the market:
+	// gold trades five days a week, and shares fewer hours than that.
+	days := limit + 2
+	switch {
+	case iv.Unit == 'w':
+		days = (limit + 2) * 7
+	case iv.Unit == 'M':
+		days = (limit + 2) * 31
+	case iv.Unit == 'd':
+		days = (limit + 2) * iv.N
+	}
+	h, err := m.hourly(ctx, code, end, int64(days)*24*3/2)
+	if err != nil {
+		return nil, err
+	}
+	bars := (grouping{iv: Interval{1, 'd'}, base: "1h", n: 24, loc: time.UTC}).group(h)
+	if iv.Unit == 'd' && iv.N == 1 {
+		return last(bars, limit), nil
+	}
+	grouped := (grouping{iv: iv, base: "1d", n: max(iv.N, 1), loc: time.UTC, shift: 12 * 3_600_000, weekdays: true}).group(bars)
+	return last(grouped, limit), nil
+}
+
+func last(bars []Bar, limit int) []Bar {
+	if len(bars) > limit {
+		return bars[len(bars)-limit:]
+	}
+	return bars
+}
+
+// span is at most limit of the terminal's bars of tf opening at or before
+// end, all of them in one request written in UTC: the terminal stamps bars
+// in its server's clock, which runs ahead of UTC, so a span written in UTC
+// asks for bars of its own clock. A range the market never traded in answers
+// nothing, so a caller wanting history asks back in spans instead of one
+// long one.
+//
+// The terminal leaves out the bar the span starts inside unless limit fills
+// the span exactly. Asking one bar wider than needed ends the span exactly
+// on the oldest bar kept, so the bar before it is the one left out, and that
+// is the one the next span back starts from: pages meet without a gap.
+func (m *MT5) span(ctx context.Context, code string, tf gomt5.Timeframe, size int64, end int64, limit int) ([]Bar, error) {
+	c, err := m.conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.watch(ctx, c, code); err != nil {
+		return nil, err
+	}
+	skew := m.skewOf(c, code)
+	from := time.UnixMilli(end-(int64(limit)+1)*size).Add(skew).Unix()
+	rates, err := c.CopyRatesRange(ctx, code, tf, from, time.UnixMilli(end).Add(skew).Unix())
+	if err != nil {
+		return nil, fmt.Errorf("mt5 %s: %w", code, err)
+	}
+	bars := mt5Bars(rates, skew)
+	out := bars[:0]
+	for _, b := range bars {
+		if b.T <= end {
+			out = append(out, b)
+		}
+	}
+	return last(out, limit), nil
+}
+
+// paged is limit bars of tf ending at or before end, asked back in pages: a
+// page spans more bars than asked for, since a market closed through part of
+// it gives fewer, and the rest is asked a page further back until limit of
+// them are in or the broker's history ends.
+func (m *MT5) paged(ctx context.Context, code string, tf gomt5.Timeframe, size int64, end int64, limit int) ([]Bar, error) {
+	var out []Bar
+	for at, tries := end, 0; len(out) < limit && at > 0 && tries < 64; tries++ {
+		want := min(limit-len(out), 8000)
+		page, err := m.span(ctx, code, tf, size, at, want+want/8)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			at -= 30 * 24 * 3_600_000 // a span the market never traded in
+			continue
+		}
+		out = append(page, out...)
+		at = page[0].T - 1
+	}
+	return last(out, limit), nil
+}
+
+// hourly is the last want bars of an hour's size ending at or before end,
+// asked in long spans: the terminal answers some eight thousand hours in one
+// request, so a run of years costs a request each, and years of hours are
+// what days, weeks and months are made of.
+func (m *MT5) hourly(ctx context.Context, code string, end int64, want int64) ([]Bar, error) {
+	const span = 12000
+	var out []Bar
+	for at, tries := end, 0; int64(len(out)) < want && at > 0 && tries < 32; tries++ {
+		page, err := m.span(ctx, code, gomt5.TimeframeH1, 3_600_000, at, span)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			at -= 30 * 24 * 3_600_000 // a span the market never traded in
+			continue
+		}
+		out = append(page, out...)
+		if len(page) < span/4 { // a short span: its start is where the history is
+			at -= 365 * 24 * 3_600_000
+			continue
+		}
+		at = page[0].T - 1
+	}
+	return out, nil
+}
+
+// Stream follows the newest bar of symbol and interval, made here of the
+// terminal's ticks: each tick in the bar's span moves its close and extends
+// its high and low, and the bar before is sent closed when a tick opens the
+// next. The terminal's own bars would cost a request per change; its ticks
+// come as they trade, about one a second on forex.
+func (m *MT5) Stream(ctx context.Context, symbol, interval string, fn func(bar Bar, closed bool, at int64)) error {
+	iv, ok := ParseInterval(interval)
+	if !ok {
+		return fmt.Errorf("mt5: no bars of %q", interval)
+	}
+	code, ok := mt5Code(symbol)
+	if !ok {
+		return fmt.Errorf("mt5: no market %q", symbol)
+	}
+	c, err := m.conn(ctx)
+	if err != nil {
+		return err
+	}
+	if err := m.watch(ctx, c, code); err != nil {
+		return err
+	}
+	skew := m.skewOf(c, code)
+	ticks, err := c.SubscribeTicks(ctx, code)
+	if err != nil {
+		return fmt.Errorf("mt5 %s: %w", code, err)
+	}
+	size := iv.Ms()
+	var cur Bar
+	var seeded bool
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case t, ok := <-ticks:
+			if !ok {
+				return fmt.Errorf("%w（%s）", ErrMT5, code)
+			}
+			p := t.Bid
+			if p <= 0 {
+				p = t.Last
+			}
+			if p <= 0 {
+				continue
+			}
+			at := time.Unix(t.Time, 0).Add(-skew).UnixMilli()
+			k := at / size * size // the bar the tick is in, as a bar's open
+			switch {
+			case !seeded || cur.T < k:
+				// The first tick seeds the bar, volume and all: the bar
+				// before it, closed when it opens a new one, is sent first.
+				prev := cur
+				if seeded {
+					fn(prev, true, at)
+				}
+				if bars, err := m.Klines(ctx, symbol, interval, k+1, 1); err == nil && len(bars) > 0 {
+					cur = bars[len(bars)-1]
+				} else {
+					cur = Bar{T: k, O: p}
+				}
+				cur.T = k
+				cur.C = p
+				if cur.H < p {
+					cur.H = p
+				}
+				if cur.L == 0 || cur.L > p {
+					cur.L = p
+				}
+				seeded = true
+			case cur.T > k: // a tick late in the post, before the bar it is in
+				continue
+			default:
+				cur.C = p
+				if p > cur.H {
+					cur.H = p
+				}
+				if p < cur.L {
+					cur.L = p
+				}
+			}
+			fn(cur, false, at)
+		}
+	}
+}
+
+// Symbols are the markets of names as the terminal's broker lists them,
+// with what it calls them and the smallest price step it trades them at.
+func (m *MT5) Symbols(ctx context.Context, names ...string) ([]Symbol, error) {
+	c, err := m.conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Symbol, 0, len(names))
+	for _, n := range names {
+		code, ok := mt5Code(n)
+		if !ok {
+			return nil, fmt.Errorf("mt5: no market %q", n)
+		}
+		si, err := c.SymbolInfo(ctx, code)
+		if err != nil || si == nil {
+			return nil, fmt.Errorf("%s：%w", n, ErrMT5NoMarket)
+		}
+		tick := si.Point
+		if si.TradeTickSize > 0 {
+			tick = si.TradeTickSize
+		}
+		out = append(out, Symbol{Name: n, Base: code, Tick: tick, Desc: si.Description})
+	}
+	return out, nil
+}
+
+// Watch passes on the last price of each of symbols as it changes, from the
+// tick the terminal's server stamps, the skew off its time: quotes fancier
+// than one in 20 seconds cost the terminal a request each, so the bid.
+func (m *MT5) Watch(ctx context.Context, symbols []string, fn func(Ticker)) error {
+	codes := make([]string, 0, len(symbols))
+	byCode := map[string]string{}
+	for _, s := range symbols {
+		code, ok := mt5Code(s)
+		if !ok {
+			return fmt.Errorf("mt5: no market %q", s)
+		}
+		codes = append(codes, code)
+		byCode[code] = s
+	}
+	c, err := m.conn(ctx)
+	if err != nil {
+		return err
+	}
+	for _, code := range codes {
+		if err := m.watch(ctx, c, code); err != nil {
+			return err
+		}
+	}
+	quotes, err := c.PollQuotes(ctx, codes, 500*time.Millisecond)
+	if err != nil {
+		return fmt.Errorf("mt5: %w", err)
+	}
+	sent := map[string]float64{}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case batch, ok := <-quotes:
+			if !ok {
+				return fmt.Errorf("%w（%s）", ErrMT5, strings.Join(codes, ", "))
+			}
+			for code, t := range batch {
+				p := t.Bid
+				if p <= 0 {
+					p = t.Last
+				}
+				if p <= 0 || sent[code] == p {
+					continue
+				}
+				sent[code] = p
+				fn(Ticker{Symbol: byCode[code], Last: p})
+			}
+		}
+	}
+}

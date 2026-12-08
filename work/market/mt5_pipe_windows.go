@@ -1,0 +1,173 @@
+//go:build windows && amd64
+
+package market
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"sort"
+	"strings"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// MT5Terminals are the running terminals, by title. Two of them means two
+// pipes, and asking the wrong one charts another account's prices, so a
+// choice has to be made.
+func MT5Terminals() []MT5Terminal {
+	snap, err := windows.CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0)
+	if err != nil {
+		return nil
+	}
+	defer windows.CloseHandle(snap)
+
+	var pids []uint32
+	var pe windows.ProcessEntry32
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	for err = windows.Process32First(snap, &pe); err == nil; err = windows.Process32Next(snap, &pe) {
+		if strings.EqualFold(windows.UTF16ToString(pe.ExeFile[:]), "terminal64.exe") {
+			pids = append(pids, pe.ProcessID)
+		}
+	}
+	var out []MT5Terminal
+	for _, pid := range pids {
+		path, err := mt5ExePath(pid)
+		if err != nil {
+			continue
+		}
+		out = append(out, MT5Terminal{Title: mt5WindowTitle(pid), Path: path})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Title < out[j].Title })
+	return out
+}
+
+// mt5Pipe is the pipe of the terminal whose title is title, or of the one
+// there is, "" where there are several and none says title: the client then
+// discovers one itself, as it does alone.
+//
+// A title names its server, which the executable's directory does not
+// (C:\MetaTrader 5 and %APPDATA%\TMGM MT5 Terminal hold a TradeMax terminal
+// each, demo and live), so the server decides, then the account in it.
+func mt5Pipe(title string) string {
+	terms := MT5Terminals()
+	switch len(terms) {
+	case 0:
+		return ""
+	case 1:
+		return mt5PipeForPath(terms[0].Path)
+	}
+	lower := strings.ToLower(title)
+	best, score := MT5Terminal{}, 0
+	for _, t := range terms {
+		n := 0
+		for _, w := range mt5TitleWords(t.Title) {
+			if strings.Contains(lower, w) {
+				n += len(w)
+			}
+		}
+		if n > score {
+			best, score = t, n
+		}
+	}
+	if score >= 6 { // a server's or an account's name, not a shared word
+		return mt5PipeForPath(best.Path)
+	}
+	return ""
+}
+
+// mt5TitleWords are the words of a terminal's title worth matching: its
+// account and its server, not the parts every terminal's title shares.
+func mt5TitleWords(title string) []string {
+	var out []string
+	for _, w := range strings.FieldsFunc(title, func(r rune) bool {
+		return r < '0' || r > '9' && r < 'A' || r > 'Z' && r < 'a' || r > 'z'
+	}) {
+		switch strings.ToLower(w) {
+		case "metatrader", "terminal", "hedge", "netting", "limited", "ltd", "simulation", "demo", "live":
+			return out // from the account on, before the [symbol,interval]
+		}
+		out = append(out, strings.ToLower(w))
+	}
+	return out
+}
+
+// mt5WindowTitle is a process's main window's title.
+func mt5WindowTitle(pid uint32) string {
+	const (
+		GW_OWNER  = 4
+		GWL_STYLE = -16
+		WS_VISIBLE = 0x10000000
+	)
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	enumWindows := user32.NewProc("EnumWindows")
+	getWindowThreadProcessId := user32.NewProc("GetWindowThreadProcessId")
+	getWindowTextW := user32.NewProc("GetWindowTextW")
+	getWindow := user32.NewProc("GetWindow")
+	getWindowLongW := user32.NewProc("GetWindowLongW")
+	var found string
+	// GetWindowLongW takes the index as a signed int, -16 for the style.
+	gwlStyle := int32(-16)
+	cb := windows.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
+		var wpid uint32
+		getWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&wpid)))
+		if wpid != pid {
+			return 1 // next
+		}
+		if style, _, _ := getWindowLongW.Call(hwnd, uintptr(gwlStyle)); style&WS_VISIBLE == 0 {
+			return 1
+		}
+		if owner, _, _ := getWindow.Call(hwnd, GW_OWNER); owner != 0 {
+			return 1 // a dialog of it, not its main window
+		}
+		buf := make([]uint16, 512)
+		n, _, _ := getWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		if n > 0 {
+			found = windows.UTF16ToString(buf[:n])
+			return 0 // done
+		}
+		return 1
+	})
+	enumWindows.Call(cb, 0)
+	return found
+}
+
+// mt5PipeForPath names a terminal's pipe after its executable's path, the
+// way the terminal does: the lowercase path behind \\?\, as UTF-16 on the
+// wire (little endian), hashed with SHA-256.
+func mt5PipeForPath(path string) string {
+	sum := sha256.Sum256(utf16le(`\\?\` + strings.ToLower(path)))
+	return `\\.\pipe\MT5.Terminal.` + strings.ToUpper(hex.EncodeToString(sum[:]))
+}
+
+// utf16le encodes s as Windows does: code points past the BMP as a pair of
+// surrogates, each unit little endian.
+func utf16le(s string) []byte {
+	buf := make([]byte, 0, len(s)*2)
+	for _, r := range s {
+		if r >= 0x10000 {
+			r -= 0x10000
+			for _, u := range []uint16{0xD800 + uint16(r>>10), 0xDC00 + uint16(r&0x3FF)} {
+				buf = append(buf, byte(u), byte(u>>8))
+			}
+			continue
+		}
+		buf = append(buf, byte(r), byte(r>>8))
+	}
+	return buf
+}
+
+// mt5ExePath is a process's executable's path.
+func mt5ExePath(pid uint32) (string, error) {
+	h, err := windows.OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid)
+	if err != nil {
+		return "", err
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, windows.MAX_PATH)
+	n := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &n); err != nil {
+		return "", err
+	}
+	return windows.UTF16ToString(buf[:n]), nil
+}

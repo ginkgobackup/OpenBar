@@ -25,6 +25,8 @@ var (
 	seoul    = zone("Asia/Seoul", 9)
 	tokyo    = zone("Asia/Tokyo", 9)
 	london   = zone("Europe/London", 0)
+	berlin   = zone("Europe/Berlin", 1)
+	sydney   = zone("Australia/Sydney", 10)
 )
 
 func zone(name string, hours int) *time.Location {
@@ -167,7 +169,7 @@ func IsEastmoney(id string) bool {
 
 // IsListed is whether a market is one of an exchange's, a future, a stock
 // or an index, rather than Binance's.
-func IsListed(id string) bool { return IsYahoo(id) || IsEastmoney(id) || IsCnFuture(id) }
+func IsListed(id string) bool { return IsYahoo(id) || IsEastmoney(id) || IsCnFuture(id) || IsMT5(id) }
 
 // session is when a market trades on a day, from its open: the morning's and
 // the afternoon's, as times of day on its exchange's clock.
