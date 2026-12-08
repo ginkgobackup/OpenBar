@@ -351,6 +351,7 @@ func (a *application) shutdown() {
 	a.stopLocalAPI()
 	a.stopTrading()
 	a.shutdownRealTrading()
+	a.stopMT5Follow()
 }
 
 // save writes the settings, the charts' as they are. While the settings

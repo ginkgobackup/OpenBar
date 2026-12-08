@@ -67,6 +67,19 @@ type mt5TradeState struct {
 	// Levels is where each open position's line sits on the chart, as the
 	// last frame drew it: the tags are laid out over them.
 	Levels []mt5Level
+
+	// The follow is the panel reading the terminal on its own, so that a gain
+	// moves as the market does rather than when a button is pressed. It is
+	// kept apart from Querying on purpose: a read nobody asked for must not
+	// disable the buy and sell buttons the way an asked-for one does.
+	followStop   context.CancelFunc
+	follow       mt5Reader
+	followTerm   string
+	followLogin  int64
+	followGen    int // bumped by every stop, so a read outliving it is dropped
+	polling      bool
+	followErr    string
+	seq, applied int64 // reads are numbered, so an older one never lands last
 }
 
 // mt5Pending is an order as the confirmation dialog shows it: everything the
@@ -170,6 +183,7 @@ func (a *application) toggleMT5Trade() {
 	if s.On {
 		s.On = false
 		s.Pending = nil
+		a.stopMT5Follow()
 		return
 	}
 	if _, ok := mt5SymbolOf(a.symbol); !ok {
@@ -187,6 +201,7 @@ func (a *application) toggleMT5Trade() {
 	}
 	s.Confirm = true
 	a.refreshMT5(true)
+	a.startMT5Follow()
 }
 
 // autoMT5Terminal is the terminal to bind by itself: the first demo login,
@@ -208,13 +223,19 @@ func (a *application) mt5PickTerminal(title string) {
 	s.Terminal, s.Login = title, mt5LoginOf(title)
 	s.Account, s.Positions, s.Orders, s.Spec = mt5trade.Account{}, nil, nil, mt5trade.Spec{}
 	s.Message = ""
+	a.stopMT5Follow()
 	if title != "" {
 		a.refreshMT5(true)
+		a.startMT5Follow()
 	}
 }
 
 // refreshMT5 reads the account, the market's rules and what is open. It runs
 // off the main thread: a terminal that has gone away takes seconds to notice.
+//
+// It is the read somebody asked for — a button, or a write that has just
+// been answered. The panel's own following is startMT5Follow, which reads
+// through the same path and is told apart from this one by quiet.
 func (a *application) refreshMT5(sync bool) {
 	s := a.mt5View()
 	if s.Querying || s.Terminal == "" {
@@ -228,6 +249,8 @@ func (a *application) refreshMT5(sync bool) {
 	c := a.mt5Client()
 	symbolCopy, term := symbol, s.Terminal
 	s.Querying = true
+	s.seq++
+	seq := s.seq
 	go func() {
 		// Querying gates every later refresh, so a panic that left it set
 		// would freeze the panel's figures as surely as a hang.
@@ -246,45 +269,8 @@ func (a *application) refreshMT5(sync bool) {
 		defer cancel()
 		defer c.Disconnect()
 
-		a.post(func() { s.Querying = true })
-		acct, err := c.Account(ctx)
-		if err != nil {
-			a.post(func() {
-				s.Querying = false
-				s.Message = mt5ErrorText(err)
-			})
-			return
-		}
-		sp, err := c.Spec(ctx, symbolCopy)
-		if err != nil {
-			a.post(func() {
-				s.Querying = false
-				s.Account = acct
-				s.Message = mt5ErrorText(err)
-			})
-			return
-		}
-		pos, perr := c.Positions(ctx, symbolCopy)
-		ord, oerr := c.Orders(ctx, symbolCopy)
-		a.post(func() {
-			s.Querying = false
-			s.Account, s.Spec = acct, sp
-			s.Positions, s.Orders = pos, ord
-			s.Updated = time.Now()
-			if s.Terminal != term {
-				return // the panel was rebound while this was in flight
-			}
-			switch {
-			case perr != nil:
-				s.Message = mt5ErrorText(perr)
-			case oerr != nil:
-				s.Message = mt5ErrorText(oerr)
-			case !acct.Demo:
-				s.Message = lang.T("终端登录的是实盘账户：本面板只做模拟账户，已拒绝交易")
-			default:
-				s.Message = ""
-			}
-		})
+		rd := readMT5(ctx, c, symbolCopy)
+		a.post(func() { a.mt5ApplyRead(term, 0, seq, false, rd) })
 		_ = sync
 	}()
 }

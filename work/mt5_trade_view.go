@@ -71,9 +71,14 @@ func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 					Shrink(0).SingleLine().Tooltip(lang.T("多个持仓请在 MT5 账户面板里逐个平仓"))
 			}
 			replayDivider(c, k, compact)
+			// What the trader last did outranks what the panel's own reading
+			// last found: a filled order is not to be overwritten by a
+			// terminal that has since gone quiet.
 			status, ink := a.mt5Status(), t.TextMuted
 			if s.Message != "" {
 				status, ink = s.Message, k.accent
+			} else if s.followErr != "" {
+				status, ink = s.followErr, k.down
 			}
 			ui.Text(c, status).FontSize(10.5).TextColor(ink).Grow(1).SingleLine()
 			if a.replayIconButton(c, t, k, "mt5-refresh", "刷新", "刷新 MT5 账户与持仓", refreshIcon, s.Querying || s.Writing, compact) {
@@ -86,8 +91,10 @@ func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
-// mt5Status is the terse state beside the buttons: the quote's spread, how
-// long ago the account was read, and whether trading is on.
+// mt5Status is the terse state beside the buttons: how long ago the account
+// was read, and whether the panel is reading it by itself. A follow that has
+// stopped says why, rather than leaving figures that no longer move looking
+// like live ones.
 func (a *application) mt5Status() string {
 	s := a.mt5View()
 	if s.Terminal == "" {
@@ -645,7 +652,9 @@ func (a *application) pickMT5Terminal(title string) {
 	s.Open = false
 	s.Account, s.Spec, s.Positions, s.Orders = mt5trade.Account{}, mt5trade.Spec{}, nil, nil
 	s.Message = ""
+	a.stopMT5Follow()
 	a.refreshMT5(true)
+	a.startMT5Follow()
 }
 
 // mt5VolumeStepText is the market's lot step, for the size field's hint.
