@@ -312,6 +312,15 @@ func (m *MT5) span(ctx context.Context, code string, tf gomt5.Timeframe, size in
 	return last(out, limit), nil
 }
 
+// emptySpanBefore is where to ask from next when the span of span bars
+// ending at at holds none: a market shut through all of it is a weekend or
+// a holiday, so the bars before the break are one span back and no further.
+// A month back, as it used to step, left a month of bars out of every page
+// that met a break, and a chart of five of them had five months missing.
+func emptySpanBefore(at int64, span int, size int64) int64 {
+	return at - (int64(span)+1)*size
+}
+
 // paged is limit bars of tf ending at or before end, asked back in pages: a
 // page spans more bars than asked for, since a market closed through part of
 // it gives fewer, and the rest is asked a page further back until limit of
@@ -320,12 +329,13 @@ func (m *MT5) paged(ctx context.Context, code string, tf gomt5.Timeframe, size i
 	var out []Bar
 	for at, tries := end, 0; len(out) < limit && at > 0 && tries < 64; tries++ {
 		want := min(limit-len(out), 8000)
-		page, err := m.span(ctx, code, tf, size, at, want+want/8)
+		span := want + want/8
+		page, err := m.span(ctx, code, tf, size, at, span)
 		if err != nil {
 			return nil, err
 		}
 		if len(page) == 0 {
-			at -= 30 * 24 * 3_600_000 // a span the market never traded in
+			at = emptySpanBefore(at, span, size)
 			continue
 		}
 		out = append(page, out...)
@@ -347,14 +357,10 @@ func (m *MT5) hourly(ctx context.Context, code string, end int64, want int64) ([
 			return nil, err
 		}
 		if len(page) == 0 {
-			at -= 30 * 24 * 3_600_000 // a span the market never traded in
+			at = emptySpanBefore(at, span, 3_600_000)
 			continue
 		}
 		out = append(page, out...)
-		if len(page) < span/4 { // a short span: its start is where the history is
-			at -= 365 * 24 * 3_600_000
-			continue
-		}
 		at = page[0].T - 1
 	}
 	return out, nil

@@ -48,6 +48,36 @@ func TestMT5AsksForAPlot(t *testing.T) {
 	}
 }
 
+// TestMT5StepsBackOneSpanFromABreak is what a page that came back empty
+// steps back to ask from: a market shut through a span is a weekend, and
+// the bars before it are one span back. Stepping a month back, as the
+// paging once did, left a month of bars out of every page that met a
+// break: five breaks in a chart of XAUUSD, five months missing.
+func TestMT5StepsBackOneSpanFromABreak(t *testing.T) {
+	const (
+		size = int64(15 * 60 * 1000) // fifteen minutes
+		span = 74                    // the span a short page asks for
+	)
+	at := time.Date(2026, 11, 8, 22, 59, 0, 0, time.UTC).UnixMilli()
+	got := emptySpanBefore(at, span, size)
+	// a span of 74 bars of fifteen minutes is 18.5 hours: the Saturday
+	// before the Sunday the market opens again
+	want := at - (span+1)*size
+	if got != want {
+		t.Fatalf("from %s stepped back to %s, want %s",
+			time.UnixMilli(at).UTC().Format("01-02 15:04"),
+			time.UnixMilli(got).UTC().Format("01-02 15:04"),
+			time.UnixMilli(want).UTC().Format("01-02 15:04"))
+	}
+	if d := at - got; d > 48*3_600_000 {
+		t.Fatalf("a break stepped back %.1f days: a weekend is two", float64(d)/86_400_000)
+	}
+	// an hour span, for the days and longer made of hours
+	if got := emptySpanBefore(at, 12000, 3_600_000); at-got > 12001*3_600_000 {
+		t.Fatalf("an hour span stepped back %.1f days, want 500", float64(at-got)/86_400_000)
+	}
+}
+
 func TestMT5IsMT5(t *testing.T) {
 	for _, id := range []string{"MT5:XAUUSD", "MT5:NAS100", "MT5:0005.HKG"} {
 		if !IsMT5(id) {
