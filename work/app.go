@@ -650,7 +650,7 @@ func (a *application) loadOlder() {
 		return
 	}
 	v := a.view
-	v.clamp(a.plotW, n)
+	a.clampView(&v, a.plotW, n)
 	from, _ := v.span(a.plotW, n)
 	// Zoomed out far enough, the plot is wider than every bar loaded: the
 	// bars short of it are what to ask for, not a page of a thousand that
@@ -698,7 +698,7 @@ func (a *application) olderCame(got []market.Bar, err error) {
 		if before, _ := a.displayBars(); len(before) > 0 {
 			v := a.view
 			if a.plotW > 0 {
-				v.clamp(a.plotW, len(before))
+				a.clampView(&v, a.plotW, len(before))
 			}
 			edgeT = timeAt(before, v.right(len(before)), a.intervalMs())
 		} else {
@@ -710,7 +710,7 @@ func (a *application) olderCame(got []market.Bar, err error) {
 		if after, _ := a.displayBars(); len(after) > 0 {
 			a.view.offset = indexAt(after, edgeT, a.intervalMs()) - float32(len(after)-1)
 			if a.plotW > 0 {
-				a.view.clamp(a.plotW, len(after))
+				a.clampView(&a.view, a.plotW, len(after))
 			}
 		}
 	}
@@ -1116,6 +1116,11 @@ func (a *application) barFeed(sym string) market.Feed {
 		y.RTH, y.ETH = a.set.FuturesRTH, a.set.StocksETH
 		return y
 	}
+	if market.IsEastmoney(sym) {
+		e := a.east
+		e.Raw = a.set.Unadjusted
+		return e
+	}
 	return a.feedOf(sym)
 }
 
@@ -1382,6 +1387,15 @@ func (a *application) priceDecimals(sym string, sample float64) int {
 // home is where the newest bar rests: as many bars from the right edge as
 // the settings leave room for.
 func (a *application) home() float32 { return float32(a.set.Chart.RightBars) }
+
+// clampView is clamp for the chart's view v in a plot w wide, its edges
+// locked when the settings say.
+func (a *application) clampView(v *view, w float32, n int) {
+	v.clamp(w, n)
+	if a.set.Chart.LockEdges && n > 0 && w > 0 {
+		v.lock(w, n, a.home(), a.atStart)
+	}
+}
 
 // chartDecimals is how many decimals the chart's prices show: as the settings
 // say, else the market's step.
