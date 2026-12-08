@@ -62,6 +62,10 @@ type mt5TradeState struct {
 	StopsFor *mt5trade.Position
 	StopsSL  string
 	StopsTP  string
+
+	// Levels is where each open position's line sits on the chart, as the
+	// last frame drew it: the tags are laid out over them.
+	Levels []mt5Level
 }
 
 // mt5Pending is an order as the confirmation dialog shows it: everything the

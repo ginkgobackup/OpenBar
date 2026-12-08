@@ -410,4 +410,12 @@ func TestMT5Shots(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-stops-dialog")
+
+	// The positions on the chart: a line at each entry price, in the colour
+	// of its gain, and a tag of its own on each.
+	s.Pending, s.StopsFor, s.Open = nil, nil, false
+	mt5TestLevels(a)
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-levels")
 }
