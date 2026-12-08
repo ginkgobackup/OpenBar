@@ -1,8 +1,10 @@
 package main
 
 import (
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"candle/lang"
 	"candle/mt5trade"
@@ -119,6 +121,144 @@ func TestMT5ChartSaysWhereAnOffscreenPositionLies(t *testing.T) {
 	// And the one on the chart says nothing of the kind.
 	if tt.HasText("▼ " + mt5PriceText(80120, s.Spec.Digits)) {
 		t.Fatal("a position drawn on the chart is marked as lying below it")
+	}
+}
+
+// The panel reads the terminal by itself every second, and that read lands on
+// the main thread between two frames. The tags are laid out from the lines as
+// the last frame drew them, so a read must not cost them a frame: a tag that
+// blinks out and back once a second is a tag that cannot be read, let alone
+// clicked.
+func TestMT5ChartTagsSurviveAReadLandingBetweenFrames(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	mt5TestLevels(a)
+	tt.Frame()
+	tt.Frame()
+	s := a.mt5View()
+	for _, p := range s.Positions {
+		if p.Symbol != "XAUUSD" {
+			continue
+		}
+		if !tt.HasText(lang.F("平仓 #%d", p.Ticket)) {
+			t.Fatalf("#%d has no tag before the read: %v", p.Ticket, tt.Texts())
+		}
+	}
+	// What the follow does once a second: the positions are the same, the
+	// time they were read is not.
+	s.Updated = time.Now()
+	tt.Frame()
+	for _, p := range s.Positions {
+		if p.Symbol != "XAUUSD" {
+			continue
+		}
+		if !tt.HasText(lang.F("平仓 #%d", p.Ticket)) {
+			t.Fatalf("a read landing between frames blanked #%d's tag: %v", p.Ticket, tt.Texts())
+		}
+	}
+}
+
+// A gain moves with every tick, and it moves between widths: -9.99 and
+// -1000.00 are not the same number of digits. The tag is anchored to the price
+// axis, so a tag that grows and shrinks with its gain drags its whole row
+// sideways — the ticket, the side and the buttons all slide under a pointer
+// that is trying to click one of them.
+func TestMT5ChartTagDoesNotSlideWithItsGain(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	mt5TestLevels(a)
+	s := a.mt5View()
+	tt.Frame()
+	tt.Frame()
+	ticket := lang.F("#%d", 776215821)
+	before, ok := tt.Find(ticket)
+	if !ok {
+		t.Fatalf("no tag for %s: %v", ticket, tt.Texts())
+	}
+	// The same position, a gain that needs three more digits.
+	for i := range s.Positions {
+		if s.Positions[i].Ticket == 776215821 {
+			s.Positions[i].Profit = -1000.00
+		}
+	}
+	tt.Frame()
+	tt.Frame()
+	after, ok := tt.Find(ticket)
+	if !ok {
+		t.Fatalf("no tag for %s after the gain changed: %v", ticket, tt.Texts())
+	}
+	if math.Abs(float64(after.X-before.X)) > 0.5 || math.Abs(float64(after.Y-before.Y)) > 0.5 {
+		t.Fatalf("the tag moved from (%v, %v) to (%v, %v) when its gain changed width",
+			before.X, before.Y, after.X, after.Y)
+	}
+}
+
+// A gain that gains a digit widens the box every tag's gain is given, since
+// they share one width. That is one step, not the sliding of every tick, and
+// it is worth knowing how big it is: a tag whose whole row jumps when a
+// position crosses from -999 to -1000 is still a row that moves under the
+// pointer.
+func TestMT5ChartTagStepsOnceWhenAGainGrowsADigit(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	mt5TestLevels(a)
+	s := a.mt5View()
+	tt.Frame()
+	tt.Frame()
+	ticket := lang.F("#%d", 776215821)
+	before, ok := tt.Find(ticket)
+	if !ok {
+		t.Fatalf("no tag for %s: %v", ticket, tt.Texts())
+	}
+	for i := range s.Positions {
+		if s.Positions[i].Ticket == 776215821 {
+			s.Positions[i].Profit = -100000.00
+		}
+	}
+	tt.Frame()
+	tt.Frame()
+	after, ok := tt.Find(ticket)
+	if !ok {
+		t.Fatalf("no tag for %s after the gain grew: %v", ticket, tt.Texts())
+	}
+	// The other tag shares the width, so it moved too: this is the step.
+	step := math.Abs(float64(after.X - before.X))
+	if step > 40 {
+		t.Fatalf("the row jumped %.1fpx when one gain grew a digit", step)
+	}
+	t.Logf("a gain growing a digit moves the row by %.1fpx", step)
+}
+
+// A position's line leaves the pane when the chart is panned or zoomed, and
+// its tag then says which way the entry price lies. That arrow is a width the
+// row did not have a moment ago, so the row must already have room for it:
+// panning a chart must not move the tags it carries.
+func TestMT5ChartTagDoesNotSlideWhenItsLineLeavesThePane(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Positions = []mt5trade.Position{
+		{Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Buy, Volume: 0.44,
+			PriceOpen: 80120.00, PriceNow: 80000.00, Profit: 3146.68},
+	}
+	tt.Frame()
+	tt.Frame()
+	ticket := lang.F("#%d", 776215821)
+	before, ok := tt.Find(ticket)
+	if !ok {
+		t.Fatalf("no tag for %s: %v", ticket, tt.Texts())
+	}
+	// The entry price goes far above anything the chart shows.
+	s.Positions[0].PriceOpen = 95000.00
+	tt.Frame()
+	tt.Frame()
+	after, ok := tt.Find(ticket)
+	if !ok {
+		t.Fatalf("no tag for %s once its line left the pane: %v", ticket, tt.Texts())
+	}
+	// Only the width is at stake here: the tag rightly moves up to the pane's
+	// edge with its line, so it is the sideways slide that must not happen.
+	if math.Abs(float64(after.X-before.X)) > 0.5 {
+		t.Fatalf("the tag slid from x=%v to x=%v when its line left the pane", before.X, after.X)
+	}
+	if !tt.HasText("▲ " + mt5PriceText(95000, s.Spec.Digits)) {
+		t.Fatalf("the tag does not say the entry price now lies above: %v", tt.Texts())
 	}
 }
 
