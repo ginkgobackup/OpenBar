@@ -35,22 +35,14 @@ type settings struct {
 	// TqUser and TqPass are the 快期 account China's futures come with,
 	// kept as they are typed, as the rest of the file.
 	TqUser, TqPass string `json:",omitempty"`
-	// MT5Terminal is which MetaTrader 5 terminal on this machine MT5's
-	// markets come from, by its window's title: two terminals at once are
-	// two brokers' accounts, and "" reads the one there is.
-	MT5Terminal string `json:",omitempty"`
-	// MT5TradeTerminal is which terminal the order panel trades with, by its
-	// window's title: "" binds the first demo one, as it always did. It is
-	// picked in the panel's own list of terminals and kept here, because two
-	// demo accounts on one machine are two brokers' money, and an order sent
-	// to whichever happened to be listed first is not one the trader chose.
-	// It is apart from MT5Terminal because a quote and an order are two
-	// decisions: a chart may follow one broker's feed while orders go to
-	// another.
-	MT5TradeTerminal string `json:",omitempty"`
-	// MT5Skew is how far the terminal's server clock is ahead of UTC, set
-	// by hand where it cannot be measured: nil measures it.
-	MT5Skew *time.Duration `json:",omitempty"`
+	// MT5Terminal is which MetaTrader 5 terminal this machine's MT5 markets
+	// come from, by its window's title, "" for the one there is;
+	// MT5TradeTerminal which one the order panel trades with, "" for the
+	// first demo one; MT5Skew how far its server clock runs ahead of UTC,
+	// nil to measure it. Why they are kept apart is told where they are used.
+	MT5Terminal      string         `json:",omitempty"`
+	MT5TradeTerminal string         `json:",omitempty"`
+	MT5Skew          *time.Duration `json:",omitempty"`
 	// Sections are the watchlist's sections in the order they show, by key
 	// (crypto, futures, us); Folded those folded away.
 	Sections []string `json:",omitempty"`

@@ -62,7 +62,7 @@ func (ch *choice[T]) bind(current T) (p *T, picked T, changed bool) {
 func (a *application) openSettings() {
 	a.before, a.editing, a.dialog = a.set.Chart, true, true
 	a.beforeTq = [2]string{a.set.TqUser, a.set.TqPass}
-	a.beforeMT5 = [2]string{a.set.MT5Terminal, a.mt5SkewText()}
+	a.mt5SettingsOpened()
 	a.beforeAPI, a.beforeAPIPort = a.set.LocalAPI, a.set.LocalAPIPort
 	a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
 	c := a.set.OrderConfirm
@@ -116,27 +116,14 @@ func (a *application) closeSettings(keep bool) {
 				}
 			}
 		}
-		if [2]string{a.set.MT5Terminal, a.mt5SkewText()} != a.beforeMT5 {
-			a.mt5.SetTerminal(a.set.MT5Terminal)
-			a.mt5.SetSkew(a.set.MT5Skew)
-			for _, cl := range a.cells { // their charts, of another terminal, load again
-				if market.IsMT5(cl.symbol) {
-					a.on(cl, func() { a.open(cl.symbol, cl.interval) })
-				}
-			}
-		}
+		a.mt5SettingsKept()
 	} else {
 		if a.set.Chart.Theme != a.before.Theme {
 			applyTheme(a.before.Theme)
 		}
 		a.set.Chart = a.before
 		a.set.TqUser, a.set.TqPass = a.beforeTq[0], a.beforeTq[1]
-		a.set.MT5Terminal = a.beforeMT5[0]
-		if d, err := time.ParseDuration(a.beforeMT5[1]); err == nil && a.beforeMT5[1] != "" {
-			a.set.MT5Skew = &d
-		} else {
-			a.set.MT5Skew = nil
-		}
+		a.mt5SettingsCancelled()
 		a.set.LocalAPI, a.set.LocalAPIPort = a.beforeAPI, a.beforeAPIPort
 		a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
 		a.set.AutoTrade.SignalHook, a.set.AutoTrade.SignalWebhook = a.signalHookBefore, a.signalWebhookBefore
@@ -485,40 +472,7 @@ func (a *application) dataPage(c *ui.Context, t *ui.Theme, k palette) {
 		FontSize(12).TextColor(t.TextMuted).MaxWidth(440).Padding(8, 0, 4, 0)
 	ui.Link(c, lang.T("没有账号？到信易科技免费注册"), "https://www.shinnytech.com/register-intro/")
 
-	section(c, t, "MetaTrader 5")
-	ui.Text(c, lang.T("本机装着的 MetaTrader 5 终端里的行情：黄金、外汇、股指 CFD、原油，券商报什么价，图上就是什么价，不用交易所 API。终端要开着并登录，只有 Windows 有这条路。品种搜 MT5:XAUUSD 或 黄金。")).
-		FontSize(12).TextColor(t.TextMuted).MaxWidth(440).Padding(0, 0, 8, 0)
-	terms := market.MT5Terminals()
-	switch {
-	case market.MT5Unsupported:
-		ui.Text(c, lang.T("MT5 行情只在 Windows 上可用。")).FontSize(12).TextColor(t.TextMuted).MaxWidth(440)
-	case len(terms) == 0:
-		ui.Text(c, lang.T("没找到运行中的终端：先打开并登录 MetaTrader 5。")).FontSize(12).TextColor(k.down).MaxWidth(440)
-	default:
-		// The terminals by title, whose own text lang.T leaves as it is.
-		opts := []option{{"", lang.T("自动（第一个应答的终端）")}}
-		for _, tm := range terms {
-			opts = append(opts, option{tm.Title, tm.Title})
-		}
-		row(c, "终端", func() {
-			a.dropdown(c, "MT5 终端", opts, a.set.MT5Terminal, func(v string) {
-				a.set.MT5Terminal = v
-			}).Width(400).MaxWidth(400)
-		})
-		ui.Text(c, lang.F("找到 %d 个终端；两个以上要选一个，选错了看到的是另一个账户的报价。", len(terms))).
-			FontSize(12).TextColor(t.TextMuted).MaxWidth(440).Padding(0, 0, 6, 0)
-	}
-	row(c, "服务器时差", func() {
-		ui.TextInput(c.Key("mt5-skew"), &a.mt5SkewInput).Width(120).Height(28).FontSize(13).FontFeatures("tnum").
-			Background(k.field).Placeholder(lang.T("自动")).Label(lang.T("服务器时差"))
-		if d, err := time.ParseDuration(a.mt5SkewInput); a.mt5SkewInput == "" {
-			ui.Text(c, lang.T("留空自动测：券商服务器时间比 UTC 快的钟点")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-		} else if err != nil {
-			ui.Text(c, lang.T("写成 2h、2h30m 这样的钟点跨度")).FontSize(12).TextColor(k.down).Grow(1).MinWidth(0)
-		} else {
-			ui.Text(c, lang.F("按 +%s 算，不测", d.String())).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-		}
-	})
+	a.mt5SettingsSection(c, t, k)
 
 	section(c, t, "本地 AI / Agent 接口")
 	ui.Text(c, lang.T("供本机 AI 助手或脚本读取图表状态、K 线、截图，并切换品种、添加警报、画线与记录交易笔记。仅监听 127.0.0.1 本机回环地址，不会暴露到局域网。")).
@@ -649,19 +603,4 @@ func (a *application) tradePage(c *ui.Context, t *ui.Theme, k palette) {
 	})
 	ui.Text(c, lang.T("格式：ticker、action、price、time、strategy 等字段；发送失败不影响下单。")).
 		FontSize(11.5).TextColor(t.TextMuted).MaxWidth(520).Padding(0, 4, 0, 150)
-}
-
-// mt5SkewText is the server skew as the settings show it: as typed, a
-// duration ("2h"), or "" to measure it.
-func (a *application) mt5SkewText() string { return a.mt5SkewInput }
-
-// syncMT5Skew turns what the field says into the setting: "" measures it, a
-// duration as typed is taken, anything else is ignored as left.
-func (a *application) syncMT5Skew() {
-	switch d, err := time.ParseDuration(a.mt5SkewInput); {
-	case a.mt5SkewInput == "":
-		a.set.MT5Skew = nil
-	case err == nil:
-		a.set.MT5Skew = &d
-	}
 }

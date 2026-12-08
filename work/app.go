@@ -596,18 +596,6 @@ func holdPrices(sc *prices, shown prices) bool {
 	return true
 }
 
-// olderPage is the bars loadOlder asks for at least, and olderEdge how near
-// the first bar the view comes before asking for them. A page comes short
-// when the market is shut through part of it, so it is read as the end of
-// the history only where it is well short: the feed answers the page before
-// the last of the bars.
-const (
-	olderPage = 1000
-	olderMax  = 40_000 // the longest run of older bars one request asks for
-	olderRuns = 8      // the requests one fill asks for, however short of it it stays
-	olderEdge = 200
-)
-
 // loadOlder fetches the page before the first bar once the view nears it;
 // not in a replay, whose cut counts from the first bar.
 func (a *application) loadOlder() {
@@ -635,22 +623,6 @@ func (a *application) loadOlder() {
 		return
 	}
 	a.askOlder(want)
-}
-
-// askOlder has want bars fetched from before the first one, and put in
-// front of it when they come.
-func (a *application) askOlder(want int) {
-	a.older, a.olderWant = true, want
-	c, ctx, gen, sym, iv, end, feed := a.cell, a.ctx, a.gen, a.symbol, a.interval, a.bars[0].T-1, a.barFeed(a.symbol)
-	a.spawn(func() {
-		got, err := feed.Klines(ctx, sym, iv, end, want)
-		a.post(func() {
-			if gen != c.gen {
-				return
-			}
-			a.on(c, func() { a.olderCame(got, err) })
-		})
-	})
 }
 
 // olderCame puts the page before the first bar in front of it.
@@ -709,16 +681,6 @@ func (a *application) olderCame(got []market.Bar, err error) {
 		a.olderAsks++
 		a.askOlder(min(a.plotShortBy(), olderMax))
 	}
-}
-
-// plotShortBy is how many bars the plot is short of holding, none when it
-// holds every bar loaded.
-func (a *application) plotShortBy() int {
-	if a.plotW <= 0 {
-		return 0
-	}
-	bars, _ := a.displayBars()
-	return max(int(math.Ceil(float64(a.plotW/a.view.spacing)))-len(bars), 0)
 }
 
 // watchQuotes follows the watchlist's prices and those alerts watch,
@@ -983,30 +945,6 @@ func (a *application) searchZh(query string) {
 					a.searchGen++
 				})
 			})
-		})
-	})
-}
-
-// askMT5 asks the MT5 terminal for the markets its broker lists, which the
-// known ones do not cover: its Hong Kong stocks, its gold in grams. The
-// list is a few hundred markets in one request, asked once a minute and
-// when the terminal is not there yet.
-func (a *application) askMT5() {
-	if a.mt5Asking || time.Since(a.mt5Asked) < time.Minute {
-		return
-	}
-	a.mt5Asking, a.mt5Asked = true, time.Now()
-	a.spawn(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		got, err := a.mt5.All(ctx)
-		a.post(func() {
-			a.mt5Asking = false
-			if err != nil {
-				return // the terminal may come later: asked again a minute on
-			}
-			a.mt5Listed = got
-			a.searchGen++
 		})
 	})
 }
