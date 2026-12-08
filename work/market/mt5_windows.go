@@ -510,6 +510,7 @@ func (m *MT5) Stream(ctx context.Context, symbol, interval string, fn func(bar B
 	size := iv.Ms()
 	var cur Bar
 	var seeded bool
+	var asked time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -526,43 +527,65 @@ func (m *MT5) Stream(ctx context.Context, symbol, interval string, fn func(bar B
 				continue
 			}
 			at := time.Unix(t.Time, 0).Add(-skew).UnixMilli()
-			k := at / size * size // the bar the tick is in, as a bar's open
+			// Which bar a tick is in is the terminal's to say: its hours
+			// open on its server's day, 00:00, 04:00 and so on, which in
+			// UTC is no whole number of four hours from the epoch. A bar
+			// open guessed by rounding down to the epoch would sit beside
+			// the terminal's own at a time of its own, and the chart would
+			// draw the last bar twice. So the terminal's bar is asked for
+			// and its time kept.
 			switch {
-			case !seeded || cur.T < k:
-				// The first tick seeds the bar, volume and all: the bar
-				// before it, closed when it opens a new one, is sent first.
-				prev := cur
-				if seeded {
-					fn(prev, true, at)
+			case !seeded:
+				bars, err := m.Klines(ctx, symbol, interval, at+1, 1)
+				if err != nil {
+					continue
 				}
-				if bars, err := m.Klines(ctx, symbol, interval, k+1, 1); err == nil && len(bars) > 0 {
-					cur = bars[len(bars)-1]
-				} else {
-					cur = Bar{T: k, O: p}
+				held, ok := barHolding(bars, at)
+				if !ok {
+					continue
 				}
-				cur.T = k
-				cur.C = p
-				if cur.H < p {
-					cur.H = p
+				cur, seeded = held, true
+			case at >= cur.T+size:
+				// The tick is past this bar. The bar before it, closed when
+				// the next opens, is sent first.
+				if time.Since(asked) < time.Second {
+					continue
 				}
-				if cur.L == 0 || cur.L > p {
-					cur.L = p
+				asked = time.Now()
+				bars, err := m.Klines(ctx, symbol, interval, at+1, 1)
+				if err != nil {
+					continue
 				}
-				seeded = true
-			case cur.T > k: // a tick late in the post, before the bar it is in
+				next, ok := barHolding(bars, at)
+				if !ok || next.T <= cur.T {
+					continue
+				}
+				fn(cur, true, at)
+				cur = next
+			case at < cur.T: // a tick late in the post, before the bar it is in
 				continue
-			default:
-				cur.C = p
-				if p > cur.H {
-					cur.H = p
-				}
-				if p < cur.L {
-					cur.L = p
-				}
+			}
+			cur.C = p
+			if cur.H < p {
+				cur.H = p
+			}
+			if cur.L == 0 || cur.L > p {
+				cur.L = p
 			}
 			fn(cur, false, at)
 		}
 	}
+}
+
+// barHolding is the bar at is in: the newest of bars opening at or before
+// it, and false where none does. Bars are oldest first.
+func barHolding(bars []Bar, at int64) (Bar, bool) {
+	for i := len(bars) - 1; i >= 0; i-- {
+		if bars[i].T <= at {
+			return bars[i], true
+		}
+	}
+	return Bar{}, false
 }
 
 // Symbols are the markets of names as the terminal's broker lists them,
