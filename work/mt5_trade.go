@@ -216,6 +216,19 @@ func (a *application) refreshMT5(sync bool) {
 	symbolCopy, term := symbol, s.Terminal
 	s.Querying = true
 	go func() {
+		// Querying gates every later refresh, so a panic that left it set
+		// would freeze the panel's figures as surely as a hang.
+		defer func() {
+			if r := recover(); r != nil {
+				logCrash("mt5 refresh", r)
+				a.post(func() {
+					mt5.mu.Lock()
+					s.Querying = false
+					s.Message = lang.T("读取 MT5 时出错，详见 crash.log")
+					mt5.mu.Unlock()
+				})
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		defer c.Disconnect()
@@ -468,6 +481,20 @@ func (a *application) sendMT5(req mt5trade.Request) {
 	c := a.mt5Client()
 	s := a.mt5View()
 	go func() {
+		// A panic here would take the window down with it and leave no
+		// trace: the order's outcome is unknown, so say that, and put the
+		// panel back in a state that can be used.
+		defer func() {
+			if r := recover(); r != nil {
+				logCrash("mt5 send", r)
+				a.post(func() {
+					mt5.mu.Lock()
+					s.Writing = false
+					s.Message = lang.T("下单时出错，详见 crash.log")
+					mt5.mu.Unlock()
+				})
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		defer c.Disconnect()
@@ -494,7 +521,11 @@ func (a *application) sendMT5(req mt5trade.Request) {
 // position it is must be settled before the request is made, not by whichever
 // the terminal happened to list first.
 func (a *application) closeMT5Position(p mt5trade.Position) {
-	if !a.mt5CanWrite() {
+	// Not mt5CanWrite: the caller has just checked it and set Writing, and
+	// that check reads Writing as a request in flight. Asking it again here
+	// saw its own caller as busy and returned, so the close never went out
+	// and Writing was never put back: the panel sat on "closing…" for good.
+	if p.Ticket == 0 {
 		return
 	}
 	c := a.mt5Client()
@@ -503,6 +534,19 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 	s.Message = lang.T("正在平仓…")
 	a.post(func() {})
 	go func() {
+		// As in sendMT5: a panic must not be the end of the window, and
+		// Writing must come back or the panel sits on "closing…" for good.
+		defer func() {
+			if r := recover(); r != nil {
+				logCrash("mt5 close", r)
+				a.post(func() {
+					mt5.mu.Lock()
+					s.Writing = false
+					s.Message = lang.T("平仓时出错，详见 crash.log")
+					mt5.mu.Unlock()
+				})
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		defer c.Disconnect()
