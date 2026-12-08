@@ -1,0 +1,7 @@
+# OpenBar's own tests read its source as text: mt5_close_test.go finds where a
+# function ends by looking for a brace on a line of its own. A checkout on a
+# Windows machine with core.autocrlf=true rewrites every file to CRLF, that
+# test then fails on a tree that is otherwise correct, and neither gofmt, go
+# build nor go vet says a word about it. LF is pinned here so that the tree
+# is the same on every machine.
+* text=auto eol=lf

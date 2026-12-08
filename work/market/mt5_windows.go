@@ -31,10 +31,10 @@ type MT5 struct {
 	mu       sync.Mutex
 	dialMu   sync.Mutex // one connection is opened at a time
 	client   *gomt5.Client
-	users    int        // the requests holding a client right now
-	dying    []dyingMT5 // replaced while in use, closed when the last lets go
-	skew     time.Duration   // the server's clock ahead of UTC, as measured
-	measured time.Time       // when it was
+	users    int           // the requests holding a client right now
+	dying    []dyingMT5    // replaced while in use, closed when the last lets go
+	skew     time.Duration // the server's clock ahead of UTC, as measured
+	measured time.Time     // when it was
 	fixed    *time.Duration
 	tf       sync.Map // interval key -> gomt5.Timeframe
 	sel      sync.Map // the terminal's symbols already in its Market Watch
