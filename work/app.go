@@ -19,6 +19,7 @@ import (
 
 	"candle/lang"
 	"candle/market"
+	"candle/mt5trade"
 )
 
 // The stream's state, for the toolbar.
@@ -48,10 +49,14 @@ type application struct {
 	east  market.Eastmoney // the search by Chinese names
 	tq    *market.TqSdk    // China's futures, with a 快期 account
 	mt5   *market.MT5      // a MetaTrader 5 terminal on this machine, Windows only
-	post  func(func())     // runs fn on the main thread
-	spawn func(func())     // starts background work; the tests drop it
-	file  string
-	set   settings
+	// mt5Check is how the order dialog asks what an order costs before it is
+	// sent. A field so that a test can answer without a terminal: the real
+	// one is one round trip through the terminal's pipe.
+	mt5Check func(*mt5trade.Client, mt5trade.Request) *mt5trade.CheckResult
+	post     func(func()) // runs fn on the main thread
+	spawn    func(func()) // starts background work; the tests drop it
+	file     string
+	set      settings
 	// saveErr is why the settings last failed to save, "" once they do;
 	// while it is not, the chart says so and saving is tried again.
 	saveErr   string
@@ -304,6 +309,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
 		usFetch:        func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
 		spawn:          func(f func()) { go f() },
+		mt5Check:       mt5Precheck,
 		infos:          map[string]market.Symbol{},
 		quotes:         map[string]market.Ticker{},
 		picks:          map[string]*choice[string]{},

@@ -347,10 +347,7 @@ func (a *application) reviewMT5LineOrder() {
 		s.Message = why
 		return
 	}
-	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec, Note: mt5LineOrderNote(s.Spec, req.Side)}
-	if !a.mt5AskBeforeSend() {
-		a.confirmMT5Trade()
-	}
+	a.mt5AskOrder(&mt5Pending{Request: req, Account: s.Account, Spec: s.Spec, Note: mt5LineOrderNote(s.Spec, req.Side)})
 }
 
 // mt5LineButton is the panel's own way into the lines: one press puts the

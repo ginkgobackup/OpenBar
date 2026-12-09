@@ -231,10 +231,7 @@ func (a *application) reviewMT5Line(d drawing) {
 		s.Message = why
 		return
 	}
-	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec, Note: mt5LineNote(s.Spec)}
-	if !a.mt5AskBeforeSend() {
-		a.confirmMT5Trade()
-	}
+	a.mt5AskOrder(&mt5Pending{Request: req, Account: s.Account, Spec: s.Spec, Note: mt5LineNote(s.Spec)})
 }
 
 // mt5LineOrderControls is the MT5 part of a long or short box's bar: the

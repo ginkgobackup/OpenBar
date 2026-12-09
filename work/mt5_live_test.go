@@ -125,3 +125,37 @@ func TestMT5TheAccountPanelAsksByNameBeforeRealTrading(t *testing.T) {
 		t.Fatal("the account stayed unlocked after it was locked")
 	}
 }
+
+// The confirmation is where the press happens, so it is where the account has
+// to be named for what it is. A dialog reading "（MT5 模拟）" over a real login
+// is a trader spending money they believed was practice.
+func TestMT5TheConfirmationNamesARealAccountAsReal(t *testing.T) {
+	demo := mt5trade.Account{Login: 60150934, Demo: true}
+	real := mt5trade.Account{Login: 50152895, Demo: false}
+	if got := mt5AccountBadge(demo); got != lang.T("MT5 模拟") {
+		t.Fatalf("a demo account is badged %q", got)
+	}
+	if got := mt5AccountBadge(real); got != lang.T("MT5 实盘") {
+		t.Fatalf("a real account is badged %q", got)
+	}
+}
+
+// The whole of it seen at once: a real login, real money, the shortfall the
+// server named, and a send button that still sends — the figures are a
+// reading, not a lock.
+func TestMT5ARealOrderDialogShowsLiveMoneyAndWhatIsMissing(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	mt5TestReal(a)
+	s := a.mt5View()
+	s.Pending = &mt5Pending{
+		Request: mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Buy, Kind: mt5trade.Market, Volume: 0.44},
+		Account: s.Account, Spec: s.Spec,
+		Check: &mt5trade.CheckResult{Retcode: 10019, Margin: 3200.5, MarginFree: 41.5},
+	}
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-confirm-live")
+	if _, ok := tt.Find(lang.T("确认下单")); !ok {
+		t.Fatal("the send button is gone: a shortfall must not take the press away")
+	}
+}

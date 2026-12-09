@@ -332,13 +332,27 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 	title, sendLabel := lang.T("确认 MT5 下单"), lang.T("确认下单")
 	w := float32(340)
 	x := (a.plotW - w) / 2
-	y := max((a.plotH-300)/2, 60)
-	ui.Column(c.Key("mt5-confirm")).Absolute().Left(max(x, 8)).Top(y).Width(w).Padding(16).Gap(10).Radius(10).
+	// Anchored to the bar's own top rather than to the plot's middle: the
+	// dialog grew a row when the money joined it, and a dialog placed by a
+	// guess at its height is a dialog that runs under the bar the moment a
+	// row is added. From the bottom it can only grow upwards.
+	_, barY := a.mt5BarAt()
+	ui.Column(c.Key("mt5-confirm")).Absolute().Left(max(x, 8)).
+		Bottom(a.plotH-barY+float32(timeH)+6).Width(w).Padding(16).Gap(6).Radius(10).
 		Background(k.field).Border(1, k.accent.Alpha(0.7)).
 		Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.32)).Label(title).Children(func() {
 		ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(t.Text)
-		ui.Text(c, lang.F("账户 %d（%s）", p.Account.Login, lang.T("MT5 模拟"))).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		// The dialog is where the press happens, so it is where the account
+		// has to be named for what it is: "（MT5 模拟）" over a real login is
+		// the one label that would make a trader spend money they thought
+		// they were practising with.
+		badge, badgeInk := mt5AccountBadge(p.Account), t.TextMuted
+		if !p.Account.Demo {
+			badgeInk = k.down
+		}
+		ui.Text(c, lang.F("账户 %d（%s）", p.Account.Login, badge)).FontSize(12).TextColor(badgeInk).SingleLine()
 		replayDivider(c, k, false)
+		margin, shortfall := mt5PendingMargin(p, p.Account.Currency)
 		for _, row := range []struct{ name, value string }{
 			{"品种", mt5SymbolText(p.Request.Symbol)},
 			{"方向", mt5SideText(p.Request.Side)},
@@ -348,11 +362,15 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 			{"止损", mt5StopText(p.Request.SL, p.Spec.Digits)},
 			{"止盈", mt5StopText(p.Request.TP, p.Spec.Digits)},
 			{"杠杆", mt5OrderLeverageText(p)},
+			{"保证金", margin},
 		} {
 			ui.Row(c).FillWidth().Children(func() {
 				ui.Text(c, lang.T(row.name)).FontSize(12).TextColor(t.TextMuted).Width(60).Shrink(0).SingleLine()
 				ui.Text(c, row.value).FontSize(12.5).FontFeatures("tnum").TextColor(t.Text).Grow(1)
 			})
+		}
+		if shortfall != "" {
+			ui.Text(c, shortfall).FontSize(11.5).TextColor(k.down).MaxWidth(w - 32)
 		}
 		if p.Note != "" {
 			ui.Text(c, p.Note).FontSize(11.5).TextColor(t.TextMuted).MaxWidth(w - 32)
@@ -384,6 +402,15 @@ func (a *application) mt5ConfirmButtons(c *ui.Context, t *ui.Theme, k palette, k
 			a.afterBuild(send)
 		}
 	})
+}
+
+// mt5AccountBadge is what an order's confirmation calls the account it goes
+// to. A real login read as a demo one is the mistake that spends money.
+func mt5AccountBadge(acct mt5trade.Account) string {
+	if acct.Demo {
+		return lang.T("MT5 模拟")
+	}
+	return lang.T("MT5 实盘")
 }
 
 // mt5OrderPriceText is the price the confirmation shows: the quote's for a

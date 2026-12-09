@@ -184,6 +184,13 @@ type mt5Pending struct {
 	// was drawn or typed became the prices the server is told. "" for an
 	// order whose rows say everything.
 	Note string
+
+	// Check is what the server said this order would cost, read while the
+	// dialog is up. nil until it answers, and nil when it cannot be asked.
+	// It is a figure to read, never a gate: the send is the only thing that
+	// decides whether an order goes out, and a broker that refuses one for
+	// want of margin refuses it with an answer of its own.
+	Check *mt5trade.CheckResult
 }
 
 var mt5 = struct {
@@ -932,10 +939,7 @@ func (a *application) reviewMT5Entry(side mt5trade.Side) {
 		s.Message = why
 		return
 	}
-	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec}
-	if !a.mt5AskBeforeSend() {
-		a.confirmMT5Trade()
-	}
+	a.mt5AskOrder(&mt5Pending{Request: req, Account: s.Account, Spec: s.Spec})
 }
 
 // confirmMT5Trade sends the pending order.
@@ -1081,23 +1085,65 @@ func mt5Precheck(c *mt5trade.Client, req mt5trade.Request) *mt5trade.CheckResult
 	return chk
 }
 
-// mt5PrecheckText is a check's answer as the reason not to send, "" when it
-// found nothing to refuse or when its code is one this panel cannot explain.
-// An unexplained code is not a refusal: a check that answers something new is
-// a check the send can still answer properly, and blocking on it would be a
-// panel that refuses orders for a reason it cannot name.
-func mt5PrecheckText(chk *mt5trade.CheckResult, currency string) string {
-	if chk == nil || chk.OK() {
-		return ""
+// mt5PendingMargin is what the dialog prints for the money an order takes:
+// the figure the server gave, and the sentence that says it is short. Both are
+// readings — a shortfall here does not stop the send, it tells the trader
+// before they press instead of after.
+//
+// The numbers are the server's own, which is the point: margin is not a
+// product of the quote and the lots. The broker's rate for this symbol, the
+// netting of what is already open and the account's own mode all go into it,
+// and none of that can be worked out here.
+func mt5PendingMargin(p *mt5Pending, currency string) (figure, shortfall string) {
+	chk := p.Check
+	if chk == nil {
+		return lang.T("查询中…"), ""
 	}
-	switch chk.Retcode {
-	case 10019:
-		return lang.F("预检：保证金不够（要 %s，可用 %s），没有发单",
-			mt5Money(chk.Margin, currency), mt5Money(chk.MarginFree, currency))
-	case 10014, 10015, 10016, 10018, 10027, 10029, 10030:
-		return lang.F("预检不通过：%s，没有发单", mt5RetcodeText(chk.Retcode))
+	figure = "—"
+	if chk.Margin > 0 || chk.MarginFree > 0 {
+		figure = lang.F("%s · 可用 %s", mt5Money(chk.Margin, currency), mt5Money(chk.MarginFree, currency))
 	}
-	return ""
+	switch {
+	case chk.Retcode == 10019:
+		shortfall = lang.F("保证金不够，差 %s", mt5Money(chk.Margin-chk.MarginFree, currency))
+	case !chk.OK() && chk.Retcode != 0:
+		// The order would be refused for a reason that is not the money.
+		// Saying so here is the whole of the warning: nothing is held back.
+		shortfall = lang.F("服务器会拒绝：%s", mt5RetcodeText(chk.Retcode))
+	}
+	return figure, shortfall
+}
+
+// mt5AskOrder puts an order in front of the trader and prices it while the
+// question is on screen. A bar that sends without asking is not asked: there
+// would be nobody to read the price, and the send is about to answer anyway.
+func (a *application) mt5AskOrder(p *mt5Pending) {
+	a.mt5View().Pending = p
+	if !a.mt5AskBeforeSend() {
+		a.confirmMT5Trade()
+		return
+	}
+	a.afterBuild(func() { a.mt5PrecheckPending(p) })
+}
+
+// mt5PrecheckPending reads what p would cost and leaves the figure on the
+// dialog. Nothing waits for it: the dialog opens with "查询中…" and fills the
+// row when the answer arrives, so a terminal that is slow to answer costs the
+// trader a moment of a placeholder rather than a frozen button.
+func (a *application) mt5PrecheckPending(p *mt5Pending) {
+	c := a.mt5Client()
+	check := a.mt5Check
+	if check == nil {
+		check = mt5Precheck
+	}
+	a.spawn(func() {
+		defer c.Disconnect()
+		chk := check(c, p.Request)
+		a.post(func() {
+			p.Check = chk
+			a.repaint()
+		})
+	})
 }
 
 // sendMT5 places req and, once it is answered, reads the positions back: a
@@ -1108,14 +1154,13 @@ func (a *application) sendMT5(req mt5trade.Request) {
 	// Read here rather than in the goroutine: the digits belong to the panel's
 	// state, and reading it where the main thread is writing it is a race the
 	// race detector reports and nobody can debug from a crash log.
-	digits, currency := s.Spec.Digits, s.Account.Currency
-	login, server, demo := s.Account.Login, s.Account.Server, s.Account.Demo
+	digits := s.Spec.Digits
 	// Whatever the last refusal said is about the order that was refused:
 	// this is another one, and it answers for itself.
 	s.Notice = ""
 	a.spawn(func() {
-		// The client is this goroutine's alone, and the check below dials
-		// before the send does: closing it has to cover both.
+		// The client is this goroutine's alone, and closing it covers the
+		// send and the read-back below.
 		defer c.Disconnect()
 		// A panic here would take the window down with it and leave no
 		// trace: the order's outcome is unknown, so say that, and put the
@@ -1131,29 +1176,6 @@ func (a *application) sendMT5(req mt5trade.Request) {
 				})
 			}
 		}()
-		// Ask the trade server to price it before it is sent. The dialog
-		// already checked everything that can be checked without it — the
-		// lot step, the stops, the side of the quote — and could not check
-		// the one thing money answers: whether the balance covers it. On a
-		// real account that is the difference between reading the reason
-		// before the order leaves and decoding 10019 after it does.
-		chk := mt5Precheck(c, req)
-		if why := mt5PrecheckText(chk, currency); why != "" {
-			appendTradeLog(tradeLogPath(), mt5trade.Write{
-				At: time.Now(), Terminal: c.Terminal,
-				Login: login, Server: server, Demo: demo,
-				Op: "precheck", Symbol: req.Symbol, Volume: req.Volume,
-				Price: req.Price, SL: req.SL, TP: req.TP, Comment: req.Comment,
-				Retcode: chk.Retcode, Err: why,
-			})
-			a.post(func() {
-				mt5.mu.Lock()
-				s.Writing = false
-				s.Message, s.Notice = lang.T("预检未通过"), why
-				mt5.mu.Unlock()
-			})
-			return
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		res, err := c.Send(ctx, req)
