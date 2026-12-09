@@ -80,7 +80,7 @@ func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
 		}
 	}
 
-	w := min(float32(520), a.plotW-16)
+	w := min(float32(mt5ReducePanelWidth), a.plotW-16)
 	x := max((a.plotW-w)/2, 8)
 	top := float32(56)
 	panel := ui.Column(c.Key("mt5-reduce")).Absolute().Left(x).Top(top).Width(w).Padding(12).Gap(6).Radius(10).
@@ -107,12 +107,16 @@ func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
 	})
 }
 
+// mt5ReducePanelWidth is the room the panel takes: the figures, the two
+// protective prices and the five buttons of a row, side by side.
+const mt5ReducePanelWidth float32 = 744
+
 // mt5ReducePanelHeight is what the panel comes to, near enough for the
 // bounds that keep it inside the plot: its fixed parts, a row for each
 // position shown and a band for the lines under each.
 func mt5ReducePanelHeight(positions, lines int) float32 {
 	rows := min(positions, mt5ReduceRowsPerPage)
-	return 190 + float32(rows)*54 + float32(lines)*24
+	return 210 + float32(rows)*36 + float32(lines)*24
 }
 
 // mt5ReduceHeader is the title, what the market's positions come to, and the
@@ -241,9 +245,10 @@ func (a *application) mt5ReduceGridHeader(c *ui.Context, t *ui.Theme, k palette)
 		} {
 			mt5ReduceCell(c, h.text, h.w, 10.5, 400, t.TextMuted)
 		}
-		ui.Box(c).Grow(1)
+		ui.Box(c).Width(8).Shrink(0)
 		mt5ReduceCell(c, lang.T("止损"), mt5ReduceStopWidth, 10.5, 400, t.TextMuted)
 		mt5ReduceCell(c, lang.T("止盈"), mt5ReduceStopWidth, 10.5, 400, t.TextMuted)
+		ui.Box(c).Grow(1)
 	})
 }
 
@@ -307,44 +312,42 @@ func (a *application) mt5ReduceRows(c *ui.Context, t *ui.Theme, k palette, pos [
 			side, sideCol = lang.T("空"), k.down
 		}
 		gain := p.Profit + p.Swap
-		// A position is drawn as two lines: its figures, then the buttons
-		// that act on it. Ten columns beside five buttons would have made
-		// every one of them too narrow to read, and the protective prices
-		// are asked for by the trader, not glanced at.
-		row := ui.Column(c.Key(fmt.Sprintf("mt5-reduce-row-%d", p.Ticket))).FillWidth().Gap(2).
-			Padding(2, 4).Radius(4).
+		// One line: the figures, the two protective prices the server
+		// holds, then what can be done about them. The panel is wide
+		// enough for all of it, so nothing a trader reaches for moves
+		// when a figure changes.
+		row := ui.Row(c.Key(fmt.Sprintf("mt5-reduce-row-%d", p.Ticket))).FillWidth().Gap(4).
+			Height(26).AlignItems(ui.Center).Padding(0, 4).Radius(4).
 			Label(lang.F("#%d %s %s", p.Ticket, side, mt5Num(p.Volume)))
 		if row.Hovered() {
 			row.Background(k.hover)
 		}
 		row.Children(func() {
-			ui.Row(c).FillWidth().Gap(4).Height(22).AlignItems(ui.Center).Children(func() {
-				mt5ReduceCell(c, fmt.Sprintf("%d", idx), 14, 11, 400, t.TextMuted)
-				mt5ReduceCell(c, side, 26, 11, 600, sideCol)
-				mt5ReduceCell(c, fmt.Sprintf("%d", p.Ticket), 70, 11, 400, t.Text)
-				mt5ReduceCell(c, mt5Num(p.Volume), 40, 11, 400, t.Text)
-				mt5ReduceCell(c, mt5SignedMoney(gain, s.Account.Currency), 60, 11, 400, k.move(gain))
+			mt5ReduceCell(c, fmt.Sprintf("%d", idx), 14, 11, 400, t.TextMuted)
+			mt5ReduceCell(c, side, 26, 11, 600, sideCol)
+			mt5ReduceCell(c, fmt.Sprintf("%d", p.Ticket), 70, 11, 400, t.Text)
+			mt5ReduceCell(c, mt5Num(p.Volume), 40, 11, 400, t.Text)
+			mt5ReduceCell(c, mt5SignedMoney(gain, s.Account.Currency), 60, 11, 400, k.move(gain))
 
-				// The source says who opened it, and nothing more: every
-				// position of the market can be acted on whatever opened it.
-				srcCol := t.Text
-				if mt5OwnerOf(p.Magic) == mt5OwnerOwn {
-					srcCol = k.upInk
-				}
-				mt5ReduceCell(c, mt5SourceText(p.Magic), 44, 11, 400, srcCol)
-				ui.Box(c).Grow(1)
-				// The stops the server holds, each with the ✕ that takes it
-				// away: a price that is not there is drawn as a dash.
-				a.mt5ReduceStopCell(c, t, k, p, mt5StopSL)
-				a.mt5ReduceStopCell(c, t, k, p, mt5StopTP)
-			})
-			ui.Row(c).FillWidth().Gap(4).Height(24).AlignItems(ui.Center).Children(func() {
-				fixedText(c, ui.Span{Text: lang.T("画线"), Size: 10, Color: t.TextMuted})
-				a.mt5ReduceLineButtons(c, t, k, p)
-				ui.Box(c).Grow(1)
-				fixedText(c, ui.Span{Text: lang.T("手动"), Size: 10, Color: t.TextMuted})
-				a.mt5ReduceManualButtons(c, t, k, p)
-			})
+			// The source says who opened it, and nothing more: every
+			// position of the market can be acted on whatever opened it.
+			srcCol := t.Text
+			if mt5OwnerOf(p.Magic) == mt5OwnerOwn {
+				srcCol = k.upInk
+			}
+			mt5ReduceCell(c, mt5SourceText(p.Magic), 44, 11, 400, srcCol)
+			ui.Box(c).Width(8).Shrink(0)
+			// The stops the server holds, each with the ✕ that takes it
+			// away: a price that is not there is drawn as a dash.
+			a.mt5ReduceStopCell(c, t, k, p, mt5StopSL)
+			a.mt5ReduceStopCell(c, t, k, p, mt5StopTP)
+			ui.Box(c).Width(8).Shrink(0)
+			fixedText(c, ui.Span{Text: lang.T("画线"), Size: 10, Color: t.TextMuted})
+			a.mt5ReduceLineButtons(c, t, k, p)
+			ui.Box(c).Width(4).Shrink(0)
+			fixedText(c, ui.Span{Text: lang.T("手动"), Size: 10, Color: t.TextMuted})
+			a.mt5ReduceManualButtons(c, t, k, p)
+			ui.Box(c).Grow(1)
 		})
 		// The lines this position carries, under its row: what each would
 		// close and at what price, with the two things that can be done to
