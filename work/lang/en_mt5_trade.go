@@ -63,9 +63,9 @@ func init() {
 		"按画线下单":          "Send the drawn order",
 		"还没有行情报价，无法画线":   "No quote yet, so there is nothing to draw the lines around",
 		"还没有画线：先点「画线下单」": "No lines drawn yet: press \"Draw order lines\" first",
-		"止损线要拖到现价的上方或下方": "Drag the stop line above or below the price",
-		"止损线：点一下跟随鼠标，再点一下放下；在现价下方是买多，在上方是卖空": "Stop line: click it to have it follow the pointer, click again to put it down; under the price it is a long, over it a short",
-		"止盈线：点一下跟随鼠标，再点一下放下；要在现价的另一侧":        "Target line: click it to have it follow the pointer, click again to put it down; it belongs on the other side of the price",
+		"止损线正落在现价上：取消画线，重画时把它放在现价的上方或下方":      "The stop line sits exactly on the price: cancel the lines and draw them again with the stop above or below it",
+		"止损线：落定后固定，要改请取消画线重画；在现价下方是买多，在上方是卖空": "Stop line: fixed where the lines were stood; to move it, cancel the lines and draw them again. Under the price it is a long, over it a short",
+		"止盈线：点一下跟随鼠标，再点一下放下；要在现价的另一侧":         "Target line: click it to have it follow the pointer, click again to put it down; it belongs on the other side of the price",
 		"止损 %s":    "Stop %s",
 		"止盈 %s":    "Target %s",
 		"盈亏比 1:%s": "R:R 1:%s",
@@ -109,7 +109,7 @@ func init() {
 		"已平仓 #%d，成交价 %s":                    "Closed #%d at %s",
 		"#%d 只平掉了 %s 手，还剩 %s 手":             "#%d: only %s lots closed, %s lots still open",
 		"%s 离现价不足 %d 点，本品种要求至少这么远":          "%s is closer than %d points to the quote, which this market does not allow",
-		"终端登录的不是模拟账户：本面板只做模拟账户，已拒绝交易":        "The terminal is not logged into a demo account: this panel trades demo accounts only, so the order was refused",
+		"终端登录的不是模拟账户：本面板只做模拟账户，已拒绝交易":       "The terminal is not logged into a demo account: this panel trades demo accounts only, so the order was refused",
 
 		// Which position a close shuts is the whole of what the trader picks:
 		// the list names each by its ticket, and the pill's ✕ asks twice.
@@ -137,13 +137,13 @@ func init() {
 		"手数 %s 无效：%s 的最小手数 %s、步长 %s、最大 %s":   "Invalid lot size %s: %s trades at least %s, in steps of %s, at most %s",
 		"平仓手数无效：%s":                          "Invalid lot size to close: %s",
 		"终端现在登录的是账户 %s（%s），不是 %s：拒绝发单":       "The terminal is logged into account %s (%s), not %s: the order was refused",
-		"终端登录的不是模拟账户 %s（%s）：只允许模拟账户，拒绝发单":     "The terminal is logged into %s (%s), which is not a demo account: only demo accounts are traded, so the order was refused",
-		"%s 的服务器禁止交易":                        "The server forbids trading %s",
-		"%s 只允许卖出（服务器限制）":                    "%s is sell-only (the server's rule)",
-		"%s 只允许买入（服务器限制）":                    "%s is buy-only (the server's rule)",
-		"%s 只允许平仓（服务器限制）":                    "%s is close-only (the server's rule)",
-		"%s 没有报价：市场可能已关闭":                    "%s has no quote: the market may be closed",
-		"%s（服务器：%s）":                         "%s (server: %s)",
+		"终端登录的不是模拟账户 %s（%s）：只允许模拟账户，拒绝发单": "The terminal is logged into %s (%s), which is not a demo account: only demo accounts are traded, so the order was refused",
+		"%s 的服务器禁止交易":     "The server forbids trading %s",
+		"%s 只允许卖出（服务器限制）": "%s is sell-only (the server's rule)",
+		"%s 只允许买入（服务器限制）": "%s is buy-only (the server's rule)",
+		"%s 只允许平仓（服务器限制）": "%s is close-only (the server's rule)",
+		"%s 没有报价：市场可能已关闭": "%s has no quote: the market may be closed",
+		"%s（服务器：%s）":      "%s (server: %s)",
 
 		// What the trade server's retcode means, in the words the terminal
 		// itself would use.
@@ -251,8 +251,9 @@ func init() {
 		"终端不允许交易":   "The terminal does not allow trading",
 
 		// 画线下单: the pair drawn on the chart for the next order.
-		"在现价上下各画一条线并跟随鼠标，点一下图表落定：止损线在现价下方是买多，在上方是卖空；落定后点一下止损线或止盈线可以再移动，再点一下放下，然后按市价下单": "Puts a line either side of the price and follows the pointer until a click on the chart stands them: a stop under the price is a long, a stop over it is a short; once placed, click the stop or the target to move it again and click once more to put it down, then send at market",
-		"移动鼠标定位，点击图表落定":    "Move the pointer to place them, click the chart to stand them",
+		"在现价上下各画一条线并跟随鼠标，点一下图表落定：止损线在现价下方是买多，在上方是卖空；落定后止损固定、止盈还能再移动，要改止损请取消画线重画，然后按市价下单": "Puts a line either side of the price and follows the pointer until a click on the chart stands them: a stop under the price is a long, a stop over it is a short; once placed the stop is fixed and only the target can still be moved — to change the stop, cancel the lines and draw them again — then send at market",
+		"移动鼠标定位，点击图表落定": "Move the pointer to place them, click the chart to stand them",
+		"已固定": "Fixed",
 		"先在图表上点击一下，把两条线落定": "Click the chart first, to stand the two lines",
 		"%s %s 手，市价，%s":    "%s %s lots, at market, %s",
 		"止损 %s，止盈 %s":      "stop %s, target %s",

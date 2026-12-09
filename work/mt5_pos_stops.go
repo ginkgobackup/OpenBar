@@ -529,7 +529,7 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 	}
 	// The lines drawn for the next order are the pointer's while they are
 	// being placed or carried: two lines in one hand is no line in hand.
-	if s.Line != nil && (s.Line.Placing || s.Line.Drag != mt5LineDragNone) {
+	if s.Line != nil && (s.Line.Placing || s.Line.Dragging) {
 		return false
 	}
 	m := a.mapper()
@@ -665,7 +665,7 @@ func (a *application) mt5StopStart(p mt5trade.Position, which int) {
 		s.Message = blocked
 		return
 	}
-	if s.Line != nil && (s.Line.Placing || s.Line.Drag != mt5LineDragNone) {
+	if s.Line != nil && (s.Line.Placing || s.Line.Dragging) {
 		// Two lines in one hand is no line in hand.
 		s.Message = lang.T("先点一下图表，把画线下单的线放下")
 		return
@@ -705,7 +705,7 @@ func (a *application) mt5StopPlace(p mt5trade.Position) {
 		s.Message = blocked
 		return
 	}
-	if s.Line != nil && (s.Line.Placing || s.Line.Drag != mt5LineDragNone) {
+	if s.Line != nil && (s.Line.Placing || s.Line.Dragging) {
 		// Two lines in one hand is no line in hand.
 		s.Message = lang.T("先点一下图表，把画线下单的线放下")
 		return

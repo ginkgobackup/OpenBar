@@ -228,7 +228,7 @@ func (a *application) mt5ReduceLineStart(ticket int64, isStop bool) {
 		s.Message = lang.T("这个持仓已经不在了")
 		return
 	}
-	if s.StopCarry != nil || (s.Line != nil && (s.Line.Placing || s.Line.Drag != mt5LineDragNone)) {
+	if s.StopCarry != nil || (s.Line != nil && (s.Line.Placing || s.Line.Dragging)) {
 		s.Message = lang.T("先点一下图表，把手里的线放下")
 		return
 	}
@@ -871,7 +871,7 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 	// One line in one hand: a position's own stop or the pair drawn for the
 	// next order is not taken while this one is carried, and this one is not
 	// taken while either of those is.
-	if s.StopCarry != nil || (s.Line != nil && (s.Line.Placing || s.Line.Drag != mt5LineDragNone)) {
+	if s.StopCarry != nil || (s.Line != nil && (s.Line.Placing || s.Line.Dragging)) {
 		return false
 	}
 	m := a.mapper()

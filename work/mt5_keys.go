@@ -87,7 +87,7 @@ func (a *application) mt5KeyLineOrder() {
 	case s.Line.Placing:
 		s.Message = lang.T("先在图表上点击一下，把两条线落定")
 		return
-	case s.Line.Drag != mt5LineDragNone:
+	case s.Line.Dragging:
 		s.Message = lang.T("先点一下图表，把这条线放下")
 		return
 	}
