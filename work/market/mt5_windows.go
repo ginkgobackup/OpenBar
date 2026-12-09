@@ -42,6 +42,51 @@ type MT5 struct {
 	listMu sync.Mutex // the broker's list of its markets
 	list   []MT5Symbol
 	listed time.Time
+
+	fansMu sync.Mutex // the tick pollers, one per market
+	fans   map[string]*mt5Fan
+}
+
+// mt5Fan is one market's ticks as the terminal reports them, handed to every
+// stream reading that market.
+//
+// The library keys its tick subscriptions by symbol alone and cancels the one
+// it finds: a second Stream of one market on the same connection takes the
+// first one's ticks away. Two charts of gold — 4h beside 2h, as a layout has
+// them — were exactly that, and each took the other's ticks a second after it
+// got some, so both spent the session between "live" and "reconnecting". One
+// poller per market, and a channel of its own per reader.
+type mt5Fan struct {
+	key  string
+	skew time.Duration // the server's clock, measured when it was started
+	stop context.CancelFunc
+	once sync.Once
+
+	mu    sync.Mutex
+	subs  map[chan gomt5.Tick]struct{}
+	ended bool
+}
+
+// deliver hands one tick to every reader. A reader behind keeps the newest
+// and loses the oldest, as the library's own subscription does: a chart cares
+// about the price now, not the one before it.
+func (f *mt5Fan) deliver(t gomt5.Tick) {
+	f.mu.Lock()
+	for ch := range f.subs {
+		select {
+		case ch <- t:
+		default:
+			select {
+			case <-ch:
+			default:
+			}
+			select {
+			case ch <- t:
+			default:
+			}
+		}
+	}
+	f.mu.Unlock()
 }
 
 // dyingMT5 is a client put aside, and when it was: one held longer than
@@ -480,6 +525,112 @@ func (m *MT5) hourly(ctx context.Context, code string, end int64, want int64) ([
 	return out, nil
 }
 
+// ticks is a reader's channel of code's ticks, the poller started for it the
+// first time, and the function that gives the channel back. Every reader of a
+// market shares one poller: the terminal is asked about a market once a
+// second however many charts show it.
+func (m *MT5) ticks(ctx context.Context, code string) (<-chan gomt5.Tick, time.Duration, func(), error) {
+	// The terminal is part of the key: a poller reads the terminal it was
+	// started on, and one left joined after the charts moved to another
+	// would feed them the account that is gone.
+	key := m.Terminal + "|" + code
+	m.fansMu.Lock()
+	f := m.fans[key]
+	if f == nil {
+		c, err := m.borrow(ctx)
+		if err != nil {
+			m.fansMu.Unlock()
+			return nil, 0, nil, err
+		}
+		if err := m.watch(ctx, c, code); err != nil {
+			m.giveBack()
+			m.fansMu.Unlock()
+			return nil, 0, nil, err
+		}
+		// Not the chart's own context: one chart closed must not stop the
+		// poller under the others.
+		fctx, stop := context.WithCancel(context.Background())
+		sub, err := c.SubscribeTicks(fctx, code)
+		if err != nil {
+			stop()
+			m.giveBack()
+			m.fansMu.Unlock()
+			return nil, 0, nil, fmt.Errorf("mt5 %s: %w", code, err)
+		}
+		f = &mt5Fan{
+			key: key, skew: m.skewOf(c, code), stop: stop,
+			subs: map[chan gomt5.Tick]struct{}{},
+		}
+		if m.fans == nil {
+			m.fans = map[string]*mt5Fan{}
+		}
+		m.fans[key] = f
+		go m.pump(f, sub)
+	}
+	ch := make(chan gomt5.Tick, 256)
+	f.mu.Lock()
+	f.subs[ch] = struct{}{}
+	ended := f.ended
+	f.mu.Unlock()
+	skew := f.skew
+	m.fansMu.Unlock()
+	if ended { // the poller died between the look and the join
+		return nil, 0, nil, fmt.Errorf("%w（%s）", ErrMT5, code)
+	}
+	return ch, skew, func() { m.leave(f, ch) }, nil
+}
+
+// pump carries the poller's ticks to the readers, and ends them all when the
+// terminal stops answering: the chart shows "reconnecting" and asks again,
+// which starts a new poller.
+func (m *MT5) pump(f *mt5Fan, ticks <-chan gomt5.Tick) {
+	for t := range ticks {
+		f.deliver(t)
+	}
+	m.releaseFan(f)
+}
+
+// leave drops one reader. The last one out stops the poller and lets go of
+// the connection it held, so a market no chart shows is not asked about.
+func (m *MT5) leave(f *mt5Fan, ch chan gomt5.Tick) {
+	m.fansMu.Lock()
+	f.mu.Lock()
+	_, held := f.subs[ch]
+	delete(f.subs, ch)
+	last := held && len(f.subs) == 0 && !f.ended && m.fans[f.key] == f
+	f.mu.Unlock()
+	m.fansMu.Unlock()
+	if held {
+		close(ch)
+	}
+	if last {
+		m.releaseFan(f)
+	}
+}
+
+// releaseFan ends a poller, once, whether it ended by itself or its last
+// reader left: every reader's channel is closed, it is taken out of the map,
+// and the connection it borrowed goes back.
+func (m *MT5) releaseFan(f *mt5Fan) {
+	f.once.Do(func() {
+		f.stop()
+		f.mu.Lock()
+		f.ended = true
+		subs := f.subs
+		f.subs = nil
+		f.mu.Unlock()
+		for ch := range subs {
+			close(ch)
+		}
+		m.fansMu.Lock()
+		if m.fans[f.key] == f {
+			delete(m.fans, f.key)
+		}
+		m.fansMu.Unlock()
+		m.giveBack()
+	})
+}
+
 // Stream follows the newest bar of symbol and interval, made here of the
 // terminal's ticks: each tick in the bar's span moves its close and extends
 // its high and low, and the bar before is sent closed when a tick opens the
@@ -494,19 +645,11 @@ func (m *MT5) Stream(ctx context.Context, symbol, interval string, fn func(bar B
 	if !ok {
 		return fmt.Errorf("mt5: no market %q", symbol)
 	}
-	c, err := m.borrow(ctx)
+	ticks, skew, leave, err := m.ticks(ctx, code)
 	if err != nil {
 		return err
 	}
-	defer m.giveBack()
-	if err := m.watch(ctx, c, code); err != nil {
-		return err
-	}
-	skew := m.skewOf(c, code)
-	ticks, err := c.SubscribeTicks(ctx, code)
-	if err != nil {
-		return fmt.Errorf("mt5 %s: %w", code, err)
-	}
+	defer leave()
 	size := iv.Ms()
 	var cur Bar
 	var seeded bool
