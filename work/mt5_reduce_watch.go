@@ -371,15 +371,16 @@ func mt5ReduceRetryOver(l mt5ReduceLine) bool {
 
 // mt5ReduceWatchBlocked says why a line may not send its close right now, ""
 // when it may. It asks the account the watch read, not the panel's: the panel
-// may be shut, or showing another market entirely.
-func mt5ReduceWatchBlocked(acct mt5trade.Account, term string) string {
+// may be shut, or showing another market entirely. unlocked is whether a real
+// account has been answered for, which only the application knows.
+func mt5ReduceWatchBlocked(acct mt5trade.Account, term string, unlocked bool) string {
 	switch {
 	case term == "":
 		return lang.T("未选择终端")
 	case !acct.Trading || !acct.Expert:
 		return lang.T("终端不允许交易")
-	case !acct.Demo:
-		return lang.T("终端登录的不是模拟账户：本面板只做模拟账户，已拒绝交易")
+	case !unlocked:
+		return lang.T("实盘账户还没解锁：在「MT5 账户」面板里确认用这个账户交易")
 	}
 	return ""
 }

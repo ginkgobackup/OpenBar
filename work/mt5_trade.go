@@ -71,6 +71,12 @@ type mt5TradeState struct {
 	Confirm    bool // ask before the bar sends, on by default; the pill asks in its own way
 	ReportOpen bool
 
+	// LiveAsk is the account panel asking whether this real account may be
+	// traded. Nothing is written to a real account until that question is
+	// answered on a button that carries the account's own number: a terminal
+	// has two logins one menu click apart, and the wrong one spends money.
+	LiveAsk bool
+
 	// Levels is where each open position's line sits on the chart, as the
 	// last frame drew it: the tags are laid out over them.
 	Levels []mt5Level
@@ -201,9 +207,73 @@ func (a *application) repaint() { a.post(func() {}) }
 // mt5Client is the client for the terminal the panel is bound to. A client is
 // made per call: it holds a connection, and the calls are few, so a shared one
 // would only need closing on every terminal change.
+//
+// The real accounts it may write to are the ones somebody unlocked by name.
+// A client made for a demo login is handed the same set and ignores it: only
+// an account the server does not call a demo one is ever asked about.
 func (a *application) mt5Client() *mt5trade.Client {
 	s := a.mt5View()
-	return mt5trade.ForLogin(s.Terminal, s.Login)
+	return mt5trade.ForLogin(s.Terminal, s.Login).AllowLive(a.mt5Live())
+}
+
+// mt5Live is the unlocked real accounts as the client wants them: keyed by
+// mt5trade.AccountKey, so that a login number another broker also hands out
+// is a different account here.
+func (a *application) mt5Live() map[string]bool {
+	if len(a.set.MT5LiveAccounts) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(a.set.MT5LiveAccounts))
+	for _, key := range a.set.MT5LiveAccounts {
+		out[key] = true
+	}
+	return out
+}
+
+// mt5LiveUnlocked is whether this real account was unlocked by name. A demo
+// account is never asked: it does not spend anything, and the panel trades it
+// without a question.
+func (a *application) mt5LiveUnlocked(acct mt5trade.Account) bool {
+	if acct.Demo {
+		return true
+	}
+	return a.mt5Live()[mt5trade.AccountKey(acct.Login, acct.Server)]
+}
+
+// mt5UnlockLive writes down that a real account may be traded. The account's
+// own key is what is written, so the same number on another broker stays
+// locked however this one is answered.
+func (a *application) mt5UnlockLive(acct mt5trade.Account) {
+	key := mt5trade.AccountKey(acct.Login, acct.Server)
+	for _, k := range a.set.MT5LiveAccounts {
+		if k == key {
+			return
+		}
+	}
+	a.set.MT5LiveAccounts = append(a.set.MT5LiveAccounts, key)
+	a.save()
+}
+
+// mt5LockLive takes the answer back.
+func (a *application) mt5LockLive(acct mt5trade.Account) {
+	key := mt5trade.AccountKey(acct.Login, acct.Server)
+	out := a.set.MT5LiveAccounts[:0]
+	for _, k := range a.set.MT5LiveAccounts {
+		if k != key {
+			out = append(out, k)
+		}
+	}
+	a.set.MT5LiveAccounts = out
+	a.save()
+}
+
+// mt5AskBeforeSend is whether an order of the bar waits for its confirmation.
+// The panel's switch may skip it on a demo account; on a real one it may not:
+// that switch is about a panel somebody is learning, and a real order is not
+// the place to learn it.
+func (a *application) mt5AskBeforeSend() bool {
+	s := a.mt5View()
+	return s.Confirm || (s.Account.Login != 0 && !s.Account.Demo)
 }
 
 // mt5TerminalsOf is where the panel's list of terminals comes from. A test
@@ -211,8 +281,8 @@ func (a *application) mt5Client() *mt5trade.Client {
 // that reads them passes or fails with whatever the user happens to have open.
 var mt5TerminalsOf = market.MT5Terminals
 
-// mt5Terminals lists this computer's terminals, the demo ones first: only a
-// demo login is ever traded, so that is what the panel offers.
+// mt5Terminals lists this computer's terminals, the demo ones first: a demo
+// login trades without a question, and one that is not is picked by hand.
 func (a *application) mt5Terminals() []market.MT5Terminal {
 	terms := mt5TerminalsOf()
 	demo := make([]market.MT5Terminal, 0, len(terms))
@@ -485,8 +555,11 @@ func (a *application) mt5WriteBlocked() string {
 		return lang.T("未选择终端")
 	case !s.Account.Trading || !s.Account.Expert:
 		return lang.T("终端不允许交易")
-	case !s.Account.Demo:
-		return lang.T("终端登录的不是模拟账户：本面板只做模拟账户，已拒绝交易")
+	case !a.mt5LiveUnlocked(s.Account):
+		// A real account is let through one at a time, by the answer the
+		// account panel asks for. Until then the panel reads it and writes
+		// nothing: the numbers are real, and so is being wrong about them.
+		return lang.T("实盘账户还没解锁：在「MT5 账户」面板里确认用这个账户交易")
 	}
 	symbol, ok := mt5SymbolOf(a.symbol)
 	if !ok {
@@ -507,6 +580,32 @@ func (a *application) mt5WriteBlocked() string {
 
 // mt5CanWrite is whether an order may be sent right now.
 func (a *application) mt5CanWrite() bool { return a.mt5WriteBlocked() == "" }
+
+// mt5NettingBlock says why an order of side is not the new trade the panel
+// shows a size and a risk for, and "" when it is. A netting account holds a
+// market one way at a time: a sell while a long stands shrinks it, and one
+// bigger than the position turns it round. The stop, the target and the price
+// a line was drawn at all describe a new trade, and the position that would
+// be shrunk instead is not the one they were worked out for — so the order is
+// refused here and sent from the position's own row, where it is a reversal.
+func (a *application) mt5NettingBlock(side mt5trade.Side) string {
+	s := a.mt5View()
+	if s.Account.Hedge {
+		return ""
+	}
+	symbol, ok := mt5SymbolOf(a.symbol)
+	if !ok {
+		return ""
+	}
+	for _, p := range s.Positions {
+		if p.Symbol != symbol || p.Side == side {
+			continue
+		}
+		return lang.F("净额账户上这笔单会先平掉现有的 %s %s 手（#%d），不是新开仓；要反手请用持仓条的「反手」",
+			mt5SideText(p.Side), mt5Num(p.Volume), p.Ticket)
+	}
+	return ""
+}
 
 // mt5Request is the order the panel has typed, as the terminal will be told
 // it. The price is the quote's for a market order and the typed one
@@ -810,8 +909,12 @@ func (a *application) reviewMT5Entry(side mt5trade.Side) {
 	// writes it down now, while it is known to be the one used.
 	a.mt5NameSentSize(req)
 	a.mt5RememberSize()
+	if why := a.mt5NettingBlock(req.Side); why != "" {
+		s.Message = why
+		return
+	}
 	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec}
-	if !s.Confirm {
+	if !a.mt5AskBeforeSend() {
 		a.confirmMT5Trade()
 	}
 }
@@ -841,6 +944,12 @@ func (a *application) confirmMT5Trade() {
 	// The order is checked again as it stands now, not as it stood when the
 	// dialog opened: what was right for the quote of a minute ago may not be.
 	if why := a.mt5PendingStillFits(pend.Request); why != "" {
+		s.Pending, s.Message = nil, why
+		return
+	}
+	// A dialog can outlive a position: one closed while it stood open turns
+	// this order from a new trade into the thing that shrinks what is left.
+	if why := a.mt5NettingBlock(pend.Request.Side); why != "" {
 		s.Pending, s.Message = nil, why
 		return
 	}
@@ -1160,6 +1269,11 @@ func mt5ErrorText(err error) string {
 		return lang.F("下单检查失败：%v", e.Cause)
 	case mt5trade.CodeSend:
 		return lang.F("下单请求失败：%v", e.Cause)
+	case mt5trade.CodeSendUnknown:
+		// Not "failed": the order may be resting on the server already, and a
+		// trader told it failed presses the button again, which is the second
+		// order beside the first. The positions are where this is answered.
+		return lang.F("下单结果未知（%v）：服务器可能已经收到，先看持仓和挂单，不要直接重发", e.Cause)
 	case mt5trade.CodeBadSide:
 		return lang.F("方向无效：%s", argAt(a, 0))
 	case mt5trade.CodeBadKind:
@@ -1174,7 +1288,7 @@ func mt5ErrorText(err error) string {
 		// Not "a live account": a contest one is refused by the same rule,
 		// and telling a trader their demo is a live account is the sort of
 		// mistake that gets the wrong terminal closed.
-		return lang.F("终端登录的不是模拟账户 %s（%s）：只允许模拟账户，拒绝发单", argAt(a, 0), argAt(a, 1))
+		return lang.F("终端登录的实盘账户 %s（%s）还没解锁：先在「MT5 账户」面板确认这个账户", argAt(a, 0), argAt(a, 1))
 	case mt5trade.CodeTradeDisabled:
 		return lang.F("%s 的服务器禁止交易", argAt(a, 0))
 	case mt5trade.CodeBuyOnly:
@@ -1246,6 +1360,22 @@ func mt5RetcodeText(code uint32) string {
 		return lang.T("终端已禁用自动交易：打开 MetaTrader 5 的「自动交易」按钮")
 	case 10030:
 		return lang.T("不支持的成交方式（filling）：终端与服务器不一致")
+	case 10031:
+		return lang.T("与服务器没有连接：检查终端是否在线")
+	case 10032:
+		return lang.T("这个账户只允许实盘操作：模拟账户被服务器拒绝")
+	case 10035:
+		return lang.T("订单类型或价格无效：服务器不接受这笔单")
+	case 10036:
+		return lang.T("这笔持仓已经平掉了：刷新后再看")
+	case 10038:
+		return lang.T("平仓手数无效：与这笔持仓允许的数量不符")
+	case 10044:
+		return lang.T("这个账户只允许平仓，不允许开新仓")
+	case 10045:
+		return lang.T("这个账户按最老的持仓先平（FIFO），不能指定这一笔")
+	case 10046:
+		return lang.T("这个账户不允许对冲：反方向的单会先平掉现有持仓")
 	}
 	return lang.T("服务器返回未知错误")
 }

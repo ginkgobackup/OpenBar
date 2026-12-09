@@ -396,6 +396,7 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 			ui.Text(c, lang.F("净值 %s · 可用 %s", mt5Num2(s.Account.Equity), mt5Num2(s.Account.FreeMargin))).FontSize(12).TextColor(t.TextMuted).SingleLine()
 			ui.Text(c, lang.F("杠杆 1:%d · %s", s.Account.Leverage, mt5PositionModeText2(s.Account.Hedge))).FontSize(12).TextColor(t.TextMuted).SingleLine()
 		}
+		a.mt5LiveRow(c, t, k)
 		replayDivider(c, k, false)
 		ui.Text(c, lang.T("终端")).FontSize(12).FontWeight(600).TextColor(t.Text)
 		for _, term := range a.mt5Terminals() {
@@ -433,11 +434,103 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 		// pill to go out on one press.
 		ui.Text(c, lang.T("只管下单栏发出的单；持仓信息条的平仓、反手、减半各自点两次")).
 			FontSize(11).TextColor(t.TextMuted).MaxWidth(w - 28)
-		if paperChoice(c, t, k, "mt5-confirm-toggle", lang.T("开启二次确认"), s.Confirm, false) {
+		// A real account always asks. The switch may take the question off a
+		// demo account, where a mistake costs the lesson and nothing else;
+		// it may not take it off the one that spends money.
+		real := s.Account.Login != 0 && !s.Account.Demo
+		if paperChoice(c, t, k, "mt5-confirm-toggle", lang.T("开启二次确认"), !real || s.Confirm, real) {
 			s.Confirm = !s.Confirm
 			a.afterBuild(func() { a.mt5SetConfirm(s.Confirm) })
 		}
+		if real {
+			ui.Text(c, lang.T("实盘账户始终二次确认，这个开关只对模拟账户生效。")).
+				FontSize(11).TextColor(t.TextMuted).MaxWidth(w - 28)
+		}
 	})
+}
+
+// mt5LiveRow is the account panel's answer about a real account: locked,
+// being asked about, or unlocked. A demo account shows none of it — there is
+// nothing to unlock, and a question that is never asked is a question that
+// teaches nobody what it is for.
+//
+// The question names the account's number on the button that answers it. A
+// terminal sits one menu click from the other login, and "确认" over a figure
+// nobody reads is how the wrong one gets traded.
+func (a *application) mt5LiveRow(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	acct := s.Account
+	if acct.Login == 0 || acct.Demo {
+		return
+	}
+	if a.mt5LiveUnlocked(acct) {
+		ui.Row(c.Key("mt5-live-unlocked")).FillWidth().Height(26).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, lang.T("实盘交易已解锁")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).SingleLine()
+			a.mt5LiveButton(c, k, "mt5-live-lock", lang.T("锁定"), lang.T("停止用这个实盘账户下单"),
+				k.line, t.Text, false, func() {
+					a.afterBuild(func() {
+						a.mt5LockLive(acct)
+						a.refreshMT5(true)
+					})
+				})
+		})
+		return
+	}
+	if s.LiveAsk {
+		ui.Column(c.Key("mt5-live-ask")).FillWidth().Padding(10).Gap(6).Radius(6).
+			Background(k.down.Alpha(0.10)).Border(1, k.down.Alpha(0.45)).Children(func() {
+			ui.Text(c, lang.F("用实盘账户 %d 交易？", acct.Login)).FontSize(12.5).FontWeight(600).TextColor(t.Text).SingleLine()
+			ui.Text(c, lang.F("%s · 余额 %s", acct.Server, mt5Money(acct.Balance, acct.Currency))).
+				FontSize(11).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, lang.T("确认后会用真实资金下单，第一笔先用最小手数。")).
+				FontSize(11).TextColor(t.TextMuted).MaxWidth(340)
+			ui.Row(c.Key("mt5-live-ask-row")).FillWidth().Gap(6).Children(func() {
+				a.mt5LiveButton(c, k, "mt5-live-yes", lang.F("确认：用账户 %d", acct.Login),
+					lang.T("用真实资金下单，止损失效时会造成真实亏损"), k.down, k.down, true, func() {
+						a.afterBuild(func() {
+							a.mt5UnlockLive(acct)
+							s.LiveAsk = false
+							a.refreshMT5(true)
+						})
+					})
+				a.mt5LiveButton(c, k, "mt5-live-no", lang.T("取消"), lang.T("不改，继续只读"), k.line, t.Text, false, func() {
+					s.LiveAsk = false
+				})
+			})
+		})
+		return
+	}
+	ui.Column(c.Key("mt5-live-locked")).FillWidth().Padding(8).Gap(6).Radius(6).
+		Background(k.down.Alpha(0.08)).Border(1, k.down.Alpha(0.35)).Children(func() {
+		ui.Text(c, lang.T("实盘账户：余额是真实资金，下单现在是锁定的。")).
+			FontSize(11.5).TextColor(t.Text).MaxWidth(340)
+		a.mt5LiveButton(c, k, "mt5-live-ask-open", lang.T("解锁实盘交易"),
+			lang.T("用这个实盘账户下单：要确认账户号"), k.down, k.down, false, func() {
+				s.LiveAsk = true
+			})
+	})
+}
+
+// mt5LiveButton is one button of the live block: named, so that the question
+// it answers can be found by the name on it, and filled in its own colour
+// where the press spends money.
+func (a *application) mt5LiveButton(c *ui.Context, k palette, key, label, tip string,
+	col, ink ui.Color, solid bool, press func()) {
+	b := ui.ButtonBase(c.Key(key)).Height(28).PaddingX(10).Shrink(0).Center().Radius(4).
+		Cursor(ui.CursorPointer).Label(label).Tooltip(tip).Border(1, col.Alpha(0.5))
+	bg := col.Alpha(0.12)
+	switch {
+	case solid:
+		bg, ink = col, ui.Hex("#ffffff")
+	case b.Hovered():
+		bg, ink = col, ui.Hex("#ffffff")
+	}
+	b.Background(bg)
+	if b.Children(func() {
+		fixedText(c, ui.Span{Text: label, Size: 11.5, Weight: 600, Color: ink})
+	}).Clicked() {
+		press()
+	}
 }
 
 // mt5StopsLine says what a position's protective prices are, or that it has

@@ -129,9 +129,17 @@ type Account struct {
 	// FIFO is whether the server closes the oldest position first, which
 	// makes a partial close of a chosen ticket impossible.
 	FIFO bool
-	// Demo is whether this is a demo login: the title of a demo terminal
-	// says so, as does the server's own name.
+	// Demo is whether the server calls this a demo login. Its own TradeMode
+	// is the answer, which is the one a broker cannot get wrong by naming a
+	// live server after a demo one.
 	Demo bool
+}
+
+// AccountKey names an account across brokers. A login number alone is not
+// one: two brokers hand out the same number, and a set of numbers would let
+// the second broker's real account be traded on the first one's answer.
+func AccountKey(login int64, server string) string {
+	return strconv.FormatInt(login, 10) + "@" + strings.ToLower(strings.TrimSpace(server))
 }
 
 // A Position is an open trade.
@@ -244,6 +252,7 @@ const (
 	CodeBadCloseVolume      // Args: volume
 	CodeLoginMismatch       // Args: the login found, its server, the login wanted
 	CodeLiveAccount         // Args: the login found, its server
+	CodeSendUnknown         // Cause: the timeout. The order may be resting on the server
 	CodeTradeDisabled       // Args: symbol
 	CodeBuyOnly             // Args: symbol
 	CodeSellOnly            // Args: symbol
@@ -307,6 +316,7 @@ var codeNames = map[Code]string{
 	CodeBadCloseVolume: "mt5: bad close volume",
 	CodeLoginMismatch:  "mt5: login mismatch",
 	CodeLiveAccount:    "mt5: live account",
+	CodeSendUnknown:    "mt5: send unknown",
 	CodeTradeDisabled:  "mt5: trading disabled",
 	CodeBuyOnly:        "mt5: buy only",
 	CodeSellOnly:       "mt5: sell only",
@@ -342,7 +352,13 @@ var retcodes = map[uint32]bool{
 	10010: true, 10011: true, 10012: true, 10013: true, 10014: true,
 	10015: true, 10016: true, 10017: true, 10018: true, 10019: true,
 	10020: true, 10021: true, 10024: true, 10025: true, 10026: true,
-	10027: true, 10030: true,
+	10027: true, 10030: true, 10031: true, 10032: true, 10035: true,
+	// The codes a real account answers with and a demo one rarely does: a
+	// position that was closed under the request, a close of a size the
+	// server will not take, an account that only closes, one that closes the
+	// oldest first, and one where an opposite position may not stand. Each
+	// used to read as "unknown error", which says nothing about what to do.
+	10036: true, 10038: true, 10044: true, 10045: true, 10046: true,
 }
 
 // RoundVolume takes v down to the market's step without going under its

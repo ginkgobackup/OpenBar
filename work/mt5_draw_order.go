@@ -343,8 +343,12 @@ func (a *application) reviewMT5LineOrder() {
 		s.Message = mt5ErrorText(err)
 		return
 	}
+	if why := a.mt5NettingBlock(req.Side); why != "" {
+		s.Message = why
+		return
+	}
 	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec, Note: mt5LineOrderNote(s.Spec, req.Side)}
-	if !s.Confirm {
+	if !a.mt5AskBeforeSend() {
 		a.confirmMT5Trade()
 	}
 }

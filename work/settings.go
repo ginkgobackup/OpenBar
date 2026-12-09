@@ -66,6 +66,12 @@ type settings struct {
 	MT5RiskSizes   []float64 `json:",omitempty"`
 	MT5SkipConfirm bool      `json:",omitempty"`
 	MT5NoTP        bool      `json:",omitempty"`
+	// MT5LiveAccounts are the real accounts this panel may trade, each by
+	// login@server (mt5trade.AccountKey). A real login is absent until a
+	// person answered a question naming that account's own number, and it is
+	// back to absent the moment they lock it again. A login number alone
+	// would not do: two brokers hand out the same one.
+	MT5LiveAccounts []string `json:",omitempty"`
 	// Sections are the watchlist's sections in the order they show, by key
 	// (crypto, futures, us); Folded those folded away.
 	Sections []string `json:",omitempty"`

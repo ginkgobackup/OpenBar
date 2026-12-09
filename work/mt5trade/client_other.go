@@ -12,7 +12,12 @@ type Client struct {
 	Terminal string
 	DemoOnly bool
 	Login    int64
+	Live     map[string]bool
 }
+
+// AllowLive would name the real accounts a client may write to. Nothing is
+// written here at all, so it only keeps the shape the same.
+func (c *Client) AllowLive(map[string]bool) *Client { return c }
 
 // ErrUnsupported is why there is no trading here.
 var ErrUnsupported = Errf(CodeUnsupported, nil)

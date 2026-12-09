@@ -658,7 +658,7 @@ func (a *application) mt5ReduceApplyReads(reads []mt5LineRead) {
 func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp mt5trade.Spec,
 	acct mt5trade.Account, term string, login int64, positions []mt5trade.Position) {
 	s := a.mt5View()
-	if blocked := mt5ReduceWatchBlocked(acct, term); blocked != "" {
+	if blocked := mt5ReduceWatchBlocked(acct, term, a.mt5LiveUnlocked(acct)); blocked != "" {
 		a.mt5ReduceRelease(l.Key, blocked)
 		return
 	}
@@ -692,7 +692,7 @@ func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp m
 	s.Writing = true
 	s.Message = lang.F("%s线触发：正在平掉 #%d %s 手…", mt5ReduceLineName(l), p.Ticket, mt5Num(vol))
 	a.repaint()
-	client := mt5trade.ForLogin(term, login)
+	client := mt5trade.ForLogin(term, login).AllowLive(a.mt5Live())
 	a.spawn(func() {
 		defer func() {
 			if rec := recover(); rec != nil {

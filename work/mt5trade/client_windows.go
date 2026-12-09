@@ -4,6 +4,7 @@ package mt5trade
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,12 @@ type Client struct {
 	// and only one of them spends money.
 	DemoOnly bool
 
+	// Live is the accounts a real login is let through for, keyed by
+	// AccountKey. Empty refuses every one of them: a real account is opened
+	// one at a time, by a person who answered a question naming that
+	// account's own number, and the set is what that answer wrote down.
+	Live map[string]bool
+
 	mu   sync.Mutex
 	conn *gomt5.Client
 	sel  map[string]bool // symbols already put in the terminal's Market Watch
@@ -47,6 +54,15 @@ func New(title string) *Client {
 // been logged into the other account.
 func ForLogin(title string, login int64) *Client {
 	return &Client{Terminal: title, Login: login, DemoOnly: true, sel: map[string]bool{}}
+}
+
+// AllowLive lets this client write to the real accounts named in live, the
+// set a person unlocked one by one. Every other real account is still
+// refused, and the empty set refuses all of them. It returns the client so a
+// caller can say it in one line.
+func (c *Client) AllowLive(live map[string]bool) *Client {
+	c.Live = live
+	return c
 }
 
 // Disconnect drops the connection.
@@ -221,7 +237,7 @@ func (c *Client) guard(ctx context.Context) error {
 		return Errf(CodeLoginMismatch, nil,
 			strconv.FormatInt(acct.Login, 10), acct.Server, strconv.FormatInt(c.Login, 10))
 	}
-	if c.DemoOnly && !acct.Demo {
+	if c.DemoOnly && !acct.Demo && !c.Live[AccountKey(acct.Login, acct.Server)] {
 		return Errf(CodeLiveAccount, nil, strconv.FormatInt(acct.Login, 10), acct.Server)
 	}
 	return nil
@@ -631,6 +647,16 @@ func (c *Client) Check(ctx context.Context, r Request) (*CheckResult, error) {
 func (c *Client) submit(ctx context.Context, conn *gomt5.Client, req gomt5.TradeRequest) (Result, error) {
 	res, err := conn.OrderSend(ctx, req)
 	if err != nil {
+		// A send that ran out of time is not a send that failed. The terminal
+		// hands the request to the trade server and waits for the answer; when
+		// the wait ends first, the order may be resting on the server already.
+		// Reported as a failure, the trader presses the button again and the
+		// second order is a real one beside the first. What is known is only
+		// that nobody knows: the positions and the orders are where the answer
+		// will show, and saying so is the whole of the honest answer.
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return Result{}, Errf(CodeSendUnknown, err)
+		}
 		return Result{}, Errf(CodeSend, err)
 	}
 	out := result(res)

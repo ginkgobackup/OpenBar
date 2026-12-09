@@ -1,0 +1,127 @@
+package main
+
+import (
+	"testing"
+
+	"candle/lang"
+	"candle/mt5trade"
+)
+
+// mt5TestReal turns the panel's account into a real one, locked: the state
+// every test of the unlock starts from. The login and the server are the two
+// halves of the key the answer is written under.
+func mt5TestReal(a *application) {
+	s := a.mt5View()
+	s.Account.Demo = false
+	s.Account.Login = 60150934
+	s.Account.Server = "TradeMaxGlobal-Live"
+	s.Login = 60150934
+	s.Terminal = "60150934 - TradeMaxGlobal-Live - Hedge - TradeMax Global Limited - [XAUUSD,M5]"
+	s.LiveAsk = false
+	a.set.MT5LiveAccounts = nil
+}
+
+// A real account is read and not written to until somebody answers for it.
+// The numbers on the panel are real money, and so is being wrong about them.
+func TestMT5ARealAccountIsLockedUntilSomebodyAnswersForIt(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	mt5TestReal(a)
+	if why := a.mt5WriteBlocked(); why != lang.T("实盘账户还没解锁：在「MT5 账户」面板里确认用这个账户交易") {
+		t.Fatalf("a locked real account: %q", why)
+	}
+	a.mt5UnlockLive(a.mt5View().Account)
+	if why := a.mt5WriteBlocked(); why != "" {
+		t.Fatalf("an answered real account is still blocked: %q", why)
+	}
+}
+
+// The answer is written under login@server, not the login alone: two brokers
+// hand out the same number, and one broker's answer must not trade another
+// broker's account.
+func TestMT5AnAnswerNamesOneBrokersAccount(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	mt5TestReal(a)
+	acct := a.mt5View().Account
+	a.mt5UnlockLive(acct)
+	if !a.mt5LiveUnlocked(acct) {
+		t.Fatal("the account that was answered for is not unlocked")
+	}
+	other := acct
+	other.Server = "AnotherBroker-Live"
+	if a.mt5LiveUnlocked(other) {
+		t.Fatal("a login number another broker also hands out was unlocked by this one's answer")
+	}
+}
+
+// A real account asks before it sends, whatever the panel's switch says: that
+// switch is about a panel somebody is learning, and a real order is not the
+// place to learn it.
+func TestMT5ARealAccountAlwaysAsks(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	mt5TestReal(a)
+	s := a.mt5View()
+	a.mt5UnlockLive(s.Account)
+	s.Confirm = false
+	if !a.mt5AskBeforeSend() {
+		t.Fatal("a real account would have sent on one press because the demo switch was off")
+	}
+	a.reviewMT5Entry(mt5trade.Buy)
+	if s.Pending == nil {
+		t.Fatal("the order went out without a confirmation")
+	}
+}
+
+// On a netting account a market is held one way at a time: a sell while a
+// long stands shrinks it instead of opening the trade the panel shows a size
+// and a risk for, so the panel refuses it and names the row that can do it.
+func TestMT5ANettingAccountWillNotOpenAgainstItself(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Account.Hedge = false
+	s.Positions = []mt5trade.Position{{
+		Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Buy, Volume: 0.44,
+	}}
+	if why := a.mt5NettingBlock(mt5trade.Sell); why == "" {
+		t.Fatal("a netting account let a sell through over a long")
+	}
+	if why := a.mt5NettingBlock(mt5trade.Buy); why != "" {
+		t.Fatalf("a netting account refused a buy beside a long: %q", why)
+	}
+	s.Account.Hedge = true
+	if why := a.mt5NettingBlock(mt5trade.Sell); why != "" {
+		t.Fatalf("a hedging account refused an opposite position: %q", why)
+	}
+}
+
+// The panel asks the question in the account window, and the button that
+// answers it carries the account's own number: a terminal sits one menu click
+// from the other login, and a bare "confirm" is how the wrong one is traded.
+func TestMT5TheAccountPanelAsksByNameBeforeRealTrading(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	mt5TestReal(a)
+	s := a.mt5View()
+	s.Open = true
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-live-locked")
+
+	click(t, tt, lang.T("解锁实盘交易"))
+	if !s.LiveAsk {
+		t.Fatal("the panel did not open the question")
+	}
+	shot(t, tt, "mt5-live-ask")
+
+	click(t, tt, lang.F("确认：用账户 %d", 60150934))
+	if !a.mt5LiveUnlocked(s.Account) {
+		t.Fatal("the answer was not written down")
+	}
+	if s.LiveAsk {
+		t.Fatal("the question stayed open after it was answered")
+	}
+	shot(t, tt, "mt5-live-unlocked")
+
+	click(t, tt, lang.T("锁定"))
+	if a.mt5LiveUnlocked(s.Account) {
+		t.Fatal("the account stayed unlocked after it was locked")
+	}
+}

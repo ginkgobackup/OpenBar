@@ -62,7 +62,7 @@ func allCodes() []Code {
 		CodeNoStopsTicket, CodeCloseTooMuch,
 		CodeWatch, CodeSpec, CodeAccount, CodePositions, CodeOrders,
 		CodeCheck, CodeSend, CodeBadSide, CodeBadKind, CodeBadVolume,
-		CodeBadCloseVolume, CodeLoginMismatch, CodeLiveAccount, CodeTradeDisabled,
+		CodeBadCloseVolume, CodeLoginMismatch, CodeLiveAccount, CodeSendUnknown, CodeTradeDisabled,
 		CodeBuyOnly, CodeSellOnly, CodeCloseOnly, CodeNoQuote,
 	}
 }
@@ -88,6 +88,7 @@ func allErrors() []error {
 		Errf(CodeOrders, cause),
 		Errf(CodeCheck, cause),
 		Errf(CodeSend, cause),
+		Errf(CodeSendUnknown, cause),
 		Errf(CodeBadSide, nil, "hold"),
 		Errf(CodeBadKind, nil, "straddle"),
 		Errf(CodeBadVolume, nil, "0.001", "XAUUSD", "0.01", "0.01", "80"),

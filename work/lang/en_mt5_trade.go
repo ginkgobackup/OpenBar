@@ -107,7 +107,6 @@ func init() {
 		"已平仓 #%d，成交价 %s":                    "Closed #%d at %s",
 		"#%d 只平掉了 %s 手，还剩 %s 手":             "#%d: only %s lots closed, %s lots still open",
 		"%s 离现价不足 %d 点，本品种要求至少这么远":          "%s is closer than %d points to the quote, which this market does not allow",
-		"终端登录的不是模拟账户：本面板只做模拟账户，已拒绝交易":       "The terminal is not logged into a demo account: this panel trades demo accounts only, so the order was refused",
 
 		// Which position a close shuts is the whole of what the trader picks:
 		// the list names each by its ticket, and the pill's ✕ asks twice.
@@ -135,7 +134,7 @@ func init() {
 		"手数 %s 无效：%s 的最小手数 %s、步长 %s、最大 %s":   "Invalid lot size %s: %s trades at least %s, in steps of %s, at most %s",
 		"平仓手数无效：%s":                          "Invalid lot size to close: %s",
 		"终端现在登录的是账户 %s（%s），不是 %s：拒绝发单":       "The terminal is logged into account %s (%s), not %s: the order was refused",
-		"终端登录的不是模拟账户 %s（%s）：只允许模拟账户，拒绝发单": "The terminal is logged into %s (%s), which is not a demo account: only demo accounts are traded, so the order was refused",
+		"终端登录的实盘账户 %s（%s）还没解锁：先在「MT5 账户」面板确认这个账户": "The terminal is logged into real account %s (%s), which is not unlocked: confirm it in the MT5 account panel first",
 		"%s 的服务器禁止交易":     "The server forbids trading %s",
 		"%s 只允许卖出（服务器限制）": "%s is sell-only (the server's rule)",
 		"%s 只允许买入（服务器限制）": "%s is buy-only (the server's rule)",
@@ -409,6 +408,40 @@ func init() {
 		"旧版放线时会把线价发给服务器当止损；现在全平线只在软件里监控，那些止损不会被撤销":  "An earlier version sent a line's price to the server as a stop; a full-close line is watched here only now, and those stops are not withdrawn",
 		"知道了":    "Got it",
 		"收起这条提示": "Dismiss this note",
+
+		// A real account: locked until somebody answers for it by name, and
+		// asked about on every order even when the switch says otherwise.
+		"实盘账户还没解锁：在「MT5 账户」面板里确认用这个账户交易": "This real account is not unlocked yet: confirm it in the MT5 account panel before trading",
+		"实盘账户：余额是真实资金，下单现在是锁定的。":         "Real account: the balance is real money, and ordering is locked.",
+		"解锁实盘交易": "Unlock real trading",
+		"用这个实盘账户下单：要确认账户号":       "Trade this real account: its number has to be confirmed",
+		"用实盘账户 %d 交易？":           "Trade with real account %d?",
+		"%s · 余额 %s":             "%s · balance %s",
+		"确认后会用真实资金下单，第一笔先用最小手数。": "Once confirmed this panel trades real money. Start with the smallest lot.",
+		"用真实资金下单，止损失效时会造成真实亏损":   "Trades real money: a stop that fails is a real loss",
+		"确认：用账户 %d":              "Confirm: use account %d",
+		"不改，继续只读":                "Leave it, read-only",
+		"实盘交易已解锁":                "Real trading unlocked",
+		"锁定":                     "Lock",
+		"停止用这个实盘账户下单":            "Stop trading this real account",
+		"实盘账户始终二次确认，这个开关只对模拟账户生效。": "A real account always asks for confirmation; this switch applies to demo accounts only",
+
+		// A netting account holds a market one way at a time, so an opposite
+		// order there is not the new trade the panel shows a risk for.
+		"净额账户上这笔单会先平掉现有的 %s %s 手（#%d），不是新开仓；要反手请用持仓条的「反手」": "On a netting account this order shrinks the %s %s lots already open (#%d) instead of opening a new trade; to reverse, use 「反手」 on the position row",
+
+		// A send that timed out may have been taken.
+		"下单结果未知（%v）：服务器可能已经收到，先看持仓和挂单，不要直接重发": "The order's outcome is unknown (%v): the server may already have it — check the positions and pending orders before sending again",
+
+		// The codes a real account answers with.
+		"与服务器没有连接：检查终端是否在线":          "No connection to the trade server: check that the terminal is online",
+		"这个账户只允许实盘操作：模拟账户被服务器拒绝":     "This account allows real trading only: the server refused a demo one",
+		"订单类型或价格无效：服务器不接受这笔单":        "Invalid order type or price: the server will not take this order",
+		"这笔持仓已经平掉了：刷新后再看":            "That position is already closed: refresh to see what is left",
+		"平仓手数无效：与这笔持仓允许的数量不符":        "Invalid close volume: not a size this position allows",
+		"这个账户只允许平仓，不允许开新仓":           "This account allows closing only, not opening",
+		"这个账户按最老的持仓先平（FIFO），不能指定这一笔": "This account closes the oldest position first (FIFO): this one cannot be chosen",
+		"这个账户不允许对冲：反方向的单会先平掉现有持仓":    "This account does not allow hedging: an opposite order closes what is open first",
 	} {
 		if _, taken := en[zh]; taken {
 			continue
