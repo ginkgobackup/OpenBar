@@ -96,9 +96,11 @@ func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 			}).Clicked() {
 				a.afterBuild(func() { a.mt5ReduceOpen(!s.Reduce.Open) })
 			}
-			if a.replayIconButton(c, t, k, "mt5-refresh", "刷新", "刷新 MT5 账户与持仓", refreshIcon, s.Querying || s.Writing, compact) {
-				a.afterBuild(func() { a.refreshMT5(true) })
-			}
+			// The refresh that stood here is the account's own: opening the
+			// pill reads the account again, and the quote follows every tick.
+			// The room goes to the switch for the line the chart draws at the
+			// newest close, which a position's own stops sit on.
+			a.mt5PriceLineToggle(c, t, k)
 			if a.replayIconButton(c, t, k, "mt5-off", "关闭 MT5 下单", "关闭 MT5 下单工具栏", clearIcon, s.Writing, compact) {
 				a.afterBuild(a.toggleMT5Trade)
 			}
