@@ -68,6 +68,10 @@ func (a *application) mt5KeyOrder(side mt5trade.Side) {
 		s.Message = mt5ErrorText(err)
 		return
 	}
+	// A key sends the same size a button does, so it is written down the same
+	// way: the next order opens on the figure this one was sent at.
+	a.mt5NameSentSize(req)
+	a.mt5RememberSize()
 	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec}
 }
 

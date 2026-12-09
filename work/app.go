@@ -440,10 +440,14 @@ func (a *application) open(sym, iv string) {
 	a.park()
 	a.gen++
 	a.ctx, a.stop = context.WithCancel(context.Background())
-	if sym != a.symbol { // undo stays with the market it was done on
+	changed := sym != a.symbol
+	if changed { // undo stays with the market it was done on
 		a.undo, a.redo, a.lastEdit = nil, nil, ""
 	}
 	a.symbol, a.interval = sym, iv
+	// What was read for the market just left is not this market's: its rules
+	// and the order waiting to be confirmed go, and this one's are read.
+	a.mt5SwapMarket(changed)
 	a.bars, a.loading, a.older, a.atStart, a.err, a.stream, a.drag = nil, true, false, false, "", connecting, dragNone
 	a.olderAsks = 0
 	a.replay, a.ruler, a.glide = replayState{}, ruler{}, glide{} // a replay is of the bars it cut

@@ -247,16 +247,19 @@ func mt5ReduceParse(text string, isPercent bool) (float64, bool, bool) {
 	low := strings.ToLower(strings.TrimSpace(text))
 	percent := strings.Contains(low, "%")
 	lots := strings.Contains(low, "手") || strings.Contains(low, "lot")
-	cleaned := strings.Map(func(r rune) rune {
-		if (r >= '0' && r <= '9') || r == '.' || r == '-' {
-			return r
-		}
-		return -1
-	}, low)
+	// Only the unit is taken off. A filter that kept every digit would read
+	// "1e3" as 13 and a typed minus as the number after it, and a size the
+	// panel then clamps to the smallest is a size nobody asked for.
+	cleaned := low
+	for _, unit := range []string{"lots", "lot", "手", "%"} {
+		cleaned = strings.TrimSpace(strings.TrimSuffix(cleaned, unit))
+	}
 	v, err := strconv.ParseFloat(cleaned, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
 		return 0, isPercent, false
 	}
+	// A unit written into the text is what the trader meant, whatever the
+	// field is set to; with none written, the field's own mode is the answer.
 	switch {
 	case percent:
 		return min(max(v, 1), 100), true, true
@@ -453,6 +456,28 @@ func (a *application) mt5ReduceDisarm() {
 	s.Reduce.Armed, s.Reduce.ArmedTicket, s.Reduce.ArmedFrom = "", 0, armFromPanel
 }
 
+// mt5FifoBlock says why p cannot be closed on its own, "" when it can. An
+// account that closes the oldest position first goes by the oldest whatever
+// ticket it is handed, so naming another one would either shut a trade the
+// trader did not name or be refused after the panel had promised it done.
+// Written once, it guards the pill, the panel, a reverse and a line alike.
+func mt5FifoBlock(s *mt5TradeState, p mt5trade.Position) string {
+	if !s.Account.FIFO {
+		return ""
+	}
+	var oldest mt5trade.Position
+	for _, q := range s.Positions {
+		if oldest.Ticket == 0 || q.OpenTime < oldest.OpenTime ||
+			(q.OpenTime == oldest.OpenTime && q.Ticket < oldest.Ticket) {
+			oldest = q
+		}
+	}
+	if oldest.Ticket == 0 || oldest.Ticket == p.Ticket {
+		return ""
+	}
+	return lang.F("这个账户按最老的持仓先平：只能先平 #%d", oldest.Ticket)
+}
+
 // mt5HalvePosition takes half of p off at market. The panel's own manual close
 // goes out with a size typed there; half is half whatever is typed, which is
 // what a tag on the chart can promise without opening the panel.
@@ -538,6 +563,8 @@ func (a *application) closeMT5Part(p mt5trade.Position, vol float64) {
 	s.Message = lang.F("正在减仓 #%d %s 手…", p.Ticket, mt5Num(vol))
 	c := a.mt5Client()
 	target := p
+	// The digits are the panel's, read where the main thread writes them.
+	digits := s.Spec.Digits
 	a.spawn(func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -559,7 +586,7 @@ func (a *application) closeMT5Part(p mt5trade.Position, vol float64) {
 			msg = mt5ErrorText(err)
 		} else {
 			msg = lang.F("已减仓 #%d %s 手，成交价 %s", target.Ticket, mt5Num(res.Volume),
-				mt5PriceText(res.Price, s.Spec.Digits))
+				mt5PriceText(res.Price, digits))
 		}
 		a.post(func() {
 			mt5.mu.Lock()
@@ -585,6 +612,13 @@ func (a *application) mt5ReversePosition(p mt5trade.Position) {
 		s.Message = lang.T("没有持仓的 ticket，无法反手")
 		return
 	}
+	// A reverse closes first: on an account that closes the oldest first that
+	// close would be another trade, and the position opened after it would be
+	// sized against a book the trader did not expect.
+	if why := mt5FifoBlock(s, p); why != "" {
+		s.Message = why
+		return
+	}
 	side := mt5trade.Sell
 	if p.Side == mt5trade.Sell {
 		side = mt5trade.Buy
@@ -601,6 +635,7 @@ func (a *application) mt5ReversePosition(p mt5trade.Position) {
 	s.Message = lang.F("正在反手 #%d…", p.Ticket)
 	c := a.mt5Client()
 	target, open := p, req
+	digits := s.Spec.Digits
 	a.spawn(func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -623,7 +658,7 @@ func (a *application) mt5ReversePosition(p mt5trade.Position) {
 			msg = lang.F("已平掉 #%d，但反向开仓失败：%s", target.Ticket, mt5ErrorText(err))
 		} else {
 			msg = lang.F("已反手：平掉 #%d，反向 %s %s 手，成交价 %s", target.Ticket,
-				mt5SideText(open.Side), mt5Num(res.Volume), mt5PriceText(res.Price, s.Spec.Digits))
+				mt5SideText(open.Side), mt5Num(res.Volume), mt5PriceText(res.Price, digits))
 		}
 		a.post(func() {
 			mt5.mu.Lock()

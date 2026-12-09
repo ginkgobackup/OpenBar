@@ -78,13 +78,23 @@ func (a *application) mt5ReduceLinesLoad() {
 	}
 	var lines []mt5ReduceLine
 	if json.Unmarshal(data, &lines) != nil {
+		// A file that does not parse is one a crash cut in half before the
+		// write that replaced it was put in place: the copy beside it is the
+		// last whole one, and losing the lines loses the stops they carry.
+		if bak, err := os.ReadFile(file + ".bak"); err == nil && json.Unmarshal(bak, &lines) == nil {
+			r.Lines = lines
+			a.mt5ReduceLinesSave() // and put the whole one back in place
+		}
 		return
 	}
 	r.Lines = lines
 }
 
-// mt5ReduceLinesSave writes the lines. A file that cannot be written is not
-// worth a message: the lines still work for as long as the window is open.
+// mt5ReduceLinesSave writes the lines where a crash cannot leave half a file:
+// the whole of it goes beside them first and is put in place in one step, and
+// what it replaces is kept as a copy. A file cut off mid-write loads as no
+// lines at all — and the stops those lines sent are still held by the server,
+// so a trader whose file is gone has lost the way to take them back.
 func (a *application) mt5ReduceLinesSave() {
 	r := &a.mt5View().Reduce
 	file := mt5ReduceLinesPathOf()
@@ -95,7 +105,35 @@ func (a *application) mt5ReduceLinesSave() {
 	if err != nil {
 		return
 	}
-	os.WriteFile(file, data, 0o600)
+	if err := mt5WriteWholeFile(file, data); err != nil {
+		return
+	}
+	os.WriteFile(file+".bak", data, 0o600)
+}
+
+// mt5WriteWholeFile puts data at path in one step, through a temporary file
+// in the same directory: a rename within a directory either happened or it
+// did not, and a half-written file is the one thing a lines file must not be.
+func mt5WriteWholeFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".mt5-lines-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp) // a failure below leaves nothing behind
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // mt5ReducePosition is the position a ticket names, as it was last read: the
@@ -493,12 +531,28 @@ func (a *application) mt5ReduceLineCancel(key string) {
 	a.mt5ReduceRestoreStops(line, p)
 }
 
+// mt5ReducePutBack keeps a line that could not be taken down. The position
+// still carries the stop the line sent, and the prices it held before are only
+// written on the line: dropped on a failed restore, the server is left with a
+// stop that nothing in the app knows how to take back.
+func (a *application) mt5ReducePutBack(line mt5ReduceLine, why string) {
+	r := &a.mt5View().Reduce
+	if mt5ReduceLineByKey(r, line.Key) != nil {
+		return
+	}
+	line.Dead, line.Fired, line.FailedAt = why, true, time.Now().UnixMilli()
+	r.Lines = append(r.Lines, line)
+	a.mt5ReduceLinesSave()
+}
+
 // mt5ReduceRestoreStops puts the server back as it was before a full-close
 // line took it over.
 func (a *application) mt5ReduceRestoreStops(line mt5ReduceLine, p mt5trade.Position) {
 	s := a.mt5View()
 	if blocked := a.mt5WriteBlocked(); blocked != "" {
-		s.Message = lang.F("线已取消，但服务器上的止损止盈没有撤掉（%s），仍然生效", blocked)
+		a.mt5ReducePutBack(line, blocked)
+		s.Message = lang.F("#%d 的%s线没能取消（%s），服务器上的止损止盈还在", line.Ticket,
+			mt5ReduceLineName(line), blocked)
 		return
 	}
 	target := p
@@ -514,6 +568,7 @@ func (a *application) mt5ReduceRestoreStops(line mt5ReduceLine, p mt5trade.Posit
 					s.Writing = false
 					s.Message = lang.T("设置止损止盈时出错，详见 crash.log")
 					mt5.mu.Unlock()
+					a.mt5ReducePutBack(line, lang.T("撤掉止损止盈时出错，详见 crash.log"))
 				})
 			}
 		}()
@@ -533,6 +588,11 @@ func (a *application) mt5ReduceRestoreStops(line mt5ReduceLine, p mt5trade.Posit
 			s.Message = lang.F("已取消 #%d 的%s线，服务器上的止损止盈已恢复原值", target.Ticket,
 				mt5ReduceLineName(line))
 		})
+		if err != nil {
+			// After the message, and outside that lock: putting the line back
+			// reads the panel again.
+			a.post(func() { a.mt5ReducePutBack(line, mt5ErrorText(err)) })
+		}
 		a.mt5RefreshPanel()
 	})
 }
@@ -650,6 +710,9 @@ func (a *application) mt5ReduceTick() {
 	reads := []mt5LineRead{{
 		Term: s.Terminal, Login: s.Login, Symbol: code,
 		Spec: s.Spec, Account: s.Account, Positions: s.Positions, Bars: a.bars,
+		// The chart's bars are only this read's bars: a line drawn on another
+		// size waits for the watch, which reads the size it was drawn on.
+		Interval: a.interval,
 	}}
 	a.mt5ReduceApplyReads(reads)
 }
@@ -662,15 +725,22 @@ func (a *application) mt5ReduceTick() {
 func (a *application) mt5ReduceApplyReads(reads []mt5LineRead) {
 	s := a.mt5View()
 	r := &s.Reduce
-	bySymbol := map[string]mt5LineRead{}
-	held := map[int64]mt5trade.Position{}
+	// A read answers for one terminal's one market, and for the bar size it
+	// asked for. Keying them by the market alone let two terminals running the
+	// same symbol answer for each other, and let one market's bars be read as
+	// another's close.
+	byMarket := map[mt5MarketKey]mt5LineRead{}
+	barsBy := map[mt5MarketKey]mt5LineRead{}
 	for _, rd := range reads {
 		if rd.Err != nil {
 			continue
 		}
-		bySymbol[rd.Symbol] = rd
-		for _, p := range rd.Positions {
-			held[p.Ticket] = p
+		mk := mt5MarketKey{Term: rd.Term, Login: rd.Login, Symbol: rd.Symbol}
+		if _, ok := byMarket[mk]; !ok || (len(byMarket[mk].Bars) == 0 && len(rd.Bars) > 0) {
+			byMarket[mk] = rd
+		}
+		if rd.Interval != "" {
+			barsBy[mt5MarketKey{Term: rd.Term, Login: rd.Login, Symbol: rd.Symbol, Bar: rd.Interval}] = rd
 		}
 	}
 	changed := false
@@ -686,14 +756,15 @@ func (a *application) mt5ReduceApplyReads(reads []mt5LineRead) {
 	var fires []reached
 	keep := r.Lines[:0]
 	for _, l := range r.Lines {
-		rd, read := bySymbol[l.Symbol]
+		term, login := a.mt5ReduceTermOf(l)
+		rd, read := byMarket[mt5MarketKey{Term: term, Login: login, Symbol: l.Symbol}]
 		if !read {
 			// Nothing was read for this market: a terminal that did not
 			// answer is not a position that is gone.
 			keep = append(keep, l)
 			continue
 		}
-		p, open := held[l.Ticket]
+		p, open := mt5HeldOf(rd, l.Ticket)
 		if !open {
 			changed = true // the position is gone: the line has nothing to close
 			continue
@@ -708,7 +779,15 @@ func (a *application) mt5ReduceApplyReads(reads []mt5LineRead) {
 			}
 		}
 		if !l.Fired && l.Dead == "" && !s.Writing && mt5ReduceRetryOver(l) {
-			if a.mt5ReduceReached(&l, rd.Spec.Bid, rd.Bars) {
+			// A line that waits for a close is read on its own bar size: the
+			// chart's bars are not its bars, and a five-minute line judged on
+			// one-minute closes fires four times as often as it was drawn to.
+			var bars []market.Bar
+			if l.OnClose {
+				bars = barsBy[mt5MarketKey{Term: term, Login: login, Symbol: l.Symbol,
+					Bar: mt5ReduceIntervalOf(l)}].Bars
+			}
+			if a.mt5ReduceReached(&l, rd.Spec.Bid, bars) {
 				l.Fired = true
 				changed = true
 				fires = append(fires, reached{l, p, rd})
@@ -779,12 +858,25 @@ func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp m
 		} else {
 			res, err = client.ClosePart(ctx, target, vol, 50)
 		}
+		// A close that failed because the position is already gone is not a
+		// failure: whatever closed it did the line's work, and an error about
+		// it would be an error about a trade that is already done — one that
+		// would otherwise be retried every few seconds.
+		gone := false
+		if err != nil {
+			ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
+			gone = mt5ReduceGone(ctx2, client, target)
+			cancel2()
+		}
 		a.post(func() {
 			mt5.mu.Lock()
 			s.Writing = false
 			r := &s.Reduce
 			line := mt5ReduceLineByKey(r, key)
 			switch {
+			case err != nil && gone:
+				mt5ReduceDrop(r, key)
+				s.Message = lang.F("#%d 已经不在持仓里了，%s线随之取消", ticket, mt5ReduceLineName(l))
 			case err != nil:
 				if line != nil {
 					line.Fired = false
@@ -850,6 +942,22 @@ func mt5ReduceVolumeRest(sp mt5trade.Spec, asked, filled float64) float64 {
 		return 0 // less than the market takes is not a line to leave behind
 	}
 	return rest
+}
+
+// mt5ReduceGone says whether the server no longer holds p: its ticket is not
+// in the positions the market lists. False when the terminal did not answer —
+// a terminal that says nothing has not said the trade is closed.
+func mt5ReduceGone(ctx context.Context, c *mt5trade.Client, p mt5trade.Position) bool {
+	pos, err := c.Positions(ctx, p.Symbol)
+	if err != nil {
+		return false
+	}
+	for _, q := range pos {
+		if q.Ticket == p.Ticket {
+			return false
+		}
+	}
+	return true
 }
 
 // mt5ReduceDrop takes a line off the list.

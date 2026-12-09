@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"candle/lang"
+	"candle/market"
 	"candle/mt5trade"
 )
 
@@ -113,8 +117,8 @@ func TestMT5ReduceWatchKeepsTheLinesOfAMarketItCouldNotRead(t *testing.T) {
 		{Key: "b", Ticket: 5, Symbol: "EURUSD", Terminal: s.Terminal, Login: s.Login, Price: 1},
 	}
 	reads := []mt5LineRead{
-		{Term: s.Terminal, Symbol: p.Symbol, Spec: mt5trade.Spec{Point: 0.01}, Positions: nil},
-		{Term: s.Terminal, Symbol: "EURUSD", Err: mt5trade.Errf(mt5trade.CodeNoTerminal, nil)},
+		{Term: s.Terminal, Login: s.Login, Symbol: p.Symbol, Spec: mt5trade.Spec{Point: 0.01}, Positions: nil},
+		{Term: s.Terminal, Login: s.Login, Symbol: "EURUSD", Err: mt5trade.Errf(mt5trade.CodeNoTerminal, nil)},
 	}
 	a.mt5ReduceWatchApply(s.Reduce.watchGen, reads)
 	if len(s.Reduce.Lines) != 1 || s.Reduce.Lines[0].Key != "b" {
@@ -219,5 +223,121 @@ func TestMT5ReducePanelSaysTheLinesAreWatched(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText(lang.F("后台监控中断：%s", lang.T("未选择终端"))) {
 		t.Fatalf("the panel does not say the watch stopped: %v", tt.Texts())
+	}
+}
+
+// A lines file is written whole or not at all: a crash in the middle of one
+// leaves no lines, and the stops those lines sent are still held by the server
+// — the trader would have lost the only record of what to put back.
+func TestMT5LinesFileIsWholeOrNothing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "lines.json")
+	a, _ := mt5TestWatch(t)
+	mt5ReduceLinesPathOf = func() string { return path }
+	t.Cleanup(func() { mt5ReduceLinesPathOf = mt5ReduceLinesPath })
+
+	s := a.mt5View()
+	s.Reduce.Lines = []mt5ReduceLine{{Key: "a", Ticket: 1, Symbol: "XAUUSD", Price: 100}}
+	a.mt5ReduceLinesSave()
+
+	if left, _ := filepath.Glob(filepath.Join(dir, ".mt5-lines-*")); len(left) != 0 {
+		t.Fatalf("a temporary file was left behind: %v", left)
+	}
+	whole, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("the lines were not written: %v", err)
+	}
+	// A file a crash cut in half is not the file: the copy beside it is.
+	if err := os.WriteFile(path, whole[:len(whole)/2], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.Reduce.Lines, s.Reduce.loadedLines = nil, false
+	a.mt5ReduceLinesLoad()
+	if len(s.Reduce.Lines) != 1 || s.Reduce.Lines[0].Key != "a" {
+		t.Fatalf("a half-written file lost the lines: %+v", s.Reduce.Lines)
+	}
+	// And the whole one is put back in place, so the next read needs no copy.
+	if now, err := os.ReadFile(path); err != nil || json.Unmarshal(now, &[]mt5ReduceLine{}) != nil {
+		t.Fatalf("the file was not put back whole: %v", err)
+	}
+}
+
+// A line whose stops could not be put back is kept: the server still holds
+// the stop it sent, and the prices it held before are written only on the
+// line. Dropped anyway, nothing would be left that knows how to take it off.
+func TestMT5CancelKeepsALineWhoseStopsCannotBePutBack(t *testing.T) {
+	a, p := mt5TestWatch(t)
+	s := a.mt5View()
+	s.Account.Demo = false // the panel refuses to write to a live account
+	s.Reduce.Lines = []mt5ReduceLine{{
+		Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: s.Terminal, Login: s.Login,
+		IsStop: true, Sent: true, Fired: true, PrevSL: 1, PrevTP: 2,
+	}}
+	a.mt5ReduceLineCancel("a")
+	if mt5ReduceLineByKey(&s.Reduce, "a") == nil {
+		t.Fatal("the line was dropped while the server still holds the stop it sent")
+	}
+	if s.Message == "" {
+		t.Fatal("the panel did not say why the line stayed")
+	}
+}
+
+// Two demo terminals can hold the same symbol, and a ticket number is only
+// unique inside one of them: judged by the market alone, a line was answered
+// for by whichever terminal was read last, and a ticket that matched by
+// number could close the other account's position.
+func TestMT5LinesOfTwoTerminalsDoNotAnswerForEachOther(t *testing.T) {
+	a, p := mt5TestWatch(t)
+	s := a.mt5View()
+	s.Reduce.Lines = []mt5ReduceLine{
+		{Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: "T1", Login: 1, Price: p.PriceNow + 5},
+		{Key: "b", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: "T2", Login: 2, Price: p.PriceNow + 5},
+	}
+	// The first terminal answered and no longer holds the ticket, so its own
+	// line is done with. The second was not read at all: its line waits.
+	reads := []mt5LineRead{{
+		Term: "T1", Login: 1, Symbol: p.Symbol,
+		Spec:    mt5trade.Spec{Symbol: p.Symbol, Digits: 2, Point: 0.01, Bid: p.PriceNow},
+		Account: mt5trade.Account{Demo: true, Trading: true, Expert: true},
+	}}
+	a.mt5ReduceApplyReads(reads)
+	if len(s.Reduce.Lines) != 1 || s.Reduce.Lines[0].Key != "b" {
+		t.Fatalf("the lines are %+v, want only the terminal that was not read", s.Reduce.Lines)
+	}
+}
+
+// A line that waits for a close is read on the bar size it was drawn on: a
+// five-minute line judged on one-minute closes is armed four times as often
+// as it was drawn to be.
+func TestMT5CloseLineWaitsOnItsOwnBars(t *testing.T) {
+	a, p := mt5TestWatch(t)
+	s := a.mt5View()
+	s.Reduce.Lines = []mt5ReduceLine{{
+		Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: s.Terminal, Login: s.Login,
+		Price: 100, Above: true, OnClose: true, Interval: "5m",
+	}}
+	// The second bar closes beyond the line but does not run past its own
+	// high, so it arms the line without firing it.
+	bars := []market.Bar{
+		{T: 1, C: 99, H: 99.5, L: 98},
+		{T: 2, C: 100.5, H: 101, L: 99.5},
+		{T: 3, C: 100.8, H: 101, L: 100},
+	}
+	read := func(iv string) []mt5LineRead {
+		return []mt5LineRead{{
+			Term: s.Terminal, Login: s.Login, Symbol: p.Symbol, Interval: iv,
+			Spec:      mt5trade.Spec{Symbol: p.Symbol, Digits: 2, Point: 0.01, Bid: 100.6},
+			Account:   mt5trade.Account{Demo: true, Trading: true, Expert: true},
+			Positions: []mt5trade.Position{p},
+			Bars:      bars,
+		}}
+	}
+	a.mt5ReduceApplyReads(read("1m"))
+	if s.Reduce.Lines[0].Armed || s.Reduce.Lines[0].BarT != 0 {
+		t.Fatalf("a five-minute line was read on one-minute bars: %+v", s.Reduce.Lines[0])
+	}
+	a.mt5ReduceApplyReads(read("5m"))
+	if !s.Reduce.Lines[0].Armed {
+		t.Fatal("the line was not armed by a close of its own size")
 	}
 }

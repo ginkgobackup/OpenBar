@@ -114,7 +114,17 @@ func (a *application) mt5ApplyRead(term string, gen int, seq int64, quiet bool, 
 		s.followErr = why
 		return
 	}
-	s.Message = why
+	if why == "" {
+		// Nothing went wrong, so the read has nothing to say — and it must not
+		// say it over the answer to a write that has just come back. Only the
+		// read's own earlier complaint is taken back.
+		if s.Message == s.readErr {
+			s.Message = ""
+		}
+		s.readErr = ""
+		return
+	}
+	s.Message, s.readErr = why, why
 }
 
 // mt5ReadFailed says why a read got nothing at all, where the reader will
@@ -125,7 +135,7 @@ func mt5ReadFailed(s *mt5TradeState, quiet bool, err error) {
 		s.followErr = mt5ErrorText(err)
 		return
 	}
-	s.Message = mt5ErrorText(err)
+	s.Message, s.readErr = mt5ErrorText(err), mt5ErrorText(err)
 }
 
 // startMT5Follow makes the panel read the terminal by itself, for as long as

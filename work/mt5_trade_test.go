@@ -551,3 +551,127 @@ func TestMT5Shots(t *testing.T) {
 	tt.Frame()
 	shot(t, tt, "mt5-line-confirm")
 }
+
+// A chart that moves to another market has to forget the last one's rules:
+// the panel used to size an order on the market it had left, for as long as
+// the read of the new one took, and a size worked out on the wrong step,
+// spread and stops level is a different trade from the one on screen.
+func TestMT5BoardForgetsTheMarketItLeft(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	s := a.mt5View()
+	s.On = false // no terminal to go asking while the test runs
+	s.Pending = &mt5Pending{Request: mt5trade.Request{Symbol: "XAUUSD"}}
+	a.mt5SwapMarket(true)
+	if s.Pending != nil {
+		t.Fatalf("the order waiting on the market just left is still waiting: %+v", s.Pending)
+	}
+	if s.Spec.VolumeStep != 0 || s.Spec.Symbol != "" {
+		t.Fatalf("the last market's rules were kept: %+v", s.Spec)
+	}
+	if why := a.mt5WriteBlocked(); why != lang.T("还没有读到品种的规则") {
+		t.Fatalf("a send was let through with no rules read: %q", why)
+	}
+	// A chart reopened on the same market keeps what was read for it.
+	s.Spec = mt5trade.Spec{Symbol: "XAUUSD", Point: 0.01, Digits: 2, VolumeStep: 0.01,
+		MinVolume: 0.01, MaxVolume: 80}
+	a.mt5SwapMarket(false)
+	if s.Spec.VolumeStep != 0.01 {
+		t.Fatal("reopening the same market dropped its rules")
+	}
+}
+
+// The answer to a write is the only word of what happened, and the read that
+// follows a write used to clear it: "已成交… 成交价 x" was on screen for a few
+// hundred milliseconds. A read now speaks only about itself.
+func TestMT5AnswerSurvivesTheReadThatFollowsIt(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Message = lang.T("正在平仓…")
+	good := mt5Read{Account: s.Account, Spec: s.Spec, Positions: s.Positions}
+	a.mt5ApplyRead(s.Terminal, 0, s.applied+1, false, good)
+	if s.Message != lang.T("正在平仓…") {
+		t.Fatalf("a read that found nothing wrong cleared the answer to a write: %q", s.Message)
+	}
+	// The read's own complaint still shows, and is taken back when it clears.
+	bad := good
+	bad.PositionsErr = mt5trade.Errf(mt5trade.CodeNoTerminal, nil)
+	a.mt5ApplyRead(s.Terminal, 0, s.applied+1, false, bad)
+	if s.Message == lang.T("正在平仓…") || s.Message == "" {
+		t.Fatalf("a read that failed said %q", s.Message)
+	}
+	a.mt5ApplyRead(s.Terminal, 0, s.applied+1, false, good)
+	if s.Message != "" {
+		t.Fatalf("a read that works now left its own complaint up: %q", s.Message)
+	}
+}
+
+// A dialog can stand open for as long as the trader takes to read it, and the
+// quote moves under it: the order is checked as it stands when it is
+// confirmed, not as it stood when it was drawn.
+func TestMT5ConfirmationChecksTheOrderItIsAbout(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Spec.StopsLevel = 100
+	s.Spec.Bid, s.Spec.Ask = 2000.00, 2000.30
+	order := func(sl float64) mt5trade.Request {
+		return mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Buy, Kind: mt5trade.Market,
+			Volume: 0.01, SL: sl}
+	}
+	// The price came up under the stop, which is now nearer than the market
+	// allows: confirming it would only be refused by the server.
+	s.Pending = &mt5Pending{Request: order(1999.80)}
+	a.confirmMT5Trade()
+	if s.Pending != nil {
+		t.Fatal("an order whose stop the market now refuses was sent")
+	}
+	if s.Writing {
+		t.Fatal("a refused confirmation still marked the panel busy")
+	}
+	if s.Message == "" {
+		t.Fatal("the dialog closed without saying why")
+	}
+	// One that still clears the price is what the terminal is given.
+	if why := a.mt5PendingStillFits(order(1998.50)); why != "" {
+		t.Fatalf("an order that still fits was refused: %s", why)
+	}
+}
+
+// A confirmation belongs to the market it was opened on: when the chart moves
+// off it, the dialog closes with the reason rather than sitting there
+// answering clicks with nothing.
+func TestMT5ConfirmationClosesWithTheMarket(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Pending = &mt5Pending{Request: mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Buy}}
+	a.symbol = "BTCUSDT"
+	a.confirmMT5Trade()
+	if s.Pending != nil {
+		t.Fatal("the dialog outlived the market it was opened on")
+	}
+	if s.Message != lang.T("MT5 下单只能在 MetaTrader 5 的品种图上") {
+		t.Fatalf("the dialog closed without saying why: %q", s.Message)
+	}
+	if s.Writing {
+		t.Fatal("a close that could not be sent still marked the panel busy")
+	}
+}
+
+// The nearest a stop may sit to the quote: the panel asks for a shade more
+// than the market's own level, because a quote that drifts between the check
+// and the round trip moves the distance the server measures, and a stop let
+// through at exactly the level is one the server may refuse.
+func TestMT5StopsClearOfAsksForTheMarketDistance(t *testing.T) {
+	sp := mt5trade.Spec{Point: 0.01, Digits: 2, StopsLevel: 100, Bid: 2000.00, Ask: 2000.30}
+	if err := mt5StopsClearOf(sp, 2000.00, mt5trade.Buy, 1999.00, 0); err == nil {
+		t.Fatal("a stop exactly a stops level away was let through")
+	}
+	if err := mt5StopsClearOf(sp, 2000.00, mt5trade.Buy, 1998.90, 0); err != nil {
+		t.Fatalf("a stop clear of the market's level was refused: %v", err)
+	}
+	if err := mt5StopsClearOf(sp, 2000.00, mt5trade.Sell, 2001.00, 0); err == nil {
+		t.Fatal("a short's stop exactly a stops level away was let through")
+	}
+	if err := mt5StopsClearOf(sp, 2000.00, mt5trade.Sell, 2001.10, 0); err != nil {
+		t.Fatalf("a short's stop clear of the market's level was refused: %v", err)
+	}
+}

@@ -59,7 +59,33 @@ type mt5LineRead struct {
 	Account   mt5trade.Account
 	Positions []mt5trade.Position
 	Bars      []market.Bar
-	Err       error
+	// Interval is the bar size Bars were read at, "" when none came back:
+	// a line that waits for a close is judged on its own bars, never on
+	// whatever size the read happened to ask for.
+	Interval string
+	Err      error
+}
+
+// mt5MarketKey names one terminal's answer about one market: which terminal,
+// which account, which market, and the bar size if it brought bars. Two demo
+// terminals on one machine are two accounts, and a symbol is not a market
+// until it says whose.
+type mt5MarketKey struct {
+	Term   string
+	Login  int64
+	Symbol string
+	Bar    string
+}
+
+// mt5HeldOf is the position a read brought, by ticket. The read is that
+// terminal's, so a ticket another terminal happens to use means nothing here.
+func mt5HeldOf(rd mt5LineRead, ticket int64) (mt5trade.Position, bool) {
+	for _, p := range rd.Positions {
+		if p.Ticket == ticket {
+			return p, true
+		}
+	}
+	return mt5trade.Position{}, false
 }
 
 // startMT5ReduceWatch makes the lines read the terminal by themselves. It is
@@ -113,8 +139,12 @@ func (a *application) mt5ReduceWatchTick(ctx context.Context) {
 	r := &s.Reduce
 	a.mt5ReduceLinesLoad()
 	// No lines, no reads: this is the whole cost of the watch on a machine
-	// that has never drawn one.
-	if len(r.Lines) == 0 || r.watching || s.Writing {
+	// that has never drawn one. A write in flight does not stop the reading:
+	// only one write may be out at a time, and a watch that went blind for the
+	// twenty seconds a slow one can take would be watching prices with its
+	// eyes shut. What a write does hold back is the firing, which
+	// mt5ReduceApplyReads decides.
+	if len(r.Lines) == 0 || r.watching {
 		return
 	}
 	asks := a.mt5ReduceAsks(r.Lines)
@@ -147,29 +177,55 @@ func (a *application) mt5ReduceWatchTick(ctx context.Context) {
 // watch's own error, since a line nobody can read is a line nobody is minding.
 func (a *application) mt5ReduceAsks(lines []mt5ReduceLine) []mt5ReduceAsk {
 	r := &a.mt5View().Reduce
-	asks := make([]mt5ReduceAsk, 0, len(lines))
-	seen := map[string]int{}
+	// What each market is asked for: one read, plus the bars in every size a
+	// line that waits for a close was drawn on. Two lines of one market on the
+	// same size share that read; two on different sizes do not, since a bar
+	// read answers for one size only.
+	type market struct {
+		term, symbol string
+		login        int64
+		intervals    []string
+	}
+	order := make([]mt5MarketKey, 0, len(lines))
+	byMarket := map[mt5MarketKey]*market{}
 	for _, l := range lines {
 		term, login := a.mt5ReduceTermOf(l)
 		if term == "" {
 			r.watchErr = lang.T("未选择终端")
 			return nil
 		}
-		key := term + "\x00" + l.Symbol
-		if at, ok := seen[key]; ok {
-			// One read serves every line of a market; a line that waits for
-			// a close makes that read ask for the bars as well.
-			if l.OnClose && !asks[at].Bars {
-				asks[at].Bars, asks[at].Interval = true, mt5ReduceIntervalOf(l)
-			}
+		key := mt5MarketKey{Term: term, Login: login, Symbol: l.Symbol}
+		m := byMarket[key]
+		if m == nil {
+			m = &market{term: term, symbol: l.Symbol, login: login}
+			byMarket[key] = m
+			order = append(order, key)
+		}
+		if !l.OnClose {
 			continue
 		}
-		seen[key] = len(asks)
-		ask := mt5ReduceAsk{Term: term, Login: login, Symbol: l.Symbol}
-		if l.OnClose {
-			ask.Bars, ask.Interval = true, mt5ReduceIntervalOf(l)
+		iv := mt5ReduceIntervalOf(l)
+		known := false
+		for _, have := range m.intervals {
+			if have == iv {
+				known = true
+				break
+			}
 		}
-		asks = append(asks, ask)
+		if !known {
+			m.intervals = append(m.intervals, iv)
+		}
+	}
+	asks := make([]mt5ReduceAsk, 0, len(order))
+	for _, key := range order {
+		m := byMarket[key]
+		if len(m.intervals) == 0 {
+			asks = append(asks, mt5ReduceAsk{Term: m.term, Login: m.login, Symbol: m.symbol})
+			continue
+		}
+		for _, iv := range m.intervals {
+			asks = append(asks, mt5ReduceAsk{Term: m.term, Login: m.login, Symbol: m.symbol, Bars: true, Interval: iv})
+		}
 	}
 	return asks
 }
@@ -223,7 +279,7 @@ func (a *application) mt5ReduceWatchRead(ctx context.Context, gen int, asks []mt
 	}()
 	reads := make([]mt5LineRead, 0, len(asks))
 	for _, ask := range asks {
-		rd := mt5LineRead{Term: ask.Term, Login: ask.Login, Symbol: ask.Symbol}
+		rd := mt5LineRead{Term: ask.Term, Login: ask.Login, Symbol: ask.Symbol, Interval: ask.Interval}
 		c := clients[ask.Term]
 		if c == nil {
 			c = mt5trade.ForLogin(ask.Term, ask.Login)

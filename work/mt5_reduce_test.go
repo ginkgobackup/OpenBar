@@ -126,6 +126,33 @@ func TestMT5ReduceParseKeepsTheMode(t *testing.T) {
 	if _, _, ok := mt5ReduceParse("abc", true); ok {
 		t.Fatal("letters were read as a number")
 	}
+	// A number is read as written: keeping only the digits of "1e3" made it
+	// 13, and a minus sign in front of a size made it the smallest one.
+	if v, _, ok := mt5ReduceParse("1e3", false); ok && v == 13 {
+		t.Fatal("1e3 was read as 13")
+	}
+	if _, _, ok := mt5ReduceParse("-5", false); ok {
+		t.Fatal("a negative size was read as a size")
+	}
+}
+
+// An account that closes the oldest position first goes by the oldest whatever
+// ticket it is handed, so the panel refuses to name another one — the pill's
+// ✕, the panel's 平仓, a reverse and a line all go through this one answer.
+func TestMT5FifoAccountClosesOnlyTheOldest(t *testing.T) {
+	a, _, own, newer := mt5TestReduce(t)
+	s := a.mt5View()
+	s.Account.FIFO = true
+	if why := mt5FifoBlock(s, newer); why != lang.F("这个账户按最老的持仓先平：只能先平 #%d", own.Ticket) {
+		t.Fatalf("a newer position was let through on a FIFO account: %q", why)
+	}
+	if why := mt5FifoBlock(s, own); why != "" {
+		t.Fatalf("the oldest position was refused: %s", why)
+	}
+	s.Account.FIFO = false
+	if why := mt5FifoBlock(s, newer); why != "" {
+		t.Fatalf("a hedge account refused a chosen position: %s", why)
+	}
 }
 
 // − and + move a percentage by five and a lot by the market's own step, and

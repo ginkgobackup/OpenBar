@@ -50,7 +50,13 @@ type mt5TradeState struct {
 	Writing  bool
 	Querying bool
 	Message  string
-	Updated  time.Time
+	// readErr is the message the last read of the terminal put up, kept so
+	// that a read which now finds nothing wrong can take its own words back
+	// without taking a write's answer with them: the answer to an order is
+	// posted just before the refresh that follows it, and a read that cleared
+	// every message left that answer on screen for a few hundred milliseconds.
+	readErr string
+	Updated time.Time
 
 	// The menus the bar's buttons open.
 	Kinds bool
@@ -287,6 +293,24 @@ func (a *application) mt5Show() {
 	}
 }
 
+// mt5SwapMarket drops what was read for the chart that has just been left,
+// when the chart has moved to another market. A market's rules, its quote and
+// the order waiting on a confirmation all belong to that market: carried into
+// the next chart they would size and price one trade with another's figures.
+// The read that follows puts this market's in place, and mt5WriteBlocked holds
+// every send until it lands.
+func (a *application) mt5SwapMarket(changed bool) {
+	if !changed {
+		return
+	}
+	s := a.mt5View()
+	s.Spec = mt5trade.Spec{}
+	s.Pending = nil
+	if s.On && s.Terminal != "" {
+		a.refreshMT5(true)
+	}
+}
+
 // mt5Arrive brings the bar up on a chart opened on a market the terminal
 // trades. A trader who opens gold means to trade gold; making them find the
 // button for it first is a step that only exists because the bar starts shut.
@@ -361,7 +385,10 @@ func (a *application) mt5PickTerminal(title string) {
 	s := a.mt5View()
 	s.Terminal, s.Login = title, mt5LoginOf(title)
 	s.Account, s.Positions, s.Orders, s.Spec = mt5trade.Account{}, nil, nil, mt5trade.Spec{}
-	s.Message = ""
+	// An order waiting on a confirmation was waiting on this terminal's
+	// account and this market's figures: sent now it would go to another book.
+	s.Pending = nil
+	s.Message, s.readErr = "", ""
 	a.stopMT5Follow()
 	if title != "" {
 		a.refreshMT5(true)
@@ -434,11 +461,19 @@ func (a *application) mt5WriteBlocked() string {
 	case !s.Account.Demo:
 		return lang.T("终端登录的是实盘账户：本面板只做模拟账户，已拒绝交易")
 	}
-	if _, ok := mt5SymbolOf(a.symbol); !ok {
+	symbol, ok := mt5SymbolOf(a.symbol)
+	if !ok {
 		return lang.T("MT5 下单只能在 MetaTrader 5 的品种图上")
 	}
 	if s.Spec.VolumeStep <= 0 {
 		return lang.T("还没有读到品种的规则")
+	}
+	// The rules belong to a market, and a chart that has just opened onto
+	// another one still holds the last market's for a moment: a size worked
+	// out on the wrong step, spread and stops level is a different trade
+	// from the one on screen. Nothing is sent until this market's are read.
+	if s.Spec.Symbol != "" && s.Spec.Symbol != symbol {
+		return lang.T("正在读这个品种的规则")
 	}
 	return ""
 }
@@ -496,23 +531,42 @@ func (a *application) mt5Request(side mt5trade.Side) (mt5trade.Request, error) {
 	return req, nil
 }
 
-// mt5VolumeOf reads a typed size in lots and checks it against the market's
-// own limits, which the server would refuse rather than round.
+// mt5VolumeOf reads a typed size in lots and cuts it to the market's step,
+// which the server would refuse rather than round. The size it hands back is
+// the one the terminal will be given: a panel that writes "0.015 手" on its
+// button and sends 0.01 is a panel that lies about the trade it is making.
 func mt5VolumeOf(text string, sp mt5trade.Spec, symbol string) (float64, error) {
 	vol, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
 	if err != nil || vol <= 0 {
 		return 0, errors.New(lang.T("请填写有效的手数"))
 	}
-	// The market's step is checked here rather than after the round trip:
-	// 0.001 lots on gold is under the minimum the terminal would refuse.
-	if sp.VolumeStep > 0 {
-		if _, ok := mt5trade.RoundVolume(vol, sp.VolumeStep, sp.MinVolume, sp.MaxVolume); !ok {
-			return 0, errors.New(lang.F("手数 %s 不在 %s 的 %s~%s 之内（步长 %s）",
-				strings.TrimSpace(text), symbol,
-				mt5trade.Num(sp.MinVolume), mt5trade.Num(sp.MaxVolume), mt5trade.Num(sp.VolumeStep)))
-		}
+	if sp.VolumeStep <= 0 {
+		return vol, nil
+	}
+	// 0.001 lots on gold is under the minimum the terminal would refuse, and
+	// the step is taken off here rather than after the round trip, so that
+	// the number the trader is shown is the number that is bought.
+	vol, ok := mt5trade.RoundVolume(vol, sp.VolumeStep, sp.MinVolume, sp.MaxVolume)
+	if !ok {
+		return 0, errors.New(lang.F("手数 %s 不在 %s 的 %s~%s 之内（步长 %s）",
+			strings.TrimSpace(text), symbol,
+			mt5trade.Num(sp.MinVolume), mt5trade.Num(sp.MaxVolume), mt5trade.Num(sp.VolumeStep)))
 	}
 	return vol, nil
+}
+
+// mt5NameSentSize writes the size that is about to be sent back into the box:
+// the market's step may have cut what was typed, and the panel has to name the
+// size it is buying rather than the one that was asked for.
+func (a *application) mt5NameSentSize(req mt5trade.Request) {
+	s := a.mt5View()
+	if s.Size != mt5FixedLots {
+		return
+	}
+	if typed, err := strconv.ParseFloat(strings.TrimSpace(s.Volume), 64); err == nil && typed == req.Volume {
+		return
+	}
+	s.Volume = mt5Num(req.Volume)
 }
 
 // mt5SizeFor is the lots the next order takes, by the panel's mode: the lots
@@ -660,9 +714,20 @@ func mt5CheckPositionStops(sp mt5trade.Spec, p mt5trade.Position, sl, tp float64
 // it.
 func mt5StopsClearOf(sp mt5trade.Spec, ref float64, side mt5trade.Side, sl, tp float64) error {
 	if ref <= 0 {
+		// Without a quote there is nothing to measure a stop against, and an
+		// order carrying one would reach the server unchecked. Saying so is
+		// better than letting it through as if it had been looked at.
+		if sl > 0 || tp > 0 {
+			return errors.New(lang.T("还没有行情报价，无法判断止损止盈离现价多远"))
+		}
 		return nil
 	}
-	gap := sp.Points(sp.StopsLevel) * 0.9 // a little slack for a moving quote
+	// A quote that drifts between this check and the round trip moves the
+	// distance the server measures, so the distance asked for here is a shade
+	// wider than the market's own: a stop let through at exactly the level is
+	// a stop the server may refuse, and the trader has already been told it
+	// was fine.
+	gap := sp.Points(sp.StopsLevel) * 1.05
 	near := func(p float64, name string) error {
 		if p <= 0 || sp.Point <= 0 {
 			return nil
@@ -716,6 +781,7 @@ func (a *application) reviewMT5Entry(side mt5trade.Side) {
 	}
 	// The figure that made this order is the figure to offer next: the bar
 	// writes it down now, while it is known to be the one used.
+	a.mt5NameSentSize(req)
 	a.mt5RememberSize()
 	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec}
 	if !s.Confirm {
@@ -726,14 +792,66 @@ func (a *application) reviewMT5Entry(side mt5trade.Side) {
 // confirmMT5Trade sends the pending order.
 func (a *application) confirmMT5Trade() {
 	s := a.mt5View()
-	if s.Pending == nil || !a.mt5CanWrite() {
+	if s.Pending == nil {
+		return
+	}
+	if blocked := a.mt5WriteBlocked(); blocked != "" {
+		// A confirmation that cannot go out says why and closes: left open
+		// over a chart that no longer trades, or an account that has changed
+		// under it, it is a dialog nobody can answer and the panel looks
+		// stuck. The order it asked about is dropped with it.
+		s.Pending, s.Message = nil, blocked
 		return
 	}
 	pend := *s.Pending
+	// The order is checked again as it stands now, not as it stood when the
+	// dialog opened: what was right for the quote of a minute ago may not be.
+	if why := a.mt5PendingStillFits(pend.Request); why != "" {
+		s.Pending, s.Message = nil, why
+		return
+	}
 	s.Pending = nil
 	s.Writing = true
 	s.Message = lang.T("正在提交订单…")
 	a.sendMT5(pend.Request)
+}
+
+// mt5PendingStillFits says why the order a dialog is about no longer holds,
+// "" when it does. A dialog can stand open for as long as the trader takes to
+// read it, and in that time the quote has moved and the equity behind a size
+// worked out from it has changed: a stop that was clear of the price when it
+// was drawn may now be too close, and a size may be off the market's step.
+func (a *application) mt5PendingStillFits(req mt5trade.Request) string {
+	s := a.mt5View()
+	if req.Volume <= 0 {
+		return lang.T("请填写有效的手数")
+	}
+	if s.Spec.VolumeStep > 0 {
+		if _, ok := mt5trade.RoundVolume(req.Volume, s.Spec.VolumeStep, s.Spec.MinVolume, s.Spec.MaxVolume); !ok {
+			return lang.F("手数 %s 已经不在 %s 现在允许的范围里，请重新定手数",
+				mt5trade.Num(req.Volume), req.Symbol)
+		}
+	}
+	if req.SL <= 0 && req.TP <= 0 {
+		return ""
+	}
+	// Measured from the price the order would fill at, not from the quote:
+	// a limit order drawn away from the market carries stops around its own
+	// price, and a target below today's bid is not on the wrong side of it.
+	ref := req.Price
+	if ref <= 0 {
+		ref = s.Spec.Bid
+		if req.Side == mt5trade.Buy {
+			ref = s.Spec.Ask
+		}
+	}
+	if err := mt5StopsSide(req.Side, ref, req.SL, req.TP); err != nil {
+		return mt5ErrorText(err)
+	}
+	if err := mt5CheckStops(s.Spec, req.Side, req.Price, req.SL, req.TP); err != nil {
+		return mt5ErrorText(err)
+	}
+	return ""
 }
 
 // sendMT5 places req and, once it is answered, reads the positions back: a
@@ -741,6 +859,10 @@ func (a *application) confirmMT5Trade() {
 func (a *application) sendMT5(req mt5trade.Request) {
 	c := a.mt5Client()
 	s := a.mt5View()
+	// Read here rather than in the goroutine: the digits belong to the panel's
+	// state, and reading it where the main thread is writing it is a race the
+	// race detector reports and nobody can debug from a crash log.
+	digits := s.Spec.Digits
 	a.spawn(func() {
 		// A panic here would take the window down with it and leave no
 		// trace: the order's outcome is unknown, so say that, and put the
@@ -765,7 +887,7 @@ func (a *application) sendMT5(req mt5trade.Request) {
 			msg = mt5ErrorText(err)
 		} else {
 			msg = lang.F("已成交：%s %s %s 手，成交价 %s",
-				mt5SideText(req.Side), req.Symbol, mt5Num(req.Volume), mt5PriceText(res.Price, s.Spec.Digits))
+				mt5SideText(req.Side), req.Symbol, mt5Num(req.Volume), mt5PriceText(res.Price, digits))
 		}
 		a.post(func() {
 			mt5.mu.Lock()
@@ -796,6 +918,13 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 	}
 	c := a.mt5Client()
 	s := a.mt5View()
+	// An account that closes the oldest first would shut another trade for
+	// this one, so it is refused here rather than at the server.
+	if why := mt5FifoBlock(s, p); why != "" {
+		s.Message = why
+		return
+	}
+	digits := s.Spec.Digits
 	s.Writing = true
 	s.Message = lang.T("正在平仓…")
 	a.post(func() {})
@@ -821,7 +950,7 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 		if err != nil {
 			msg = mt5ErrorText(err)
 		} else {
-			msg = lang.F("已平仓 #%d，成交价 %s", p.Ticket, mt5PriceText(res.Price, s.Spec.Digits))
+			msg = lang.F("已平仓 #%d，成交价 %s", p.Ticket, mt5PriceText(res.Price, digits))
 		}
 		a.post(func() {
 			mt5.mu.Lock()

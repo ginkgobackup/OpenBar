@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
+	"candle/mt5trade"
 )
 
 // 进入 MT5 品种就把下单栏带出来，面板里的选择留着。
@@ -138,6 +139,29 @@ func TestMT5BarOpensAtTheSizeLastSent(t *testing.T) {
 	}
 	if s.Leverage != mt5PresetText(mt5Presets[1].def[0]) || s.RiskPct != mt5PresetText(mt5Presets[2].def[0]) {
 		t.Fatalf("the other fields opened at %q and %q", s.Leverage, s.RiskPct)
+	}
+}
+
+// The size on the button is the size the server gets. The market's step used
+// to be checked here and left off the number, so the bar offered 0.015 lots
+// and the terminal bought 0.01 — and in fixed lots the box, which is where
+// the size is read, kept saying 0.015.
+func TestMT5SizeIsCutToTheStepBeforeItIsShown(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Size, s.Volume = mt5FixedLots, "0.015"
+	if vol, err := a.mt5SizeFor(mt5trade.Buy, 0, 0); err != nil || vol != 0.01 {
+		t.Fatalf("0.015 lots sized as %v (%v), want the 0.01 the step leaves", vol, err)
+	}
+	a.reviewMT5Entry(mt5trade.Buy)
+	if s.Pending == nil {
+		t.Fatalf("the order did not reach the confirmation: %v", s.Message)
+	}
+	if got := s.Pending.Request.Volume; got != 0.01 {
+		t.Fatalf("the order went out as %v lots, want 0.01", got)
+	}
+	if s.Volume != "0.01" {
+		t.Fatalf("the box still says %q after the step cut the size", s.Volume)
 	}
 }
 
