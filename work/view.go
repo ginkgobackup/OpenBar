@@ -73,7 +73,7 @@ func (a *application) render(c *ui.Context) {
 	a.zoomShortcuts(c)
 	a.navShortcuts(c)
 	a.mt5Shortcuts(c)
-	a.priceLineShortcut(c)
+	a.posLinesShortcut(c)
 	// The shortcuts heard whether the search box had the focus last frame;
 	// this one says so again only where it builds the box, which the
 	// symbol search closed, or the watchlist hidden, does not.

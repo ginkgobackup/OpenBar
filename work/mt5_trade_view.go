@@ -98,9 +98,10 @@ func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 			}
 			// The refresh that stood here is the account's own: opening the
 			// pill reads the account again, and the quote follows every tick.
-			// The room goes to the switch for the line the chart draws at the
-			// newest close, which a position's own stops sit on.
-			a.mt5PriceLineToggle(c, t, k)
+			// The room goes to the switch that puts the position's own lines
+			// away — where it was opened, and the two stops it carries — so
+			// that the candles behind them can be read.
+			a.mt5PosLinesToggle(c, t, k)
 			if a.replayIconButton(c, t, k, "mt5-off", "关闭 MT5 下单", "关闭 MT5 下单工具栏", clearIcon, s.Writing, compact) {
 				a.afterBuild(a.toggleMT5Trade)
 			}

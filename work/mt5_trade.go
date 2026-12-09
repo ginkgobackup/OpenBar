@@ -74,6 +74,13 @@ type mt5TradeState struct {
 	StopLevels []mt5PosStop
 	StopCarry  *mt5StopCarry
 
+	// HideLines puts a position's own lines away — where it was opened, and
+	// the stops it carries — and leaves its pill, so that the candles behind
+	// them can be read. The pills are not hidden: they are how the lines come
+	// back. A line being drawn is never hidden, since a line the pointer is
+	// carrying has to be seen to be put down.
+	HideLines bool
+
 	// TagYs is where the last frame put each position's tag, so that what is
 	// drawn after them can step aside rather than print over their buttons.
 	TagYs []float32

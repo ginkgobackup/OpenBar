@@ -228,6 +228,13 @@ func (a *application) drawMT5PosStops(p *ui.Painter, plot ui.Rect, y func(float6
 		}
 		return
 	}
+	// The switch put them away. Nothing is drawn and nothing keeps its place:
+	// a tag left in StopLevels would still be laid out and pressed on, which
+	// is a handle on a line nobody can see.
+	if s.HideLines {
+		s.StopLevels, s.Place = nil, mt5PosStop{}
+		return
+	}
 	levels := a.mt5PosStops()
 	// The position the pointer names, as the frame before this one left it —
 	// the painter runs before the frame is built, so it reads what the last
@@ -312,6 +319,12 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		return
 	}
 	s := a.mt5View()
+	if s.HideLines {
+		// The tags went with the lines: a price tag standing on nothing is a
+		// line the trader would try to take hold of and not find.
+		s.HoverStop = 0
+		return
+	}
 	// Which position the pointer names: the pill it is on, this frame, or the
 	// tag it was on when the last frame was built. Everything drawn here is
 	// read against it, so that a stop says whether it belongs to the position
@@ -709,6 +722,9 @@ func (a *application) mt5StopPlace(p mt5trade.Position) {
 		Ticket: p.Ticket, Which: mt5StopSideAt(p, price), Price: price,
 		Symbol: p.Symbol, Fresh: true,
 	}
+	// A line drawn on a chart whose lines are put away would be drawn out of
+	// sight: drawing one is asking to see it.
+	s.HideLines = false
 	s.Message = ""
 }
 

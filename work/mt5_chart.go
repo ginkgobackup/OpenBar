@@ -100,6 +100,9 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 		return
 	}
 	levels := a.mt5Levels()
+	// The lines the switch puts away. Where each of them sits is still worked
+	// out, since the pill is laid out over it; only the paint is skipped.
+	hide := s.HideLines
 	above, below := 0, 0
 	for i := range levels {
 		lv := &levels[i]
@@ -116,17 +119,23 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 			lv.Off = -1
 			edge := plot.Y + 2 + float32(above)*4
 			above++
-			dash(p, plot.X, edge, plot.X+plot.W, edge, 1, col, "dotted")
-			mt5EdgeTag(p, plot, edge, mt5PriceText(lv.Price, s.Spec.Digits), col, k)
+			if !hide {
+				dash(p, plot.X, edge, plot.X+plot.W, edge, 1, col, "dotted")
+				mt5EdgeTag(p, plot, edge, mt5PriceText(lv.Price, s.Spec.Digits), col, k)
+			}
 		case yy > plot.Y+plot.H:
 			lv.Off = 1
 			edge := plot.Y + plot.H - 2 - float32(below)*4
 			below++
-			dash(p, plot.X, edge, plot.X+plot.W, edge, 1, col, "dotted")
-			mt5EdgeTag(p, plot, edge, mt5PriceText(lv.Price, s.Spec.Digits), col, k)
+			if !hide {
+				dash(p, plot.X, edge, plot.X+plot.W, edge, 1, col, "dotted")
+				mt5EdgeTag(p, plot, edge, mt5PriceText(lv.Price, s.Spec.Digits), col, k)
+			}
 		default:
 			lv.Off = 0
-			dash(p, plot.X, yy, plot.X+plot.W, yy, 1, col, "dotted")
+			if !hide {
+				dash(p, plot.X, yy, plot.X+plot.W, yy, 1, col, "dotted")
+			}
 		}
 		// The tag is an overlay, laid out against the window rather than the
 		// plot: keep it on the line where it can, and inside the pane where
