@@ -412,6 +412,35 @@ func (a *application) mt5LineSendButton(c *ui.Context, t *ui.Theme, k palette, p
 	}).Clicked() {
 		a.afterBuild(a.reviewMT5LineOrder)
 	}
+	// What the order would run at, right after the button that sends it. The
+	// lines are read as they stand this frame, so the figure moves with them
+	// while they still follow the pointer: the multiple is something to read
+	// before the lines are put down, not after.
+	a.mt5LeverageChip(c, t, k, req, err)
+}
+
+// mt5LeverageWidth is the room the multiple keeps: the widest figure it is
+// likely to show, so that a size crossing a power of ten does not step the bar
+// it sits in.
+const mt5LeverageWidth float32 = 44
+
+// mt5LeverageChip is what an order would run at: the position's worth against
+// the equity behind it. It says so even where the order cannot be sent yet,
+// since a size that is still being drawn is still a size.
+func (a *application) mt5LeverageChip(c *ui.Context, t *ui.Theme, k palette, req mt5trade.Request, err error) {
+	s := a.mt5View()
+	text, ink := "—", t.TextMuted
+	if err == nil {
+		at := mt5OrderRef(s.Spec, req.Side, 0)
+		if lev := mt5Leverage(s.Spec, req.Volume, at, s.Account.Equity); lev > 0 {
+			text, ink = mt5LeverageText(lev), t.Text
+		}
+	}
+	tip := lang.T("按现在的线和账户净值算：这一单的市值是净值的多少倍")
+	ui.Row(c.Key("mt5-line-leverage")).Shrink(0).Gap(3).AlignItems(ui.Center).Tooltip(tip).Children(func() {
+		fixedText(c, ui.Span{Text: lang.T("杠杆"), Size: 10.5, Color: t.TextMuted})
+		fixedText(c, ui.Span{Text: text, Size: 11.5, Color: ink, Weight: 600}).Width(mt5LeverageWidth)
+	})
 }
 
 // mt5LineInput takes the pointer for the two lines, before the drawings and

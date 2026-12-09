@@ -217,9 +217,19 @@ func init() {
 		"留空自动测：券商服务器时间比 UTC 快的钟点":             "Leave empty to measure it: how far the broker's server clock runs ahead of UTC",
 
 		// How the next order's size is decided, and what it is decided from.
-		"固定手数":             "Fixed lots",
-		"风控":               "Risk",
-		"手数怎么定":            "How the size is decided",
+		"固定手数":  "Fixed lots",
+		"风控":    "Risk",
+		"手数怎么定": "How the size is decided",
+		// The numbers the account panel offers: one box of numbers for the way
+		// the order is being sized, and a button for each of them.
+		"预设":                    "Sizes",
+		"%s（用空格隔开）":             "%s (separated by spaces)",
+		"%s预设":                   "%s sizes",
+		"%s的预设数字：按顺序出现成下面的按钮，点一下就用它下单": "%s numbers: they become the buttons below, in order, and one press sizes the order",
+		"把%s设成 %s":               "Set the %s to %s",
+		// The multiple the drawn order runs at, read beside its button.
+		"杠杆": "Leverage",
+		"按现在的线和账户净值算：这一单的市值是净值的多少倍": "On the lines as they stand and the account's equity: how many times the equity this order's worth is",
 		"风险占余额的百分比":        "Risk as a percent of the balance",
 		"杠杆倍数":             "Leverage multiple",
 		"倍":                "×",

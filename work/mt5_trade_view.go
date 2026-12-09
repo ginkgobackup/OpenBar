@@ -49,6 +49,12 @@ func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 	if _, ok := mt5SymbolOf(a.symbol); !ok {
 		return
 	}
+	// A bar with no terminal in it looks for one, once: what it shows until
+	// then is the pill's own "选择终端", and the finding is done after the
+	// frame rather than inside it.
+	if s.Terminal == "" {
+		a.afterBuild(a.mt5BindAuto)
+	}
 	width, _ := a.mt5BarSize()
 	compact := width < 700
 	x, y := a.mt5BarAt()
@@ -146,6 +152,7 @@ func (a *application) mt5AccountPill(c *ui.Context, t *ui.Theme, k palette, comp
 	}).Clicked() {
 		s.Open = !s.Open
 		if s.Open {
+			a.afterBuild(func() { a.mt5PresetsInit() })
 			a.afterBuild(func() { a.refreshMT5(true) })
 		}
 	}
@@ -438,9 +445,17 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 			}
 		}
 		replayDivider(c, k, false)
+		// The numbers a trader sends over and over, one press away: the lot
+		// field is in the bar, but a figure typed by hand each time is a
+		// figure that is wrong once. What is set here is kept — the panel is
+		// where choices are made, and a choice kept only until the panel
+		// closes is not one.
+		a.mt5PresetsSection(c, t, k)
+		replayDivider(c, k, false)
 		ui.Text(c, lang.T("下单前二次确认")).FontSize(12).TextColor(t.Text)
 		if paperChoice(c, t, k, "mt5-confirm-toggle", lang.T("开启二次确认"), s.Confirm, false) {
 			s.Confirm = !s.Confirm
+			a.afterBuild(func() { a.mt5SetConfirm(s.Confirm) })
 		}
 	})
 }

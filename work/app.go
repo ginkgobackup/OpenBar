@@ -462,6 +462,9 @@ func (a *application) open(sym, iv string) {
 	a.loadCompares()
 	if a.cell == a.activeCell() {
 		a.syncOrderBook()
+		// A market the terminal trades is one the bar trades: it comes up
+		// with the chart, rather than behind a button found each time.
+		a.mt5Arrive()
 	}
 	key := a.feedKey(sym, iv)
 	if a.joinFeed(key) {

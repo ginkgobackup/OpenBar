@@ -51,6 +51,16 @@ type settings struct {
 	MT5Terminal      string         `json:",omitempty"`
 	MT5TradeTerminal string         `json:",omitempty"`
 	MT5Skew          *time.Duration `json:",omitempty"`
+	// MT5Lots, MT5Levs and MT5Risks are the numbers the order panel offers, in
+	// the box of the way that sizes the order: the lots, the multiples of the
+	// equity, the shares of the balance — a line of numbers as typed.
+	// MT5SkipConfirm is the panel's 二次确认 turned off: kept as the
+	// exception it is, so that a file from before the switch still asks
+	// before sending.
+	MT5Lots        string `json:",omitempty"`
+	MT5Levs        string `json:",omitempty"`
+	MT5Risks       string `json:",omitempty"`
+	MT5SkipConfirm bool   `json:",omitempty"`
 	// Sections are the watchlist's sections in the order they show, by key
 	// (crypto, futures, us); Folded those folded away.
 	Sections []string `json:",omitempty"`

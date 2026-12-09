@@ -116,14 +116,26 @@ type mt5TradeState struct {
 	// moves as the market does rather than when a button is pressed. It is
 	// kept apart from Querying on purpose: a read nobody asked for must not
 	// disable the buy and sell buttons the way an asked-for one does.
-	followStop   context.CancelFunc
-	follow       mt5Reader
-	followTerm   string
-	followLogin  int64
-	followGen    int // bumped by every stop, so a read outliving it is dropped
-	polling      bool
+	followStop  context.CancelFunc
+	follow      mt5Reader
+	followTerm  string
+	followLogin int64
+	followGen   int // bumped by every stop, so a read outliving it is dropped
+	polling     bool
+	// followErr is why the panel's own reading last failed, "" for a read
+	// that found everything.
 	followErr    string
 	seq, applied int64 // reads are numbered, so an older one never lands last
+
+	// bindTried is whether the bar has looked for a terminal to bind since it
+	// was opened: the walk over the machine's windows is done once, not on
+	// every frame that draws a bar with no terminal in it.
+	bindTried bool
+
+	// closedOn is the market the trader shut the bar on, "" for none. Coming
+	// back to that chart does not open it again: a bar closed on purpose is
+	// not one to keep putting back, and the button is still there.
+	closedOn string
 }
 
 // mt5Pending is an order as the confirmation dialog shows it: everything the
@@ -230,13 +242,13 @@ func mt5SymbolOf(chart string) (string, bool) {
 	return code, true
 }
 
-// toggleMT5Trade shows or hides the panel. Showing it binds the first demo
-// terminal that answers and reads its account and market.
+// toggleMT5Trade shows or hides the panel.
 func (a *application) toggleMT5Trade() {
 	s := a.mt5View()
 	if s.On {
 		s.On = false
 		s.Pending = nil
+		s.closedOn = a.symbol
 		a.stopMT5Follow()
 		return
 	}
@@ -245,17 +257,61 @@ func (a *application) toggleMT5Trade() {
 		a.notify(s.Message, "")
 		return
 	}
+	a.mt5Show()
+}
+
+// mt5Show brings the bar up on the chart that is showing. What it is set to is
+// what it was last set to, not what it starts with: the switch, the sizes and
+// the terminal are the trader's choices, and opening a bar again does not
+// unmake them.
+//
+// A terminal is bound by the frame that draws the bar rather than here:
+// finding one walks the machine's windows, which is not a thing to do in the
+// middle of a symbol switch.
+func (a *application) mt5Show() {
+	s := a.mt5View()
 	s.On = true
-	if s.Terminal == "" {
-		a.mt5PickTerminal(autoMT5Terminal(a))
-	}
+	s.closedOn = ""
 	s.Kind, s.Side = mt5trade.Market, mt5trade.Buy
 	if s.Volume == "" {
-		s.Volume = "0.01"
+		s.Volume = mt5PresetText(a.mt5Lots()[0])
 	}
-	s.Confirm = true
-	a.refreshMT5(true)
-	a.startMT5Follow()
+	s.Confirm = !a.set.MT5SkipConfirm
+	s.bindTried = s.Terminal != ""
+	if s.Terminal != "" {
+		a.refreshMT5(true)
+		a.startMT5Follow()
+	}
+}
+
+// mt5Arrive brings the bar up on a chart opened on a market the terminal
+// trades. A trader who opens gold means to trade gold; making them find the
+// button for it first is a step that only exists because the bar starts shut.
+// Closing the bar leaves it closed for that chart — an arrival is a symbol,
+// not every frame.
+func (a *application) mt5Arrive() {
+	s := a.mt5View()
+	if s.On || s.closedOn == a.symbol {
+		return
+	}
+	if _, ok := mt5SymbolOf(a.symbol); !ok {
+		return
+	}
+	a.mt5Show()
+}
+
+// mt5BindAuto binds a demo terminal to a bar that has none: the one orders
+// last went to, or the first demo login. It runs once per opening, so a
+// machine with no terminal running is walked over once and not every frame.
+func (a *application) mt5BindAuto() {
+	s := a.mt5View()
+	if !s.On || s.Terminal != "" || s.bindTried {
+		return
+	}
+	s.bindTried = true
+	if title := autoMT5Terminal(a); title != "" {
+		a.mt5PickTerminal(title)
+	}
 }
 
 // autoMT5Terminal is the terminal to bind by itself: the one orders last went
