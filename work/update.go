@@ -24,7 +24,10 @@ import (
 // mygo.Updater.Enabled() is false and nothing downloads on its own. The
 // constant still points at the fork, so the "check updates" link never leads
 // to the upstream releases page where a download would replace this build.
-const releasesPage = "https://github.com/ginkgobackup/OpenBar/releases"
+const projectPage = "https://github.com/ginkgobackup/OpenBar"
+
+// releasesPage is where a build that cannot update itself sends its reader.
+const releasesPage = projectPage + "/releases"
 
 type updateStage int
 
@@ -239,7 +242,7 @@ func (a *application) aboutPage(c *ui.Context, t *ui.Theme, k palette) {
 	u := &a.upd
 	section(c, t, "OpenBar")
 	infoRow(c, t, lang.F("版本 %s", appVersion()), lang.T("照着 TradingView 做的 K 线图，行情来自 Binance、Bybit、MEXC、Yahoo，以及 Yahoo 不可用时的新浪 / Naver / Cboe 备用源。和 TradingView、Binance、Bybit、MEXC、Yahoo 都没有关系，也不构成任何投资建议"), func() {
-		ui.Link(c, "GitHub", "https://github.com/margbug01/OpenBar")
+		ui.Link(c, "GitHub", projectPage)
 	})
 	section(c, t, "更新")
 	switch {
