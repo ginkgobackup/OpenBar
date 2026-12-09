@@ -144,6 +144,32 @@ func TestMT5SearchFindsTheWholeSection(t *testing.T) {
 	}
 }
 
+// A title names the account before it names the chart: the tail is whatever
+// symbol the terminal is showing, and a binding saved from a title has to
+// survive the trader clicking another one.
+func TestMT5TitleAccountIsTheAccountNotTheChart(t *testing.T) {
+	gold := "60150934 - TradeMaxGlobal-Demo: 模拟账户 - Hedge - TradeMax Global Limited - [XAUUSD,H1]"
+	euro := "60150934 - TradeMaxGlobal-Demo: 模拟账户 - Hedge - TradeMax Global Limited - [EURUSD,M5]"
+	if MT5TitleAccount(gold) != MT5TitleAccount(euro) {
+		t.Fatalf("two charts of one account are %q and %q",
+			MT5TitleAccount(gold), MT5TitleAccount(euro))
+	}
+	if got, want := MT5TitleAccount(gold), "60150934 trademaxglobal"; got != want {
+		t.Fatalf("account %q, want %q", got, want)
+	}
+	// Another login at the same broker is another account, and another
+	// broker's window with the same shape is another one too.
+	other := "50152895 - TradeMaxGlobal-Live: 真实账户 - Hedge - TradeMax Global Limited - [XAUUSD,H1]"
+	if MT5TitleAccount(other) == MT5TitleAccount(gold) {
+		t.Fatal("another account has this account's title")
+	}
+	// A window that names no account names nobody: two of them must never be
+	// read as one, or an order goes to whichever answered.
+	if got := MT5TitleAccount("MetaTrader 5"); got != "" {
+		t.Fatalf("an unnamed window is %q, want no account at all", got)
+	}
+}
+
 func TestMT5PipeForPathIsTheTerminals(t *testing.T) {
 	// The pipes C:\MetaTrader 5 and the TMGM install answer on, as they
 	// exist on this machine: the terminal names its pipe after a hash of

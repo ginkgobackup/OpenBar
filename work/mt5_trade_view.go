@@ -489,6 +489,8 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 				a.afterBuild(func() { a.mt5PickTerminal(title, true) })
 			}
 		}
+		ui.Text(c, lang.T("下单和图表用同一个终端：选这里，图表的行情也跟着换。")).
+			FontSize(11).TextColor(t.TextMuted).MaxWidth(w-28).Padding(0, 2, 0, 0)
 		replayDivider(c, k, false)
 		ui.Text(c, lang.T("下单前二次确认")).FontSize(12).TextColor(t.Text)
 		// What it covers, since it no longer covers the chart: a trader who

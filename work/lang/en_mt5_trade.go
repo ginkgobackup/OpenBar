@@ -22,6 +22,7 @@ func init() {
 		"选择终端":            "Choose terminal",
 		"未选择终端":           "No terminal chosen",
 		"未连接":             "Not connected",
+		"下单和图表用同一个终端：选这里，图表的行情也跟着换。": "Orders and the chart use one terminal: pick one here and the chart reads it too.",
 		// The login is named, not only "Demo": two accounts on one machine
 		// look alike in every other figure, and a live one says so in the
 		// bar itself.

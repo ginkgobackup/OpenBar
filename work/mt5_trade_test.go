@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
+	"candle/market"
 	"candle/mt5trade"
 )
 
@@ -42,6 +43,11 @@ func mt5TestOpen(t *testing.T) (*application, *ui.Tester) {
 		TickSize: 0.01, TickValue: 1,
 	}
 	s.Kind, s.Side, s.Volume, s.Confirm = mt5trade.Market, mt5trade.Buy, "0.01", true
+	// This machine's terminals are not a fixture: a test that reads them
+	// passes or fails with whatever the user happens to have open, and a
+	// panel that binds one would pin the chart to their account. The panel is
+	// bound to its own terminal, as a frame that read one would be.
+	withMT5Terminals(t, []market.MT5Terminal{{Title: s.Terminal}})
 	tt.Frame()
 	tt.Frame()
 	return a, tt

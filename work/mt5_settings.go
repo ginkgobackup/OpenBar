@@ -27,11 +27,12 @@ func (a *application) mt5SettingsKept() {
 	}
 	a.mt5.SetTerminal(a.set.MT5Terminal)
 	a.mt5.SetSkew(a.set.MT5Skew)
-	for _, cl := range a.cells { // their charts, of another terminal, load again
-		if market.IsMT5(cl.symbol) {
-			a.on(cl, func() { a.open(cl.symbol, cl.interval) })
-		}
+	if a.reopenMT5 != nil {
+		a.reopenMT5() // their charts, of another terminal, load again
 	}
+	// The panel trades where the charts read: a terminal chosen here is a
+	// change of the account the bar's orders go to as well.
+	a.mt5FollowChartTerminal()
 }
 
 // mt5SettingsCancelled puts the terminal and the skew back, on 取消.

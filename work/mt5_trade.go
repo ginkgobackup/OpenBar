@@ -338,6 +338,62 @@ func mt5IsDemoTitle(title string) bool {
 	return strings.Contains(l, "demo") || strings.Contains(title, "模拟")
 }
 
+// mt5SameTerminal is whether two titles name the same terminal serving the
+// same account. The chart the window is showing is not part of that: it moves
+// with every symbol clicked in the terminal, and a binding that compared the
+// whole title stopped naming its own terminal the first time one was changed.
+//
+// A window that names no account names no terminal either: two of them would
+// otherwise be one account, and the order would go to whichever answered.
+func mt5SameTerminal(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	id := market.MT5TitleAccount(a)
+	return id != "" && id == market.MT5TitleAccount(b)
+}
+
+// mt5FindTerminal is the running terminal a title names, if it is one of the
+// running ones: by the whole title where a window has not been touched, and
+// by the account otherwise.
+func mt5FindTerminal(terms []market.MT5Terminal, title string) (market.MT5Terminal, bool) {
+	if title == "" {
+		return market.MT5Terminal{}, false
+	}
+	for _, t := range terms {
+		if t.Title == title {
+			return t, true
+		}
+	}
+	for _, t := range terms {
+		if mt5SameTerminal(t.Title, title) {
+			return t, true
+		}
+	}
+	return market.MT5Terminal{}, false
+}
+
+// mt5TerminalServing is the running terminal that says it serves acct: the
+// login in its title, and the server beside it where two terminals carry the
+// same number. "" where no window says it — a title is a caption, and a
+// caption is not always written.
+func mt5TerminalServing(terms []market.MT5Terminal, acct mt5trade.Account) string {
+	found := ""
+	server := strings.ToLower(acct.Server)
+	for _, t := range terms {
+		if acct.Login == 0 || mt5LoginOf(t.Title) != acct.Login {
+			continue
+		}
+		if server != "" && strings.Contains(strings.ToLower(t.Title), server) {
+			return t.Title
+		}
+		if found == "" {
+			found = t.Title
+		}
+	}
+	return found
+}
+
 // mt5SymbolOf is the terminal's name for the chart's market: "MT5:XAUUSD" is
 // "XAUUSD". A chart that is not an MT5 one has no MT5 order to place.
 func mt5SymbolOf(chart string) (string, bool) {
@@ -391,7 +447,10 @@ func (a *application) mt5Show() {
 		}
 	}
 	s.Confirm = !a.set.MT5SkipConfirm
-	s.bindTried = s.Terminal != ""
+	// Whether the bar trades where the charts read is settled by the frame
+	// that draws it, even where it opens already bound: the terminal may have
+	// been chosen in the settings while the bar was shut.
+	s.bindTried = false
 	if s.Terminal != "" {
 		a.refreshMT5(true)
 		a.startMT5Follow()
@@ -434,37 +493,66 @@ func (a *application) mt5Arrive() {
 	a.mt5Show()
 }
 
-// mt5BindAuto binds a demo terminal to a bar that has none: the one orders
-// last went to, or the first demo login. It runs once per opening, so a
-// machine with no terminal running is walked over once and not every frame.
+// mt5BindAuto binds a terminal to a bar that has none: the one the charts are
+// read from, or the first demo login. It runs once per opening, so a machine
+// with no terminal running is walked over once and not every frame.
+//
+// An open panel bound elsewhere follows the charts first: the terminal may
+// have been chosen in the settings while the panel was shut, and the bar
+// prices what the candles show.
 func (a *application) mt5BindAuto() {
 	s := a.mt5View()
-	if !s.On || s.Terminal != "" || s.bindTried {
+	if !s.On || s.bindTried {
 		return
 	}
 	s.bindTried = true
+	if t, ok := mt5FindTerminal(a.mt5Terminals(), a.set.MT5Terminal); ok {
+		if !mt5SameTerminal(t.Title, s.Terminal) {
+			a.mt5PickTerminal(t.Title, false)
+		}
+		return
+	}
+	// The charts name no terminal they can read: one already bound keeps it,
+	// even where it has gone away — a choice is not replaced by a bound one
+	// nobody made.
+	if s.Terminal != "" {
+		return
+	}
 	if title := autoMT5Terminal(a); title != "" {
 		// Nobody chose this one, so it is not the choice: the terminal that
 		// was picked by hand is still the one to bind when it comes back.
 		a.mt5PickTerminal(title, false)
+		// A chart on "whichever terminal answers" would read a terminal the
+		// panel does not trade with, and the two are one account only while
+		// they are one terminal: pinning it to the one just bound is what
+		// makes them the same. A chart already naming a terminal is left
+		// alone — that is a choice, and one closed for the afternoon is not
+		// one to overwrite.
+		if a.set.MT5Terminal == "" {
+			a.mt5UseTerminal(title)
+		}
 	}
 }
 
-// autoMT5Terminal is the terminal to bind by itself: the one orders last went
-// to, where it is still running and still a demo login, and the first demo
-// login otherwise. Only a demo login is ever traded.
+// autoMT5Terminal is the terminal to bind by itself: the one the charts are
+// read from, then the one orders last went to where it is still running and
+// still a demo login, and the first demo login otherwise.
 //
-// The remembered one comes first because two demo terminals on one machine
-// are two brokers' accounts: binding whichever is listed first would send an
-// order to an account the trader did not choose, and a live title among them
-// is turned away by the client rather than traded.
+// The chart's comes first because the panel trades where the candles come
+// from: a bar priced from one account and sent to another is a trade nobody
+// made. A real login is not refused here — it is bound like any other, and
+// every write to it still waits for the answer that unlocks it by name. The
+// remembered one comes next because two demo terminals on one machine are two
+// brokers' accounts: binding whichever is listed first would send an order to
+// an account the trader did not choose.
 func autoMT5Terminal(a *application) string {
 	terms := a.mt5Terminals()
+	if t, ok := mt5FindTerminal(terms, a.set.MT5Terminal); ok {
+		return t.Title
+	}
 	if want := a.set.MT5TradeTerminal; want != "" && mt5IsDemoTitle(want) {
-		for _, t := range terms {
-			if t.Title == want {
-				return want
-			}
+		if t, ok := mt5FindTerminal(terms, want); ok {
+			return t.Title
 		}
 	}
 	for _, t := range terms {
@@ -480,11 +568,63 @@ func autoMT5Terminal(a *application) string {
 // somebody made: an automatic bind must leave the preference alone, or
 // closing a terminal for the afternoon would forget it.
 func (a *application) mt5RememberTerminal(title string) {
-	if title == "" || a.set.MT5TradeTerminal == title {
+	if title == "" || mt5SameTerminal(a.set.MT5TradeTerminal, title) {
 		return
 	}
 	a.set.MT5TradeTerminal = title
 	a.save()
+}
+
+// mt5UseTerminal makes title the terminal both the charts and the panel read
+// and trade with: one binding, so that the candles on screen and the account
+// the order goes to are the same one.
+//
+// Only a change of account is acted on. A title whose tail moved is the same
+// terminal showing another symbol, and reloading every chart because the
+// trader clicked one in MetaTrader would throw away what was read for nothing.
+func (a *application) mt5UseTerminal(title string) {
+	if title == "" || a.set.MT5Terminal == title {
+		return
+	}
+	same := mt5SameTerminal(a.set.MT5Terminal, title)
+	a.set.MT5Terminal = title
+	a.save()
+	if same {
+		return
+	}
+	// The feed drops what it has: the next request opens the terminal named
+	// here, and every chart is read again from it.
+	a.mt5.SetTerminal(title)
+	if a.reopenMT5 != nil {
+		a.reopenMT5()
+	}
+}
+
+// reopenMT5Charts opens every MT5 chart again, on the terminal the feed is
+// bound to now: what was read from another account is not what this one
+// quotes, and history already on screen belongs to the terminal that is gone.
+func (a *application) reopenMT5Charts() {
+	for _, cl := range a.cells {
+		if market.IsMT5(cl.symbol) {
+			a.on(cl, func() { a.open(cl.symbol, cl.interval) })
+		}
+	}
+}
+
+// mt5FollowChartTerminal binds an open panel to the terminal the charts were
+// just pointed at: the panel trades where they read. "" is "whichever
+// terminal answers", which is no title to bind — the panel keeps the one it
+// has.
+func (a *application) mt5FollowChartTerminal() {
+	s := a.mt5View()
+	if !s.On {
+		return
+	}
+	t, ok := mt5FindTerminal(a.mt5Terminals(), a.set.MT5Terminal)
+	if !ok || mt5SameTerminal(t.Title, s.Terminal) {
+		return
+	}
+	a.mt5PickTerminal(t.Title, false)
 }
 
 // mt5PickTerminal binds the panel to another terminal. Its login comes from
@@ -493,7 +633,9 @@ func (a *application) mt5RememberTerminal(title string) {
 //
 // byHand is whether somebody picked this one. Only then is it remembered: an
 // automatic bind that wrote the preference would forget a choice made by hand
-// the first afternoon the chosen terminal was closed.
+// the first afternoon the chosen terminal was closed. Picking one by hand is
+// also picking the terminal the charts read from: they are one binding, so
+// that the bar cannot price an order from an account it is not sending to.
 //
 // This is the only way the terminal changes, which is why what was read for
 // the last one and the order waiting on a confirmation are dropped here: an
@@ -509,6 +651,7 @@ func (a *application) mt5PickTerminal(title string, byHand bool) {
 	s.Open = false
 	if byHand {
 		a.mt5RememberTerminal(title)
+		a.mt5UseTerminal(title)
 	}
 	a.stopMT5Follow()
 	if title != "" {
@@ -558,7 +701,9 @@ func (a *application) refreshMT5(sync bool) {
 
 		rd := readMT5(ctx, c, symbolCopy)
 		a.post(func() {
-			a.mt5ApplyRead(term, 0, seq, false, rd)
+			if a.mt5ApplyRead(term, 0, seq, false, rd) {
+				a.mt5Relinked()
+			}
 			a.mt5ReduceTick()
 		})
 		_ = sync

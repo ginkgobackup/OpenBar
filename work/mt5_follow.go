@@ -63,7 +63,12 @@ func readMT5(ctx context.Context, r mt5Reader, symbol string) mt5Read {
 // mt5ApplyRead lands a read of the terminal. quiet is the follow's own read:
 // it reports through followErr and leaves Message alone, since Message is
 // what the trader last did and a read nobody asked for must not wipe it.
-func (a *application) mt5ApplyRead(term string, gen int, seq int64, quiet bool, rd mt5Read) {
+//
+// It answers whether the binding moved: the account read is the truth, and a
+// title saved from an earlier run is only what the window said then. The
+// caller is what acts on it, since stopping and starting the follow takes the
+// lock this holds.
+func (a *application) mt5ApplyRead(term string, gen int, seq int64, quiet bool, rd mt5Read) (relinked bool) {
 	mt5.mu.Lock()
 	defer mt5.mu.Unlock()
 	s := &mt5.view
@@ -90,6 +95,11 @@ func (a *application) mt5ApplyRead(term string, gen int, seq int64, quiet bool, 
 		return
 	}
 	s.Account = rd.Account
+	// The terminal is what the account is, whatever the binding said when it
+	// was written: a login is switched in the terminal's own menu, and the
+	// window — the login in its title, the login the panel was bound to —
+	// carries the old one until something reads the account.
+	relinked = a.mt5Relink(s, rd.Account)
 	if rd.SpecErr != nil {
 		mt5ReadFailed(s, quiet, rd.SpecErr)
 		return
@@ -130,6 +140,7 @@ func (a *application) mt5ApplyRead(term string, gen int, seq int64, quiet bool, 
 		return
 	}
 	s.Message, s.readErr = why, why
+	return
 }
 
 // mt5ReadFailed says why a read got nothing at all, where the reader will
@@ -141,6 +152,39 @@ func mt5ReadFailed(s *mt5TradeState, quiet bool, err error) {
 		return
 	}
 	s.Message, s.readErr = mt5ErrorText(err), mt5ErrorText(err)
+}
+
+// mt5Relink makes the binding say what the terminal actually serves. A
+// terminal is logged out of one account and into another between two reads,
+// and this panel's idea of which account it is bound to came from a window
+// title — a caption written when the window first showed itself. Left alone,
+// every order is refused by the client ("not the account this was made for"),
+// which is right and useless: the panel would keep naming an account no
+// terminal is logged into.
+//
+// So the account read is the truth. The login in the title is replaced by the
+// login the terminal serves, and where a running window says it serves that
+// login, the binding is moved onto it.
+func (a *application) mt5Relink(s *mt5TradeState, acct mt5trade.Account) bool {
+	if acct.Login == 0 || acct.Login == s.Login {
+		return false
+	}
+	s.Login = acct.Login
+	if title := mt5TerminalServing(a.mt5Terminals(), acct); title != "" && !mt5SameTerminal(title, s.Terminal) {
+		s.Terminal = title
+	}
+	return true
+}
+
+// mt5Relinked is what a binding that moved has to do besides move: the charts
+// read what the panel trades with, and the follow reads the terminal it is
+// bound to now.
+func (a *application) mt5Relinked() {
+	s := a.mt5View()
+	title := s.Terminal
+	a.mt5UseTerminal(title)
+	a.startMT5Follow()
+	a.repaint()
 }
 
 // startMT5Follow makes the panel read the terminal by itself, for as long as
@@ -233,7 +277,9 @@ func (a *application) mt5FollowRead(ctx context.Context, r mt5Reader, symbol, te
 	defer cancel()
 	rd := readMT5(rctx, r, symbol)
 	a.post(func() {
-		a.mt5ApplyRead(term, gen, seq, true, rd)
+		if a.mt5ApplyRead(term, gen, seq, true, rd) {
+			a.mt5Relinked()
+		}
 		a.mt5ReduceTick()
 	})
 }

@@ -45,9 +45,11 @@ type settings struct {
 	TqUser, TqPass string `json:",omitempty"`
 	// MT5Terminal is which MetaTrader 5 terminal this machine's MT5 markets
 	// come from, by its window's title, "" for the one there is;
-	// MT5TradeTerminal which one the order panel trades with, "" for the
-	// first demo one; MT5Skew how far its server clock runs ahead of UTC,
-	// nil to measure it. Why they are kept apart is told where they are used.
+	// MT5TradeTerminal the last one the order panel was bound to by hand,
+	// which a run with no terminal chosen falls back on (the panel trades
+	// with MT5Terminal when it names a running terminal, since the bar prices
+	// what the chart shows); MT5Skew how far its server clock runs ahead of
+	// UTC, nil to measure it.
 	MT5Terminal      string         `json:",omitempty"`
 	MT5TradeTerminal string         `json:",omitempty"`
 	MT5Skew          *time.Duration `json:",omitempty"`

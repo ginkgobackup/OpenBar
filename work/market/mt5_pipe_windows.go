@@ -119,21 +119,7 @@ func mt5Pipe(title string) string {
 	return ""
 }
 
-// mt5TitleWords are the words of a terminal's title worth matching: its
-// account and its server, not the parts every terminal's title shares.
-func mt5TitleWords(title string) []string {
-	var out []string
-	for _, w := range strings.FieldsFunc(title, func(r rune) bool {
-		return r < '0' || r > '9' && r < 'A' || r > 'Z' && r < 'a' || r > 'z'
-	}) {
-		switch strings.ToLower(w) {
-		case "metatrader", "terminal", "hedge", "netting", "limited", "ltd", "simulation", "demo", "live":
-			return out // from the account on, before the [symbol,interval]
-		}
-		out = append(out, strings.ToLower(w))
-	}
-	return out
-}
+// mt5TitleWords is in mt5.go: it reads a title, which is not a Windows thing.
 
 // The window walk is a Windows callback, and Go's callbacks come from a table
 // of trampolines a process never gets back: every new function value handed

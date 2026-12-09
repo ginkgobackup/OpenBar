@@ -7,8 +7,9 @@ import (
 )
 
 // Three terminals as a machine with two brokers' demo accounts and a live one
-// has. The panel trades only a demo login, so the live one is here to prove
-// it is never bound by itself.
+// has. Nothing is chosen on the chart, so the live one is here to prove a
+// real account is not bound by itself: a chart that names it binds it, and
+// every write to it still waits for the answer that unlocks it.
 func mt5TestTerminals() []market.MT5Terminal {
 	return []market.MT5Terminal{
 		{Title: "11111111 - BrokerA-Demo: 模拟账户 - Hedge - Broker A - [XAUUSD,M5]"},
@@ -56,9 +57,10 @@ func TestMT5PanelFallsBackWhenTheChosenTerminalIsGone(t *testing.T) {
 	}
 }
 
-// A live terminal is never bound by itself, even where it is the one that was
-// chosen: the client would refuse its orders, and a panel that appears bound
-// to an account it cannot trade is worse than one bound to another.
+// A live terminal is never bound by itself where the charts name none, even
+// when it is the one that was chosen: the client would refuse its orders
+// until somebody unlocked it, and a panel that appears bound to an account it
+// cannot trade is worse than one bound to another.
 func TestMT5PanelNeverBindsALiveAccountByItself(t *testing.T) {
 	a := testApp()
 	withMT5Terminals(t, mt5TestTerminals())

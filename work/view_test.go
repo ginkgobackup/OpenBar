@@ -58,6 +58,10 @@ func testAppFrom(set settings) *application {
 	a.usFetch = func(context.Context) ([]byte, error) { return nil, errors.New("offline test") }
 	a.spawn = func(func()) {}
 	a.set.DrawTools = true // the tests draw from the column, which starts folded away
+	// A chart reopened here would drop the bars the test drew and start a
+	// feed this machine has no terminal for. The charts following a terminal
+	// change are counted where they are tested.
+	a.reopenMT5 = func() {}
 	a.open("BTCUSDT", "1h")
 	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(600, 3_600_000), true, live
 	for i, s := range a.set.Watch {

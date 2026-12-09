@@ -31,6 +31,35 @@ const MT5Unsupported = !mt5Supported
 // is named from.
 type MT5Terminal struct{ Title, Path string }
 
+// MT5TitleAccount is what a title says about the account in the window,
+// without the chart it happens to be showing: "60150934 -
+// TradeMaxGlobal-Demo: 模拟账户 - Hedge - TradeMax Global Limited -
+// [BTCUSD,H1]" is "60150934 trademaxglobal".
+//
+// The tail of a title is the symbol and interval clicked in the terminal, so
+// two titles of one account differ from each other all day long. A binding
+// saved as a whole title and compared as one stopped matching its own
+// terminal the first time a chart in it was changed.
+func MT5TitleAccount(title string) string {
+	return strings.Join(mt5TitleWords(title), " ")
+}
+
+// mt5TitleWords are the words of a terminal's title worth matching: its
+// account and its server, not the parts every terminal's title shares.
+func mt5TitleWords(title string) []string {
+	var out []string
+	for _, w := range strings.FieldsFunc(title, func(r rune) bool {
+		return r < '0' || r > '9' && r < 'A' || r > 'Z' && r < 'a' || r > 'z'
+	}) {
+		switch strings.ToLower(w) {
+		case "metatrader", "terminal", "hedge", "netting", "limited", "ltd", "simulation", "demo", "live":
+			return out // from the account on, before the [symbol,interval]
+		}
+		out = append(out, strings.ToLower(w))
+	}
+	return out
+}
+
 // ErrMT5NoMarket is that the terminal's broker does not list a market.
 var ErrMT5NoMarket = errors.New("这台 MT5 终端的券商没有这个品种")
 

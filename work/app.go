@@ -48,10 +48,15 @@ type application struct {
 	east  market.Eastmoney // the search by Chinese names
 	tq    *market.TqSdk    // China's futures, with a 快期 account
 	mt5   *market.MT5      // a MetaTrader 5 terminal on this machine, Windows only
-	post  func(func())     // runs fn on the main thread
-	spawn func(func())     // starts background work; the tests drop it
-	file  string
-	set   settings
+	// reopenMT5 opens every MT5 chart again, on the terminal the feed is
+	// bound to now: what was read from the last account is not what this one
+	// quotes. It is a field rather than a call because a test that opens a
+	// chart loses the bars it drew and starts a feed there is no terminal for.
+	reopenMT5 func()
+	post      func(func()) // runs fn on the main thread
+	spawn     func(func()) // starts background work; the tests drop it
+	file      string
+	set       settings
 	// saveErr is why the settings last failed to save, "" once they do;
 	// while it is not, the chart says so and saving is tried again.
 	saveErr   string
@@ -335,6 +340,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		return market.Exchanges[0].Perp(a.bin.HTTP).Tickers(ctx)
 	}
 	a.othersFetch = func(ctx context.Context) ([]market.Ticker, error) { return fetchOtherTickers(ctx, a.bin.HTTP) }
+	a.reopenMT5 = a.reopenMT5Charts
 	a.tradesOf = func(sym string) (tradeFeed, bool) {
 		tf, ok := a.feedOf(sym).(tradeFeed)
 		return tf, ok
