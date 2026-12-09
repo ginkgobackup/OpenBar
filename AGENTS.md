@@ -25,6 +25,11 @@ cd work && go test ./...
 # Targeted package test (<0.5s)
 cd work && go test -count=1 ./pine ./lang ./signalbot
 
+# Rebuild the local Windows binary. The -H windowsgui flag is not optional:
+# without it the exe is a console program and a black terminal window opens
+# beside the app on every launch.
+cd work && go build -trimpath -ldflags="-H windowsgui -s -w" -o ../outputs/OpenBar.exe .
+
 # Race detector check
 cd work && go test -race ./pine ./lang ./market ./signalbot
 
