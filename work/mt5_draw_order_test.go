@@ -304,6 +304,38 @@ func TestMT5DrawnStopStaysWhereItWasStood(t *testing.T) {
 	}
 }
 
+// A short's stop is carried a spread above the line, since the ask is what
+// reaches it, so the price the terminal will hold is not the price drawn. The
+// tag says both: the line the trader put down, and the price the terminal is
+// given — the question is asked at the line, and the answer should be there.
+func TestMT5ShortStopTagNamesThePriceTheTerminalHolds(t *testing.T) {
+	a, tt := mt5TestLine(t)
+	s := a.mt5View()
+	tt.Frame()
+	tt.Frame()
+	// The quote has to be where the chart is showing, or the lines stand off
+	// the pane and the tag has no line to sit on.
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	s.Line = &mt5LineOrder{SL: mid + 5, TP: mid - 5, Symbol: "XAUUSD"}
+	tt.Frame()
+	tt.Frame()
+	held := mt5LinePrice(s.Spec, mid+5+mt5LineSpread(s.Spec))
+	want := lang.F("终端 %s", mt5PriceText(held, s.Spec.Digits))
+	if !tt.HasText(want) {
+		t.Fatalf("the stop's tag does not say the price the terminal holds (%q): %v", want, tt.Texts())
+	}
+	shot(t, tt, "mt5-short-stop-tag")
+	// A long's stop is the line itself: nothing was carried, and the tag says
+	// nothing beyond it.
+	s.Line = &mt5LineOrder{SL: mid - 5, TP: mid + 5, Symbol: "XAUUSD"}
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText(want) {
+		t.Fatalf("a long's tag names a price the terminal does not hold: %v", tt.Texts())
+	}
+}
+
 // The target is carried by a press and follows the pointer with no button
 // held, until the next press puts it down: a trader lets go of the mouse and
 // reads the numbers while the line moves. A target switched off is not there

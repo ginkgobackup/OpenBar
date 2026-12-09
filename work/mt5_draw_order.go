@@ -649,10 +649,11 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 		used = append(used, y)
 		return y
 	}
-	// A tag says what its line is worth, and a note after it says something
+	// A tag says what its line is worth, and the notes after it say something
 	// about the line itself rather than the trade: a stop that no press will
-	// take says so, in the muted ink of a state and not the line's own color.
-	tag := func(key string, y float32, col ui.Color, tip, note string, texts ...string) {
+	// take says so, and a short's says the price the terminal will hold, both
+	// in the muted ink of a state and not the line's own color.
+	tag := func(key string, y float32, col ui.Color, tip string, notes []string, texts ...string) {
 		// The tags sit on the lines they name, so they let the pointer
 		// through: a press on a tag is a press on the line under it, which
 		// is how the target is taken.
@@ -669,18 +670,30 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 				}
 				fixedText(c, ui.Span{Text: text, Size: 11, Weight: 400, Color: ink, Features: "tnum"})
 			}
-			if note != "" {
+			for _, note := range notes {
+				if note == "" {
+					continue
+				}
 				fixedText(c, ui.Span{Text: note, Size: 10.5, Weight: 400, Color: t.TextMuted})
 			}
 		})
 	}
-	slNote := ""
-	if !s.Line.Placing {
-		slNote = lang.T("已固定")
+	slNotes := []string{}
+	slTip := lang.T("止损线：落定后固定，要改请取消画线重画；在现价下方是买多，在上方是卖空")
+	// A short's stop is carried a spread above the line, since the ask is what
+	// reaches it; the price the terminal will hold is therefore not the price
+	// drawn, and the tag says which one it is. A long's is the line itself,
+	// so there is nothing to say.
+	if sided && side == mt5trade.Sell && err == nil && mt5LineSpread(s.Spec) > 0 {
+		slNotes = append(slNotes, lang.F("终端 %s", mt5PriceText(req.SL, s.Spec.Digits)))
+		slTip += lang.T("；空单按卖价成交，终端里的止损比这条线高一个点差")
 	}
-	tag("mt5-line-sl", s.Line.SLY, k.down, lang.T("止损线：落定后固定，要改请取消画线重画；在现价下方是买多，在上方是卖空"), slNote, slText, riskText)
+	if !s.Line.Placing {
+		slNotes = append(slNotes, lang.T("已固定"))
+	}
+	tag("mt5-line-sl", s.Line.SLY, k.down, slTip, slNotes, slText, riskText)
 	if !s.Line.NoTP {
-		tag("mt5-line-tp", s.Line.TPY, k.up, lang.T("止盈线：点一下跟随鼠标，再点一下放下；要在现价的另一侧"), "", tpText, gainText, rrText)
+		tag("mt5-line-tp", s.Line.TPY, k.up, lang.T("止盈线：点一下跟随鼠标，再点一下放下；要在现价的另一侧"), nil, tpText, gainText, rrText)
 	}
 
 	// The order itself, on the line of the price it fills at.

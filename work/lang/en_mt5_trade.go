@@ -254,10 +254,14 @@ func init() {
 		"在现价上下各画一条线并跟随鼠标，点一下图表落定：止损线在现价下方是买多，在上方是卖空；落定后止损固定、止盈还能再移动，要改止损请取消画线重画，然后按市价下单": "Puts a line either side of the price and follows the pointer until a click on the chart stands them: a stop under the price is a long, a stop over it is a short; once placed the stop is fixed and only the target can still be moved — to change the stop, cancel the lines and draw them again — then send at market",
 		"移动鼠标定位，点击图表落定": "Move the pointer to place them, click the chart to stand them",
 		"已固定": "Fixed",
-		"先在图表上点击一下，把两条线落定": "Click the chart first, to stand the two lines",
-		"%s %s 手，市价，%s":    "%s %s lots, at market, %s",
-		"止损 %s，止盈 %s":      "stop %s, target %s",
-		"止损 %s，不设止盈":       "stop %s, no target",
+		// The price the terminal will hold for a short's stop: the line plus
+		// the spread the ask reaches it by.
+		"终端 %s": "Terminal %s",
+		"；空单按卖价成交，终端里的止损比这条线高一个点差": "; a short is closed at the ask, so the stop the terminal holds sits one spread above this line",
+		"先在图表上点击一下，把两条线落定":         "Click the chart first, to stand the two lines",
+		"%s %s 手，市价，%s":            "%s %s lots, at market, %s",
+		"止损 %s，止盈 %s":              "stop %s, target %s",
+		"止损 %s，不设止盈":               "stop %s, no target",
 		"止盈开关：关掉后只发止损，不设止盈；再打开时止盈回到按盈亏比算的位置": "Target switch: off, only the stop is sent and no target is set; on again, the target comes back where the reward-to-risk ratio puts it",
 		"先点一下图表，把这条线放下": "Click the chart first, to put this line down",
 		"再点一下图表，把这条线放下": "Click the chart again to put this line down",
