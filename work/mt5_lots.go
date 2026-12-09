@@ -51,7 +51,7 @@ var mt5Presets = []mt5Preset{
 		field: func(s *mt5TradeState) *string { return &s.Volume },
 	},
 	{
-		mode: mt5ByLev, label: "杠杆", unit: "倍", def: []float64{1, 2, 5, 10, 20},
+		mode: mt5ByLev, label: "杠杆", unit: "倍", def: []float64{1, 2, 3, 5, 10},
 		seen:  func(st *settings) *[]float64 { return &st.MT5LevSizes },
 		field: func(s *mt5TradeState) *string { return &s.Leverage },
 	},

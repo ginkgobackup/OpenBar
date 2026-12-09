@@ -141,6 +141,24 @@ func TestMT5BarOpensAtTheSizeLastSent(t *testing.T) {
 	}
 }
 
+// The multiples the bar offers out of the box: three is a size a stop is often
+// put at, twenty is one nothing is, so the third replaces the fifth.
+func TestMT5LeverageOffersThreeNotTwenty(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Size, s.Leverage = mt5ByLev, "1"
+	s.Recall = true
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find(lang.F("%s %s", "3", lang.T("倍"))); !ok {
+		t.Fatalf("no 3x in the menu: %v", tt.Texts())
+	}
+	if _, ok := tt.Find(lang.F("%s %s", "20", lang.T("倍"))); ok {
+		t.Fatal("20x is still offered")
+	}
+	shot(t, tt, "mt5-lev-recall")
+}
+
 // The switch the panel keeps is kept: closing the bar and opening it again
 // leaves it where the trader put it, and so does the next run.
 func TestMT5ConfirmSwitchIsKept(t *testing.T) {
