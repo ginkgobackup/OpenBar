@@ -800,7 +800,7 @@ func (a *application) mt5ReduceApplyReads(reads []mt5LineRead) {
 		a.mt5ReduceLinesSave()
 	}
 	for _, f := range fires {
-		a.mt5ReduceFireAt(f.l, f.p, f.rd.Spec, f.rd.Account, f.rd.Term, f.rd.Login)
+		a.mt5ReduceFireAt(f.l, f.p, f.rd.Spec, f.rd.Account, f.rd.Term, f.rd.Login, f.rd.Positions)
 	}
 }
 
@@ -810,7 +810,7 @@ func (a *application) mt5ReduceApplyReads(reads []mt5LineRead) {
 // closes it is done with, and a close that only partly filled leaves a line
 // for what is left.
 func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp mt5trade.Spec,
-	acct mt5trade.Account, term string, login int64) {
+	acct mt5trade.Account, term string, login int64, positions []mt5trade.Position) {
 	s := a.mt5View()
 	if blocked := mt5ReduceWatchBlocked(acct, term); blocked != "" {
 		a.mt5ReduceRelease(l.Key, blocked)
@@ -825,11 +825,21 @@ func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp m
 		}
 		vol, full = v, all
 	}
-	if !full && acct.FIFO {
-		// The server closes the oldest position first whatever ticket is
-		// named, so a partial close of a chosen one would shut another.
-		a.mt5ReduceKill(l.Key, lang.T("这个账户按最老的持仓先平：不能指定某一笔部分平仓，只能全平"))
-		return
+	if acct.FIFO {
+		if !full {
+			// The server closes the oldest position first whatever ticket is
+			// named, so a partial close of a chosen one would shut another.
+			a.mt5ReduceKill(l.Key, lang.T("这个账户按最老的持仓先平：不能指定某一笔部分平仓，只能全平"))
+			return
+		}
+		// A full close is named by ticket too, and this account ignores the
+		// ticket: a line left on a position that is not the oldest would take
+		// out one the trader never drew it on. The read that reached this
+		// line brought the positions it can be judged against.
+		if why := mt5FifoHolds(positions, p); why != "" {
+			a.mt5ReduceKill(l.Key, why)
+			return
+		}
 	}
 	key, ticket := l.Key, p.Ticket
 	target := p

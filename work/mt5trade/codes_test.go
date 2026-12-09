@@ -63,7 +63,7 @@ func allCodes() []Code {
 		CodeWatch, CodeSpec, CodeAccount, CodePositions, CodeOrders, CodeMargin,
 		CodeProfit, CodeCheck, CodeSend, CodeBadSide, CodeBadKind, CodeBadVolume,
 		CodeBadCloseVolume, CodeLoginMismatch, CodeLiveAccount, CodeTradeDisabled,
-		CodeSellOnly, CodeCloseOnly, CodeNoQuote, CodeStopTooClose, CodeStopWrongSide,
+		CodeBuyOnly, CodeSellOnly, CodeCloseOnly, CodeNoQuote,
 	}
 }
 
@@ -98,11 +98,10 @@ func allErrors() []error {
 		Errf(CodeLoginMismatch, nil, "60150934", "TradeMaxGlobal-Demo", "50152895"),
 		Errf(CodeLiveAccount, nil, "50152895", "TradeMaxGlobal-Live"),
 		Errf(CodeTradeDisabled, nil, "XAUUSD"),
+		Errf(CodeBuyOnly, nil, "XAUUSD"),
 		Errf(CodeSellOnly, nil, "XAUUSD"),
 		Errf(CodeCloseOnly, nil, "XAUUSD"),
 		Errf(CodeNoQuote, nil, "XAUUSD"),
-		Errf(CodeStopTooClose, nil, StopLoss, "3", "10", "0.1", "XAUUSD"),
-		Errf(CodeStopWrongSide, nil, TakeProfit, "XAUUSD"),
 		&ErrRejected{Retcode: 10019, Comment: "No money"},
 		&ErrRejected{Retcode: 10004},
 	}

@@ -15,7 +15,6 @@ type mt5Reader interface {
 	Account(context.Context) (mt5trade.Account, error)
 	Spec(context.Context, string) (mt5trade.Spec, error)
 	Positions(context.Context, string) ([]mt5trade.Position, error)
-	Orders(context.Context, string) ([]mt5trade.Order, error)
 	Disconnect()
 }
 
@@ -33,11 +32,9 @@ type mt5Read struct {
 	Account      mt5trade.Account
 	Spec         mt5trade.Spec
 	Positions    []mt5trade.Position
-	Orders       []mt5trade.Order
 	AccountErr   error
 	SpecErr      error
 	PositionsErr error
-	OrdersErr    error
 }
 
 // readMT5 asks the terminal for everything the panel shows, stopping at the
@@ -53,7 +50,6 @@ func readMT5(ctx context.Context, r mt5Reader, symbol string) mt5Read {
 		return rd
 	}
 	rd.Positions, rd.PositionsErr = r.Positions(ctx, symbol)
-	rd.Orders, rd.OrdersErr = r.Orders(ctx, symbol)
 	return rd
 }
 
@@ -97,16 +93,11 @@ func (a *application) mt5ApplyRead(term string, gen int, seq int64, quiet bool, 
 	if rd.PositionsErr == nil {
 		s.Positions = rd.Positions
 	}
-	if rd.OrdersErr == nil {
-		s.Orders = rd.Orders
-	}
 	s.Updated = time.Now()
 	why := ""
 	switch {
 	case rd.PositionsErr != nil:
 		why = mt5ErrorText(rd.PositionsErr)
-	case rd.OrdersErr != nil:
-		why = mt5ErrorText(rd.OrdersErr)
 	case !rd.Account.Demo:
 		why = lang.T("终端登录的是实盘账户：本面板只做模拟账户，已拒绝交易")
 	}

@@ -34,6 +34,16 @@ const (
 	StopLim Kind = "stoplim" // a stop that leaves a limit order behind
 )
 
+// DefaultDeviation is how far a market order lets the fill run when none was
+// given: twenty points, one or two spreads on most markets.
+//
+// Zero is not "no limit". It is no tolerance at all: on an instant-execution
+// account the order comes back a requote (10004) the moment the price moves
+// between the request and the fill, which on a moving market is most of the
+// time. A slippage nobody typed should be a sane number, not the strictest
+// one there is.
+const DefaultDeviation = 20
+
 // A Request is one order as the trader typed it: the market's code as the
 // terminal names it ("XAUUSD"), not OpenBar's ("MT5:XAUUSD").
 type Request struct {
@@ -44,7 +54,7 @@ type Request struct {
 	Price     float64 // the limit or stop price; ignored by a market order
 	StopLim   float64 // the limit price behind a stop-limit
 	SL, TP    float64 // protective prices, 0 for none
-	Deviation int     // the most the fill may differ, in points; 0 for no limit
+	Deviation int     // the most the fill may differ, in points; 0 for DefaultDeviation
 	Comment   string
 	Magic     int64
 }
@@ -220,17 +230,10 @@ const (
 	CodeLoginMismatch       // Args: the login found, its server, the login wanted
 	CodeLiveAccount         // Args: the login found, its server
 	CodeTradeDisabled       // Args: symbol
+	CodeBuyOnly             // Args: symbol
 	CodeSellOnly            // Args: symbol
 	CodeCloseOnly           // Args: symbol
 	CodeNoQuote             // Args: symbol
-	CodeStopTooClose        // Args: which stop, points now, points needed, the gap, symbol
-	CodeStopWrongSide       // Args: which stop, symbol
-)
-
-// Which stop a CodeStopTooClose or CodeStopWrongSide is about.
-const (
-	StopLoss   = "sl"
-	TakeProfit = "tp"
 )
 
 // Error is a failure as data: what went wrong, the values it went wrong with,
@@ -293,11 +296,10 @@ var codeNames = map[Code]string{
 	CodeLoginMismatch:  "mt5: login mismatch",
 	CodeLiveAccount:    "mt5: live account",
 	CodeTradeDisabled:  "mt5: trading disabled",
+	CodeBuyOnly:        "mt5: buy only",
 	CodeSellOnly:       "mt5: sell only",
 	CodeCloseOnly:      "mt5: close only",
 	CodeNoQuote:        "mt5: no quote",
-	CodeStopTooClose:   "mt5: stop too close",
-	CodeStopWrongSide:  "mt5: stop on the wrong side",
 }
 
 // ErrRejected is a trade the server refused: the retcode says why, and the

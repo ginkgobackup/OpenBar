@@ -139,13 +139,14 @@ func init() {
 		"平仓手数无效：%s":                          "Invalid lot size to close: %s",
 		"终端现在登录的是账户 %s（%s），不是 %s：拒绝发单":       "The terminal is logged into account %s (%s), not %s: the order was refused",
 		"终端登录的是实盘账户 %s（%s）：只允许模拟账户，拒绝发单": "The terminal is logged into live account %s (%s): only demo accounts are traded, so the order was refused",
-		"%s 的服务器禁止交易":                      "The server forbids trading %s",
-		"%s 只允许卖出（服务器限制）":                  "%s is sell-only (the server's rule)",
-		"%s 只允许平仓（服务器限制）":                  "%s is close-only (the server's rule)",
-		"%s 没有报价：市场可能已关闭":                  "%s has no quote: the market may be closed",
-		"%s离现价 %s 点以内，本品种要求至少 %s 点（%s，%s）": "%s is within %s points of the quote; this market wants at least %s (%s, %s)",
-		"%s在 %s 的错误一侧":                     "%s is on the wrong side of %s",
-		"%s（服务器：%s）":                       "%s (server: %s)",
+		"%s 的服务器禁止交易":         "The server forbids trading %s",
+		"%s 只允许买入（服务器限制）":     "%s is buy-only (the server's rule)",
+		"账户已经换了，这张单不再发，请重新下单": "The account has changed, so this order is not sent; place it again",
+		"图表已经换了品种，这张单不再发":     "The chart is on another market now, so this order is not sent",
+		"%s 只允许卖出（服务器限制）":     "%s is sell-only (the server's rule)",
+		"%s 只允许平仓（服务器限制）":     "%s is close-only (the server's rule)",
+		"%s 没有报价：市场可能已关闭":     "%s has no quote: the market may be closed",
+		"%s（服务器：%s）":          "%s (server: %s)",
 
 		// What the trade server's retcode means, in the words the terminal
 		// itself would use.

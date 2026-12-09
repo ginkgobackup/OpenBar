@@ -43,8 +43,6 @@ func (c *Client) Check(context.Context, Request) (*CheckResult, error) {
 	return nil, ErrUnsupported
 }
 
-func (c *Client) CheckStops(Spec, Side, float64, float64, float64) error { return ErrUnsupported }
-
 func (c *Client) Close(context.Context, Position, int) (Result, error) {
 	return Result{}, ErrUnsupported
 }

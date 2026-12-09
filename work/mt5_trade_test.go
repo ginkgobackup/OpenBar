@@ -314,9 +314,6 @@ func mt5EveryError() []error {
 		mk(mt5trade.CodeSellOnly, "XAUUSD"),
 		mk(mt5trade.CodeCloseOnly, "XAUUSD"),
 		mk(mt5trade.CodeNoQuote, "XAUUSD"),
-		mk(mt5trade.CodeStopTooClose, mt5trade.StopLoss, "3", "10", "0.1", "XAUUSD"),
-		mk(mt5trade.CodeStopTooClose, mt5trade.TakeProfit, "3", "10", "0.1", "XAUUSD"),
-		mk(mt5trade.CodeStopWrongSide, mt5trade.TakeProfit, "XAUUSD"),
 		&mt5trade.ErrRejected{Retcode: 10019, Comment: "No money"},
 		&mt5trade.ErrRejected{Retcode: 10004},
 	}

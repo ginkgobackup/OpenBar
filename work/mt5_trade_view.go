@@ -423,7 +423,7 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 				})
 			})
 			if row.Clicked() {
-				a.afterBuild(func() { a.pickMT5Terminal(title) })
+				a.afterBuild(func() { a.mt5PickTerminal(title) })
 			}
 		}
 		replayDivider(c, k, false)
@@ -521,19 +521,8 @@ func indexOf(s, sub string) int {
 	return -1
 }
 
-// pickMT5Terminal binds the panel to a terminal and reads it: the login comes
-// from the title, and a live terminal's orders are refused by the client.
-func (a *application) pickMT5Terminal(title string) {
-	s := a.mt5View()
-	s.Terminal, s.Login = title, mt5LoginOf(title)
-	s.Open = false
-	s.Account, s.Spec, s.Positions, s.Orders = mt5trade.Account{}, mt5trade.Spec{}, nil, nil
-	s.Message = ""
-	a.mt5RememberTerminal(title)
-	a.stopMT5Follow()
-	a.refreshMT5(true)
-	a.startMT5Follow()
-}
+// pickMT5Terminal is gone: it did the same as mt5PickTerminal and forgot the
+// order waiting on a confirmation, and the terminal list called this one.
 
 // mt5VolumeStepText is the market's lot step, for the size field's hint.
 func mt5VolumeStepText(sp mt5trade.Spec) string {

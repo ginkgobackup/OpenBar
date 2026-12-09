@@ -15,9 +15,8 @@ type fakeMT5Reader struct {
 	acct mt5trade.Account
 	spec mt5trade.Spec
 	pos  []mt5trade.Position
-	ord  []mt5trade.Order
 
-	acctErr, specErr, posErr, ordErr error
+	acctErr, specErr, posErr error
 
 	asked  int
 	closed int
@@ -34,10 +33,6 @@ func (f *fakeMT5Reader) Spec(context.Context, string) (mt5trade.Spec, error) {
 
 func (f *fakeMT5Reader) Positions(context.Context, string) ([]mt5trade.Position, error) {
 	return f.pos, f.posErr
-}
-
-func (f *fakeMT5Reader) Orders(context.Context, string) ([]mt5trade.Order, error) {
-	return f.ord, f.ordErr
 }
 
 func (f *fakeMT5Reader) Disconnect() { f.closed++ }
@@ -307,19 +302,16 @@ func TestMT5ReadStopsAtTheFirstFailure(t *testing.T) {
 	if rd.AccountErr == nil {
 		t.Fatal("the account's failure was not reported")
 	}
-	if rd.Positions != nil || rd.Orders != nil {
+	if rd.Positions != nil {
 		t.Fatalf("the read went on past a failed account: %+v", rd)
 	}
-	// The positions and the orders are asked for side by side, so one failing
-	// does not cost the other.
+	// A positions read that fails is reported, and the panel keeps the
+	// positions it already had rather than showing nothing: that is
+	// mt5ApplyRead's rule, and this is the read's half of it.
 	r = mt5TestReader()
-	r.ord = []mt5trade.Order{{Ticket: 776215999, Symbol: "XAUUSD", Side: mt5trade.Buy, Kind: mt5trade.Limit}}
 	r.posErr = errors.New("pipe closed")
 	rd = readMT5(context.Background(), r, "XAUUSD")
-	if rd.OrdersErr != nil {
-		t.Fatal("a failed positions read cost the orders too")
-	}
-	if len(rd.Orders) != 1 || rd.Orders[0].Ticket != 776215999 {
-		t.Fatalf("the orders were not read: %+v", rd.Orders)
+	if rd.PositionsErr == nil {
+		t.Fatal("the positions' failure was not reported")
 	}
 }

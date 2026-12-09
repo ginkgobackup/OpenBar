@@ -31,7 +31,6 @@ type mt5TradeState struct {
 	Account   mt5trade.Account
 	Spec      mt5trade.Spec
 	Positions []mt5trade.Position
-	Orders    []mt5trade.Order
 
 	// What the trader is typing.
 	Side      mt5trade.Side
@@ -177,12 +176,21 @@ func (a *application) mt5Positions() []mt5trade.Position {
 	return out
 }
 
-// mt5View is the panel's state, under its lock.
+// mt5View is the panel's state. The lock is taken to read the pointer and not
+// held after it: every field behind it is written on the main thread — by the
+// frame that draws the panel, or by a post that puts a goroutine's answer back
+// on it — so a caller must already be there. What this is not is a snapshot:
+// handing the pointer to a goroutine hands it a race.
 func (a *application) mt5View() *mt5TradeState {
 	mt5.mu.Lock()
 	defer mt5.mu.Unlock()
 	return &mt5.view
 }
+
+// repaint asks for a frame. State written off the frame that drew it is not
+// on screen until the next one, and on a chart with no ticks coming that can
+// be a second away — long enough to look like a button that did nothing.
+func (a *application) repaint() { a.post(func() {}) }
 
 // mt5Client is the client for the terminal the panel is bound to. A client is
 // made per call: it holds a connection, and the calls are few, so a shared one
@@ -381,14 +389,19 @@ func (a *application) mt5RememberTerminal(title string) {
 // mt5PickTerminal binds the panel to another terminal. Its login comes from
 // the title, and the client refuses any other account: a terminal logged into
 // a live account is turned away by the client, not only by this panel.
+//
+// This is the only way the terminal changes, which is why what was read for
+// the last one and the order waiting on a confirmation are dropped here: an
+// order made for one account would otherwise be sent to the next.
 func (a *application) mt5PickTerminal(title string) {
 	s := a.mt5View()
 	s.Terminal, s.Login = title, mt5LoginOf(title)
-	s.Account, s.Positions, s.Orders, s.Spec = mt5trade.Account{}, nil, nil, mt5trade.Spec{}
-	// An order waiting on a confirmation was waiting on this terminal's
-	// account and this market's figures: sent now it would go to another book.
+	s.Account, s.Positions, s.Spec = mt5trade.Account{}, nil, mt5trade.Spec{}
 	s.Pending = nil
 	s.Message, s.readErr = "", ""
+	// The account panel was showing the account that is no longer bound.
+	s.Open = false
+	a.mt5RememberTerminal(title)
 	a.stopMT5Follow()
 	if title != "" {
 		a.refreshMT5(true)
@@ -804,6 +817,13 @@ func (a *application) confirmMT5Trade() {
 		return
 	}
 	pend := *s.Pending
+	// A dialog outlives the account and the chart it was opened on. The
+	// guards below ask whether this order may go out at all; this asks
+	// whether it is still the order the dialog is about.
+	if why := a.mt5PendingAboutThisMarket(pend); why != "" {
+		s.Pending, s.Message = nil, why
+		return
+	}
 	// The order is checked again as it stands now, not as it stood when the
 	// dialog opened: what was right for the quote of a minute ago may not be.
 	if why := a.mt5PendingStillFits(pend.Request); why != "" {
@@ -816,11 +836,34 @@ func (a *application) confirmMT5Trade() {
 	a.sendMT5(pend.Request)
 }
 
+// mt5PendingAboutThisMarket says why the order a dialog is about no longer
+// belongs to what is on screen — another account, another market — and ""
+// when it does. A dialog can stand open across a terminal change made in the
+// account panel: the order would be sent to the account that is now bound,
+// with the figures of the one it was worked out on.
+func (a *application) mt5PendingAboutThisMarket(pend mt5Pending) string {
+	s := a.mt5View()
+	// 0 is an account that had not been read when the order was made: there
+	// is nothing to compare, and the write guards below still stand.
+	if pend.Account.Login != 0 && s.Account.Login != 0 && pend.Account.Login != s.Account.Login {
+		return lang.T("账户已经换了，这张单不再发，请重新下单")
+	}
+	if symbol, ok := mt5SymbolOf(a.symbol); !ok || symbol != pend.Request.Symbol {
+		return lang.T("图表已经换了品种，这张单不再发")
+	}
+	return ""
+}
+
 // mt5PendingStillFits says why the order a dialog is about no longer holds,
 // "" when it does. A dialog can stand open for as long as the trader takes to
-// read it, and in that time the quote has moved and the equity behind a size
-// worked out from it has changed: a stop that was clear of the price when it
-// was drawn may now be too close, and a size may be off the market's step.
+// read it, so two things are asked again as they stand now: that the size is
+// still on the market's step and inside its limits, and that the stops are
+// still the right way round and far enough from the price.
+//
+// What is not asked again is the money behind it: a size worked out from the
+// balance is not recomputed, because OrderCheck is another round trip on a
+// button press. An order that cannot be margined is refused by the server
+// with a code of its own (10019), which is the same answer, later.
 func (a *application) mt5PendingStillFits(req mt5trade.Request) string {
 	s := a.mt5View()
 	if req.Volume <= 0 {
@@ -942,7 +985,7 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 	digits := s.Spec.Digits
 	s.Writing = true
 	s.Message = lang.T("正在平仓…")
-	a.post(func() {})
+	a.repaint()
 	a.spawn(func() {
 		// As in sendMT5: a panic must not be the end of the window, and
 		// Writing must come back or the panel sits on "closing…" for good.
@@ -1119,25 +1162,14 @@ func mt5ErrorText(err error) string {
 		return lang.F("终端登录的是实盘账户 %s（%s）：只允许模拟账户，拒绝发单", argAt(a, 0), argAt(a, 1))
 	case mt5trade.CodeTradeDisabled:
 		return lang.F("%s 的服务器禁止交易", argAt(a, 0))
+	case mt5trade.CodeBuyOnly:
+		return lang.F("%s 只允许买入（服务器限制）", argAt(a, 0))
 	case mt5trade.CodeSellOnly:
 		return lang.F("%s 只允许卖出（服务器限制）", argAt(a, 0))
 	case mt5trade.CodeCloseOnly:
 		return lang.F("%s 只允许平仓（服务器限制）", argAt(a, 0))
 	case mt5trade.CodeNoQuote:
 		return lang.F("%s 没有报价：市场可能已关闭", argAt(a, 0))
-	case mt5trade.CodeStopTooClose:
-		which := lang.T("止损")
-		if argAt(a, 0) == mt5trade.TakeProfit {
-			which = lang.T("止盈")
-		}
-		return lang.F("%s离现价 %s 点以内，本品种要求至少 %s 点（%s，%s）",
-			which, argAt(a, 1), argAt(a, 2), argAt(a, 3), argAt(a, 4))
-	case mt5trade.CodeStopWrongSide:
-		which := lang.T("止损")
-		if argAt(a, 0) == mt5trade.TakeProfit {
-			which = lang.T("止盈")
-		}
-		return lang.F("%s在 %s 的错误一侧", which, argAt(a, 1))
 	}
 	return err.Error()
 }

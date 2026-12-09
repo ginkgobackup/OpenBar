@@ -31,12 +31,9 @@ type Client struct {
 	// and only one of them spends money.
 	DemoOnly bool
 
-	mu     sync.Mutex
-	conn   *gomt5.Client
-	sel    map[string]bool // symbols already put in the terminal's Market Watch
-	acct   Account         // the login last read, for the check before a write
-	known  bool
-	probed bool
+	mu   sync.Mutex
+	conn *gomt5.Client
+	sel  map[string]bool // symbols already put in the terminal's Market Watch
 }
 
 // New makes a client for the terminal titled title, "" for whichever one is
@@ -110,7 +107,7 @@ func (c *Client) dial(ctx context.Context) (*gomt5.Client, error) {
 		conn.Close()
 		return c.dial(ctx)
 	}
-	c.conn, c.probed = conn, false
+	c.conn = conn
 	c.mu.Unlock()
 	return conn, nil
 }
@@ -217,9 +214,6 @@ func (c *Client) Account(ctx context.Context) (Account, error) {
 		// a demo one that says nothing about itself was turned away.
 		Demo: isDemoAccount(info.TradeMode),
 	}
-	c.mu.Lock()
-	c.acct, c.known = acct, true
-	c.mu.Unlock()
 	return acct, nil
 }
 
@@ -408,7 +402,7 @@ func build(sp Spec, r Request) (gomt5.TradeRequest, error) {
 	switch r.Kind {
 	case Market, "":
 		req.Action = gomt5.TradeActionDeal
-		req.Deviation = max(r.Deviation, 0)
+		req.Deviation = defaultDeviation(r.Deviation)
 		req.Type = gomt5.OrderTypeSell
 		if buy {
 			req.Type = gomt5.OrderTypeBuy
@@ -458,7 +452,7 @@ func (c *Client) Send(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := checkTradeable(sp); err != nil {
+	if err := checkTradeable(sp, r.Side); err != nil {
 		return Result{}, err
 	}
 	req, err := build(sp, r)
@@ -797,6 +791,16 @@ func (c *Client) submit(ctx context.Context, conn *gomt5.Client, req gomt5.Trade
 	return out, nil
 }
 
+// defaultDeviation is the slippage a market order carries: what was asked
+// for, or DefaultDeviation where nothing was. A negative number is nothing
+// asked for, not a negative slippage.
+func defaultDeviation(want int) int {
+	if want > 0 {
+		return want
+	}
+	return DefaultDeviation
+}
+
 // result is the library's answer as this package's.
 func result(res *gomt5.TradeResult) Result {
 	return Result{
@@ -807,13 +811,22 @@ func result(res *gomt5.TradeResult) Result {
 	}
 }
 
-// checkTradeable says why a market takes no order, if it does not.
-func checkTradeable(sp Spec) error {
+// checkTradeable says why a market takes no order of this side, if it does
+// not. The mode decides: 0 closed, 1 buy only, 2 sell only, 3 close only.
+// Buy-only was missing here, so a sell typed into the bar was let through and
+// came back from the server as 10017 with nothing to say what was wrong.
+func checkTradeable(sp Spec, side Side) error {
 	switch sp.TradeMode {
 	case 0:
 		return Errf(CodeTradeDisabled, nil, sp.Symbol)
+	case 1:
+		if side == Sell {
+			return Errf(CodeBuyOnly, nil, sp.Symbol)
+		}
 	case 2:
-		return Errf(CodeSellOnly, nil, sp.Symbol)
+		if side == Buy {
+			return Errf(CodeSellOnly, nil, sp.Symbol)
+		}
 	case 3:
 		return Errf(CodeCloseOnly, nil, sp.Symbol)
 	}
@@ -825,42 +838,6 @@ func checkTradeable(sp Spec) error {
 
 // ErrNoSymbol is a request that names no market.
 var ErrNoSymbol = Errf(CodeNoSymbol, nil)
-
-// CheckStops is whether a stop or target sits close enough to the quote, and
-// on the right side of it, for the server to accept it.
-func (c *Client) CheckStops(sp Spec, side Side, price, sl, tp float64) error {
-	if sp.StopsLevel <= 0 {
-		return nil
-	}
-	gap := sp.Points(sp.StopsLevel)
-	ref := price
-	if ref <= 0 {
-		ref = sp.Bid
-	}
-	switch side {
-	case Buy:
-		if sl > 0 && ref-sl < gap {
-			return stopTooClose(StopLoss, int((ref-sl)/sp.Point+0.5), sp.StopsLevel, gap, sp.Symbol)
-		}
-		if tp > 0 && tp-ref < gap {
-			return stopTooClose(TakeProfit, int((tp-ref)/sp.Point+0.5), sp.StopsLevel, gap, sp.Symbol)
-		}
-	case Sell:
-		if sl > 0 && sl-ref < gap {
-			return stopTooClose(StopLoss, int((sl-ref)/sp.Point+0.5), sp.StopsLevel, gap, sp.Symbol)
-		}
-		if tp > 0 && ref-tp < gap {
-			return stopTooClose(TakeProfit, int((ref-tp)/sp.Point+0.5), sp.StopsLevel, gap, sp.Symbol)
-		}
-	}
-	return nil
-}
-
-// stopTooClose is a stop the server would refuse for sitting inside the
-// market's own stops level.
-func stopTooClose(which string, now, need int, gap float64, symbol string) error {
-	return Errf(CodeStopTooClose, nil, which, strconv.Itoa(now), strconv.Itoa(need), trimFloat(gap), symbol)
-}
 
 // SymbolText is how a trader says a volume and price: the market's own digits.
 func SymbolText(v float64, digits int) string {

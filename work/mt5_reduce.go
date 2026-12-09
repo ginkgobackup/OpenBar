@@ -468,17 +468,35 @@ func mt5FifoBlock(s *mt5TradeState, p mt5trade.Position) string {
 	if !s.Account.FIFO {
 		return ""
 	}
+	return mt5FifoHolds(s.Positions, p)
+}
+
+// mt5FifoHolds is mt5FifoBlock over a list of positions from anywhere: the
+// panel's last read, or the one that reached a line. FIFO holds within a
+// market, so another market's positions are not in the way of this one.
+func mt5FifoHolds(positions []mt5trade.Position, p mt5trade.Position) string {
+	oldest := mt5OldestOf(positions, p.Symbol)
+	if oldest.Ticket == 0 || oldest.Ticket == p.Ticket {
+		return ""
+	}
+	return lang.F("这个账户按最老的持仓先平：只能先平 #%d", oldest.Ticket)
+}
+
+// mt5OldestOf is the position of symbol an account that closes the oldest
+// first would close: earliest opening time, and the lower ticket where two
+// were opened in the same millisecond.
+func mt5OldestOf(positions []mt5trade.Position, symbol string) mt5trade.Position {
 	var oldest mt5trade.Position
-	for _, q := range s.Positions {
+	for _, q := range positions {
+		if symbol != "" && q.Symbol != symbol {
+			continue
+		}
 		if oldest.Ticket == 0 || q.OpenTime < oldest.OpenTime ||
 			(q.OpenTime == oldest.OpenTime && q.Ticket < oldest.Ticket) {
 			oldest = q
 		}
 	}
-	if oldest.Ticket == 0 || oldest.Ticket == p.Ticket {
-		return ""
-	}
-	return lang.F("这个账户按最老的持仓先平：只能先平 #%d", oldest.Ticket)
+	return oldest
 }
 
 // mt5HalvePosition takes half of p off at market. The panel's own manual close

@@ -64,3 +64,22 @@ func TestContestIsNotDemo(t *testing.T) {
 		}
 	}
 }
+
+// A slippage nobody typed is the default, not zero. Zero is no tolerance at
+// all, and an instant-execution account answers such an order with a requote
+// the moment the price moves.
+func TestNoSlippageTypedIsNotZeroTolerance(t *testing.T) {
+	for _, c := range []struct{ asked, want int }{
+		{0, DefaultDeviation},
+		{-3, DefaultDeviation},
+		{5, 5},
+		{50, 50},
+	} {
+		if got := defaultDeviation(c.asked); got != c.want {
+			t.Errorf("deviation %d: got %d, want %d", c.asked, got, c.want)
+		}
+	}
+	if DefaultDeviation <= 0 {
+		t.Fatal("the default slippage is no slippage")
+	}
+}
