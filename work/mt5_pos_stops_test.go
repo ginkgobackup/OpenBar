@@ -667,3 +667,51 @@ func TestMT5StopButtonWaitsForTheDrawnOrder(t *testing.T) {
 		t.Fatal("the refusal says nothing")
 	}
 }
+
+// The pointer names one position, and both drawings of it say so: the stops
+// of the pill under the pointer light up, and the pill of a stop under the
+// pointer lights up along with the position's other stop. A chart with a few
+// positions otherwise shows stops nobody can attribute without reading a
+// ticket off two places at once.
+func TestMT5HoverNamesTheSamePositionOnBothHalves(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Positions = []mt5trade.Position{p, {
+		Ticket: 776215999, Symbol: "XAUUSD", Side: mt5trade.Sell, Volume: 0.10,
+		PriceOpen: p.PriceOpen, PriceNow: p.PriceNow, TP: p.SL - 1,
+	}}
+	tt.Frame()
+	tt.Frame()
+
+	// On the pill: the tags are read against it, so its two stops are the two
+	// the pointer is naming.
+	hoverPill(t, tt, a)
+	if s.HoverPill != p.Ticket {
+		t.Fatalf("the pointer on the pill named %d, want #%d", s.HoverPill, p.Ticket)
+	}
+	if got := mt5Named(s); got != p.Ticket {
+		t.Fatalf("the stops are read against %d, want the pill's own position #%d", got, p.Ticket)
+	}
+	shot(t, tt, "mt5-hover-linked")
+
+	// On one of its stops: the pill is named by the tag a frame later, since
+	// the pills are built before the tags. That frame is asked for — the
+	// pointer resting on a tag sends no other event to draw it with.
+	tag, ok := tt.Find(lang.F("%s #%d %s", lang.T("止损"), p.Ticket, mt5PriceText(p.SL, s.Spec.Digits)))
+	if !ok {
+		t.Fatalf("the stop's tag is drawn but not found: %v", tt.Texts())
+	}
+	tt.Move(tag.X+tag.W/2, tag.Y+tag.H/2)
+	tt.Frame()
+	tt.Frame()
+	if s.HoverStop != p.Ticket {
+		t.Fatalf("the pointer on the tag named %d, want #%d", s.HoverStop, p.Ticket)
+	}
+	if s.HoverPill != 0 {
+		t.Fatalf("a pill is still named with the pointer off it: %d", s.HoverPill)
+	}
+	if got := mt5Named(s); got != p.Ticket {
+		t.Fatalf("the pill is read against %d, want the tag's own position #%d", got, p.Ticket)
+	}
+	shot(t, tt, "mt5-tag-linked")
+}

@@ -229,6 +229,11 @@ func (a *application) drawMT5PosStops(p *ui.Painter, plot ui.Rect, y func(float6
 		return
 	}
 	levels := a.mt5PosStops()
+	// The position the pointer names, as the frame before this one left it —
+	// the painter runs before the frame is built, so it reads what the last
+	// build wrote. Its own lines keep their colour; another position's step
+	// back, since they are still on the chart but are not being read.
+	named := mt5Named(s)
 	above, below := 0, 0
 	for i := range levels {
 		lv := &levels[i]
@@ -240,8 +245,12 @@ func (a *application) drawMT5PosStops(p *ui.Painter, plot ui.Rect, y func(float6
 		if lv.Which == mt5StopTP {
 			col = k.up
 		}
+		carried := s.StopCarry != nil && s.StopCarry.Ticket == lv.Ticket && s.StopCarry.Which == lv.Which
+		if named != 0 && named != lv.Ticket && !carried {
+			col = col.Alpha(0.4)
+		}
 		pattern := "dashed"
-		if c := s.StopCarry; c != nil && c.Ticket == lv.Ticket && c.Which == lv.Which {
+		if carried {
 			pattern = "solid" // the line in hand is not one of the lines at rest
 		}
 		switch {
@@ -303,6 +312,13 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		return
 	}
 	s := a.mt5View()
+	// Which position the pointer names: the pill it is on, this frame, or the
+	// tag it was on when the last frame was built. Everything drawn here is
+	// read against it, so that a stop says whether it belongs to the position
+	// the pointer is on.
+	named := mt5Named(s)
+	was := s.HoverStop
+	s.HoverStop = 0
 	// A tag steps aside from a position's, so that it never prints over the
 	// buttons that shut the position.
 	used := append([]float32{}, s.TagYs...)
@@ -342,11 +358,36 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		s.StopLevels[i].Y = lv.Y
 		row := ui.Row(c.Key(lv.Key)).Absolute().Right(axisW+8).Top(lv.Y).Height(19).
 			Padding(0, 6).Gap(5).AlignItems(ui.Center).Radius(4).Background(k.field).
-			Border(1, col.Alpha(0.45)).Cursor(ui.CursorPointer).Tooltip(tip).
+			Border(1, k.line).Cursor(ui.CursorPointer).Tooltip(tip).
 			// The name says whose stop it is, and which: the tag itself has
 			// room for two letters and a price.
 			Label(lang.F("%s #%d %s", mt5StopName(lv.Which), lv.Ticket, mt5PriceText(lv.Price, s.Spec.Digits)))
 		hover := row.Hovered()
+		if hover {
+			// A pointer on it means this position is the one being read,
+			// whatever the last frame said: its pill and its other stop
+			// light with it in the frame that follows.
+			named = lv.Ticket
+			s.HoverStop = lv.Ticket
+		}
+		// Lit: this stop belongs to the position the pointer names. Dimmed:
+		// the pointer is on another one, and the chart still holds this. A
+		// line in hand is never dimmed — it is the one thing moving.
+		lit := named == lv.Ticket
+		dim := named != 0 && !lit && !carried
+		col = mt5Dim(dim, col)
+		switch {
+		case carried:
+			row.Border(1, col.Alpha(0.9))
+		case lit:
+			// The tag borrows the colour of its own line: two stops of one
+			// position then read as a pair without the ticket being read.
+			row.Background(col.Alpha(0.14)).Border(1, col.Alpha(0.95))
+		case dim:
+			row.Background(k.field.Alpha(0.55)).Border(1, col.Alpha(0.18))
+		default:
+			row.Border(1, col.Alpha(0.45))
+		}
 		if hover {
 			row.Background(k.chip)
 		}
@@ -357,12 +398,12 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		row.Children(func() {
 			ui.Icon(c, gripIcon).Size(9, 9).TextColor(col.Alpha(0.5))
 			fixedText(c, span(mt5StopShort(lv.Which), 10.5, col, 650))
-			fixedText(c, span(mt5PriceText(lv.Price, s.Spec.Digits), 11, t.Text, 400))
+			fixedText(c, span(mt5PriceText(lv.Price, s.Spec.Digits), 11, mt5Dim(dim, t.Text), 400))
 			// What the stop is worth if it is the price that closes the
 			// position: the number the line is placed for, and the one that
 			// changes while it is being dragged.
 			if est, ok := mt5ProfitAt(s.Spec, lv.Pos, lv.Price); ok {
-				fixedText(c, span(mt5SignedMoney(est, s.Account.Currency), 10.5, k.move(est), 500)).
+				fixedText(c, span(mt5SignedMoney(est, s.Account.Currency), 10.5, mt5Dim(dim, k.move(est)), 500)).
 					Tooltip(lang.T("按开仓价与每点价值估算，不含隔夜利息和手续费"))
 			}
 			if hint != "" {
@@ -385,6 +426,13 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 			target, which := lv.Pos, lv.Which
 			a.afterBuild(func() { a.mt5StopStart(target, which) })
 		}
+	}
+	// The pills were built before these, so one of them lighting from a tag
+	// takes the frame after this one: a pointer that comes to rest on a tag is
+	// a pointer that may send nothing else, and the frame it lit would never
+	// be drawn without asking for it.
+	if s.HoverStop != was {
+		c.Invalidate()
 	}
 	// The line being drawn for a stop: it says which of the two it would be at
 	// the price it stands at, since that is read from the side of the

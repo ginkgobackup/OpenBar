@@ -258,6 +258,27 @@ func mt5Protection(p mt5trade.Position) string {
 	return lang.T("未设止损和止盈")
 }
 
+// mt5Named is the position the pointer names, 0 for none: the pill it is on,
+// or the tag whose stop it is on. A pill and its stops are two drawings of
+// one position, and a chart with several of them says nothing about which
+// stops are whose unless both are read off the same figure.
+func mt5Named(s *mt5TradeState) int64 {
+	if s.HoverPill != 0 {
+		return s.HoverPill
+	}
+	return s.HoverStop
+}
+
+// mt5Dim is a colour as it is drawn while the pointer names another position:
+// faded, not hidden. What is not being read still has to be seen, or the
+// chart would have to be rebuilt to find it again.
+func mt5Dim(dim bool, c ui.Color) ui.Color {
+	if !dim {
+		return c
+	}
+	return c.Alpha(0.35)
+}
+
 // mt5PillRail is the last block of a position's pill: one tick for each of its
 // protective prices, in the colour that price's own line is drawn in when the
 // server holds it, and greyed out when it does not. Two amber ticks are a
@@ -266,7 +287,7 @@ func mt5Protection(p mt5trade.Position) string {
 //
 // The tick is also the press that draws a line, since both the state and the
 // remedy for it belong at the same end of the pill.
-func mt5PillRail(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position, tip string, on, off bool) ui.Element {
+func mt5PillRail(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position, tip string, on, off, dim bool) ui.Element {
 	b := ui.ButtonBase(c.Key(fmt.Sprintf("mt5-pill-line-%d", p.Ticket))).Size(20, 18).Shrink(0).
 		Center().Radius(3).Cursor(ui.CursorPointer).
 		Label(mt5Protection(p)).Tooltip(tip).Disabled(off)
@@ -292,6 +313,7 @@ func mt5PillRail(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position, tip
 	if off {
 		sl, tp = sl.Alpha(0.45), tp.Alpha(0.45)
 	}
+	sl, tp = mt5Dim(dim, sl), mt5Dim(dim, tp)
 	return b.Children(func() {
 		ui.Row(c).Size(11, 14).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Box(c).Size(4, 13).Radius(2).Shrink(0).Background(sl)
@@ -376,6 +398,24 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 		Background(k.field).Border(1, tint.Alpha(0.55)).
 		Label(lang.F("#%d %s %s", p.Ticket, tg.side, mt5Num(p.Volume)))
 	hover := row.Hovered()
+	if hover {
+		// The pointer names this position, so the stops drawn for it are
+		// what it is naming: the tags read this while they are built, in
+		// the same frame.
+		s.HoverPill = p.Ticket
+	}
+	focus := mt5Named(s)
+	lit := focus == p.Ticket
+	dim := focus != 0 && !lit
+	switch {
+	case lit:
+		// A pill lit by its own stop's tag carries the side's colour at
+		// full strength, and borrows its tint: that is what ties the two
+		// drawings together when the pointer is nowhere near this pill.
+		row.Background(tint.Alpha(0.13)).Border(1, tint)
+	case dim:
+		row.Background(k.field.Alpha(0.55)).Border(1, tint.Alpha(0.2))
+	}
 	if !hover && mt5PillArmed(s, p) {
 		// The pill is on screen while the pointer is on it: an arm that
 		// outlived the pointer would fire on a pill nobody is looking at.
@@ -391,12 +431,12 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 		// The arrow holds its width whether or not the entry is off the
 		// chart: a pill that widened every time the price crossed the pane's
 		// edge would move the buttons out from under the pointer.
-		fixedText(c, span(tg.arrow, 10, t.TextMuted, 400)).Width(8).Tooltip(tg.why).Label(tg.why)
-		fixedText(c, span(tg.side, 11.5, tint, 650))
-		fixedText(c, span(mt5Num(p.Volume), 11, t.Text, 400))
-		mt5SteadyText(c, tg.gain, gainW, 11, 600, k.move(p.Profit))
+		fixedText(c, span(tg.arrow, 10, mt5Dim(dim, t.TextMuted), 400)).Width(8).Tooltip(tg.why).Label(tg.why)
+		fixedText(c, span(tg.side, 11.5, mt5Dim(dim, tint), 650))
+		fixedText(c, span(mt5Num(p.Volume), 11, mt5Dim(dim, t.Text), 400))
+		mt5SteadyText(c, tg.gain, gainW, 11, 600, mt5Dim(dim, k.move(p.Profit)))
 		if hover || many {
-			fixedText(c, span(lang.F("#%d", p.Ticket), 10, t.TextMuted, 400))
+			fixedText(c, span(lang.F("#%d", p.Ticket), 10, mt5Dim(dim, t.TextMuted), 400))
 		}
 		// The rail is the pill's last block, so it never moves when the
 		// actions arrive on the left of it: the state of the protection is
@@ -406,7 +446,7 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 		if blocked != "" {
 			lineTip = blocked
 		}
-		if b := mt5PillRail(c, t, k, p, lineTip, mt5PillPlacing(s, p), blocked != ""); b.Clicked() {
+		if b := mt5PillRail(c, t, k, p, lineTip, mt5PillPlacing(s, p), blocked != "", dim); b.Clicked() {
 			picked := p
 			a.afterBuild(func() { a.mt5StopPlace(picked) })
 		}
@@ -423,6 +463,7 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() {
+		s.HoverPill, s.HoverStop = 0, 0
 		return
 	}
 	var tags []mt5TagText
@@ -468,6 +509,10 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 	// Where the pills were put, for the ones drawn after these: a stop's tag
 	// steps aside from a position's rather than printing over its buttons.
 	s.TagYs = s.TagYs[:0]
+	// What the pills and the stops say about which position is being read is
+	// this frame's, not the last one's: a pill that kept saying the pointer
+	// was on it after the pointer had gone would light stops nobody is on.
+	s.HoverPill = 0
 	for _, tg := range tags {
 		y := tg.lv.Y
 		// Pills step aside from one another: several positions of one market

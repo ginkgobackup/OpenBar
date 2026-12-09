@@ -78,6 +78,15 @@ type mt5TradeState struct {
 	// drawn after them can step aside rather than print over their buttons.
 	TagYs []float32
 
+	// HoverPill is the position whose pill the pointer is on, and HoverStop
+	// the one whose protective tag it is on, 0 for neither, as this frame
+	// built them. The pills are built first, so a tag lights from the pill
+	// under the pointer in the same frame; a pill reads a tag one frame
+	// behind, and that frame is asked for when the pointer lands on a tag,
+	// since a hover that changes what is drawn has to be drawn again.
+	HoverPill int64
+	HoverStop int64
+
 	// Place is the line being drawn for a stop the pointer is putting on a
 	// position, as the last frame drew it: where it stands, and which of the
 	// two it would be at that price. Zero while no line is being drawn, and
