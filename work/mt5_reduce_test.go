@@ -219,6 +219,62 @@ func TestMT5ReduceArmsBeforeItSends(t *testing.T) {
 	}
 }
 
+// The stops the server holds are in the row, each with a ✕: a trader who works
+// from this panel does not have to go back to the chart and find the tag to
+// take one away. A position carrying neither says so with a dash.
+func TestMT5ReduceRowShowsTheStopsAndClearsOne(t *testing.T) {
+	a, tt, own, manual := mt5TestReduce(t)
+	s := a.mt5View()
+	for _, want := range []string{
+		lang.T("止损"), lang.T("止盈"),
+		mt5PriceText(own.SL, s.Spec.Digits), mt5PriceText(own.TP, s.Spec.Digits),
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("the row does not show %q: %v", want, tt.Texts())
+		}
+	}
+	shot(t, tt, "mt5-reduce-stops")
+	// The ✕ beside the stop takes that one off the server, and says so.
+	b, ok := tt.Find(lang.F("关闭 #%d 的%s", own.Ticket, mt5StopName(mt5StopSL)))
+	if !ok {
+		t.Fatalf("no ✕ on the stop: %v", tt.Texts())
+	}
+	clickAt(tt, b)
+	if !s.Writing {
+		t.Fatal("the ✕ sent nothing")
+	}
+	// The manual position carries no stops, so there is nothing to press.
+	for _, which := range []int{mt5StopSL, mt5StopTP} {
+		if _, ok := tt.Find(lang.F("关闭 #%d 的%s", manual.Ticket, mt5StopName(which))); ok {
+			t.Fatalf("a %s that is not there can be pressed", mt5StopName(which))
+		}
+	}
+}
+
+// 平仓 is the whole of the position whatever the size above says, and it asks
+// twice like the other two: the first press arms, the second sends.
+func TestMT5ReduceCloseAsksTwice(t *testing.T) {
+	a, tt, own, _ := mt5TestReduce(t)
+	s := a.mt5View()
+	if !tt.HasText(lang.T("平仓")) {
+		t.Fatalf("the row offers no whole close: %v", tt.Texts())
+	}
+	a.mt5ReduceArm("close", own)
+	if s.Reduce.Armed != "close" || s.Reduce.ArmedTicket != own.Ticket {
+		t.Fatalf("the first press left %q on #%d", s.Reduce.Armed, s.Reduce.ArmedTicket)
+	}
+	if s.Writing {
+		t.Fatal("the first press closed the position")
+	}
+	a.mt5ReduceArm("close", own)
+	if !s.Writing {
+		t.Fatal("the second press sent nothing")
+	}
+	if s.Message != lang.T("正在平仓…") {
+		t.Fatalf("the panel says %q, want it to say it is closing", s.Message)
+	}
+}
+
 // A panel that had positions and has none closes itself: an empty list left
 // over the chart is a list nobody asked for.
 func TestMT5ReducePanelClosesWhenTheMarketIsFlat(t *testing.T) {

@@ -358,6 +358,8 @@ func init() {
 		"确认?":               "Sure?",
 		"立刻按上面的手数或百分比减仓；点一下确认，再点一下执行": "Close the size above at once; click to arm, click again to send",
 		"平掉这一笔，再反向开同样手数；点一下确认，再点一下执行": "Close this position and open the same size the other way; click to arm, click again to send",
+		"立刻按市价平掉整笔（只这一笔，不按上面的手数）；点一下确认，再点一下执行": "Close this position whole at market (this one only, not the size above); click to arm, click again to send",
+		"关闭 #%d 的%s": "Remove #%d's %s",
 		"按最老持仓先平的账户：只能全平":             "Oldest-first account: full closes only",
 		"服务器自己挑最老的那笔平掉，所以不能指定某一笔部分平仓": "The server picks the oldest position to close, so a chosen one cannot be partly closed",
 		"上一页": "Previous page",
