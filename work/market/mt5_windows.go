@@ -43,8 +43,9 @@ type MT5 struct {
 	list   []MT5Symbol
 	listed time.Time
 
-	fansMu sync.Mutex // the tick pollers, one per market
-	fans   map[string]*mt5Fan
+	fansMu  sync.Mutex // the tick pollers, one per market
+	fans    map[string]*mt5Fan
+	startMu sync.Mutex // one poller is started at a time
 }
 
 // mt5Fan is one market's ticks as the terminal reports them, handed to every
@@ -578,10 +579,23 @@ func (m *MT5) ticks(ctx context.Context, code string) (<-chan gomt5.Tick, time.D
 	// started on. One made for the terminal the charts have just left is
 	// thrown away and the round retried, rather than handed to a chart of
 	// the account that is now on screen.
+	if ch, skew, leave, ok := m.joinFan(m.title() + "|" + code); ok {
+		return ch, skew, leave, nil
+	}
+	// Starting one is serialised, and this is the whole reason: the terminal
+	// answers one pipe, and subscribing a market twice on it cancels the
+	// first subscription. Two charts opening at the same moment — a layout
+	// restored, or every MT5 chart reopened on an account switch — would
+	// otherwise both find no poller, both subscribe, and the second would
+	// knock the first's poller over. That is a chart flashing "reconnecting"
+	// for as long as the other is open, which is how this was found.
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
 	for tries := 0; tries < 3; tries++ {
 		who := m.title()
 		key := who + "|" + code
 		if ch, skew, leave, ok := m.joinFan(key); ok {
+			// Whoever held the lock has started it, and this joins.
 			return ch, skew, leave, nil
 		}
 		// Nobody reads this market: one connection, subscribed once. Dialing
