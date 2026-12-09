@@ -109,7 +109,7 @@ func init() {
 		"已平仓 #%d，成交价 %s":                    "Closed #%d at %s",
 		"#%d 只平掉了 %s 手，还剩 %s 手":             "#%d: only %s lots closed, %s lots still open",
 		"%s 离现价不足 %d 点，本品种要求至少这么远":          "%s is closer than %d points to the quote, which this market does not allow",
-		"终端登录的是实盘账户：本面板只做模拟账户，已拒绝交易":        "The terminal is logged into a live account: this panel trades demo accounts only, so the order was refused",
+		"终端登录的不是模拟账户：本面板只做模拟账户，已拒绝交易":        "The terminal is not logged into a demo account: this panel trades demo accounts only, so the order was refused",
 
 		// Which position a close shuts is the whole of what the trader picks:
 		// the list names each by its ticket, and the pill's ✕ asks twice.
@@ -137,7 +137,7 @@ func init() {
 		"手数 %s 无效：%s 的最小手数 %s、步长 %s、最大 %s":   "Invalid lot size %s: %s trades at least %s, in steps of %s, at most %s",
 		"平仓手数无效：%s":                          "Invalid lot size to close: %s",
 		"终端现在登录的是账户 %s（%s），不是 %s：拒绝发单":       "The terminal is logged into account %s (%s), not %s: the order was refused",
-		"终端登录的是实盘账户 %s（%s）：只允许模拟账户，拒绝发单":     "The terminal is logged into live account %s (%s): only demo accounts are traded, so the order was refused",
+		"终端登录的不是模拟账户 %s（%s）：只允许模拟账户，拒绝发单":     "The terminal is logged into %s (%s), which is not a demo account: only demo accounts are traded, so the order was refused",
 		"%s 的服务器禁止交易":                        "The server forbids trading %s",
 		"%s 只允许卖出（服务器限制）":                    "%s is sell-only (the server's rule)",
 		"%s 只允许买入（服务器限制）":                    "%s is buy-only (the server's rule)",

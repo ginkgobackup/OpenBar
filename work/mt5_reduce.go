@@ -582,6 +582,7 @@ func (a *application) closeMT5Part(p mt5trade.Position, vol float64) {
 	s := a.mt5View()
 	s.Writing = true
 	s.Message = lang.F("正在减仓 #%d %s 手…", p.Ticket, mt5Num(vol))
+	a.repaint()
 	c := a.mt5Client()
 	target := p
 	// The digits are the panel's, read where the main thread writes them.
@@ -662,6 +663,7 @@ func (a *application) mt5ReversePosition(p mt5trade.Position) {
 	}
 	s.Writing = true
 	s.Message = lang.F("正在反手 #%d…", p.Ticket)
+	a.repaint()
 	c := a.mt5Client()
 	target, open := p, req
 	digits := s.Spec.Digits

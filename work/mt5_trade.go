@@ -190,6 +190,12 @@ func (a *application) mt5View() *mt5TradeState {
 // repaint asks for a frame. State written off the frame that drew it is not
 // on screen until the next one, and on a chart with no ticks coming that can
 // be a second away — long enough to look like a button that did nothing.
+//
+// Every write sets its message and then hands the work over, and the answer
+// arrives in a post of its own, which is what asks for the frame it is seen
+// on. What the post cannot ask for is the frame before it: "正在平仓…", and
+// the buttons that go dead with it, would wait for the server's answer or the
+// next tick. That is the one frame this is for.
 func (a *application) repaint() { a.post(func() {}) }
 
 // mt5Client is the client for the terminal the panel is bound to. A client is
@@ -480,7 +486,7 @@ func (a *application) mt5WriteBlocked() string {
 	case !s.Account.Trading || !s.Account.Expert:
 		return lang.T("终端不允许交易")
 	case !s.Account.Demo:
-		return lang.T("终端登录的是实盘账户：本面板只做模拟账户，已拒绝交易")
+		return lang.T("终端登录的不是模拟账户：本面板只做模拟账户，已拒绝交易")
 	}
 	symbol, ok := mt5SymbolOf(a.symbol)
 	if !ok {
@@ -841,6 +847,7 @@ func (a *application) confirmMT5Trade() {
 	s.Pending = nil
 	s.Writing = true
 	s.Message = lang.T("正在提交订单…")
+	a.repaint()
 	a.sendMT5(pend.Request)
 }
 
@@ -1164,7 +1171,10 @@ func mt5ErrorText(err error) string {
 	case mt5trade.CodeLoginMismatch:
 		return lang.F("终端现在登录的是账户 %s（%s），不是 %s：拒绝发单", argAt(a, 0), argAt(a, 1), argAt(a, 2))
 	case mt5trade.CodeLiveAccount:
-		return lang.F("终端登录的是实盘账户 %s（%s）：只允许模拟账户，拒绝发单", argAt(a, 0), argAt(a, 1))
+		// Not "a live account": a contest one is refused by the same rule,
+		// and telling a trader their demo is a live account is the sort of
+		// mistake that gets the wrong terminal closed.
+		return lang.F("终端登录的不是模拟账户 %s（%s）：只允许模拟账户，拒绝发单", argAt(a, 0), argAt(a, 1))
 	case mt5trade.CodeTradeDisabled:
 		return lang.F("%s 的服务器禁止交易", argAt(a, 0))
 	case mt5trade.CodeBuyOnly:

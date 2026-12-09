@@ -98,7 +98,7 @@ func TestMT5ReduceWatchDecidesALineOfAMarketTheChartIsNotShowing(t *testing.T) {
 		Positions: []mt5trade.Position{p},
 	}}
 	a.mt5ReduceWatchApply(s.Reduce.watchGen, reads)
-	if s.Message != lang.T("终端登录的是实盘账户：本面板只做模拟账户，已拒绝交易") {
+	if s.Message != lang.T("终端登录的不是模拟账户：本面板只做模拟账户，已拒绝交易") {
 		t.Fatalf("the watch did not decide this line: %q", s.Message)
 	}
 	if s.Reduce.Lines[0].Fired {

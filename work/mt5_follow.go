@@ -99,7 +99,7 @@ func (a *application) mt5ApplyRead(term string, gen int, seq int64, quiet bool, 
 	case rd.PositionsErr != nil:
 		why = mt5ErrorText(rd.PositionsErr)
 	case !rd.Account.Demo:
-		why = lang.T("终端登录的是实盘账户：本面板只做模拟账户，已拒绝交易")
+		why = lang.T("终端登录的不是模拟账户：本面板只做模拟账户，已拒绝交易")
 	}
 	if quiet {
 		s.followErr = why

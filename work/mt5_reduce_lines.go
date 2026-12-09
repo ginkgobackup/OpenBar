@@ -210,16 +210,17 @@ func (a *application) mt5ReduceStartPrice(p mt5trade.Position) float64 {
 // mt5ReduceLineStart puts a line in the pointer's hand for a position: a
 // reduce line closes the panel's size when it is reached, a full-close line
 // closes the whole position.
+//
+// No write guard here. Drawing is not sending: a line is watched on this side
+// and lands with nothing going to the terminal, so a trader reading the
+// account or waiting on the last order can still draw. The guards are where
+// the writes are — the stops' own place, and the pass that sends a close.
 func (a *application) mt5ReduceLineStart(ticket int64, isStop bool) {
 	s := a.mt5View()
 	r := &s.Reduce
 	a.mt5ReduceLinesLoad()
 	if !a.mt5ChartVisible() || !a.mapReady() {
 		s.Message = lang.T("MT5 下单只能在 MetaTrader 5 的品种图上")
-		return
-	}
-	if blocked := a.mt5WriteBlocked(); blocked != "" {
-		s.Message = blocked
 		return
 	}
 	p, held := a.mt5ReducePosition(ticket)
@@ -690,6 +691,7 @@ func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp m
 	target := p
 	s.Writing = true
 	s.Message = lang.F("%s线触发：正在平掉 #%d %s 手…", mt5ReduceLineName(l), p.Ticket, mt5Num(vol))
+	a.repaint()
 	client := mt5trade.ForLogin(term, login)
 	a.spawn(func() {
 		defer func() {

@@ -782,6 +782,7 @@ func (a *application) mt5SendStops(target mt5trade.Position, sl, tp float64, okM
 	s := a.mt5View()
 	s.Writing = true
 	s.Message = lang.T("正在设置止损止盈…")
+	a.repaint()
 	client := a.mt5Client()
 	a.spawn(func() {
 		defer func() {

@@ -379,7 +379,7 @@ func mt5ReduceWatchBlocked(acct mt5trade.Account, term string) string {
 	case !acct.Trading || !acct.Expert:
 		return lang.T("终端不允许交易")
 	case !acct.Demo:
-		return lang.T("终端登录的是实盘账户：本面板只做模拟账户，已拒绝交易")
+		return lang.T("终端登录的不是模拟账户：本面板只做模拟账户，已拒绝交易")
 	}
 	return ""
 }
