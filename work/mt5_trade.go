@@ -74,10 +74,12 @@ type mt5TradeState struct {
 	StopLevels []mt5PosStop
 	StopCarry  *mt5StopCarry
 
-	// HideLines puts a position's own lines away — where it was opened, and
-	// the stops it carries — and leaves its pill, so that the candles behind
-	// them can be read. The pills are not hidden: they are how the lines come
-	// back. A line being drawn is never hidden, since a line the pointer is
+	// HideLines puts everything a position draws on the chart away — where it
+	// was opened, the stops it carries, the tags that move them, and the pill
+	// itself — so that the candles can be read without a position laid over
+	// them. Nothing is hidden from the account: the stops are still held and
+	// still checked, and the switch on the bar brings the chart back as it
+	// was. A line being drawn is never hidden, since a line the pointer is
 	// carrying has to be seen to be put down.
 	HideLines bool
 

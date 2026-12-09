@@ -475,6 +475,15 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		s.HoverPill, s.HoverStop = 0, 0
 		return
 	}
+	// Everything a position draws is put away, the pill with it: a chart the
+	// trader cleared is cleared, and what brings it back is the switch on the
+	// bar. Nothing here keeps a handle — a pill still laid out would be
+	// pressed on a chart that has nothing on it.
+	if s.HideLines {
+		s.HoverPill, s.HoverStop = 0, 0
+		s.TagYs = s.TagYs[:0]
+		return
+	}
 	var tags []mt5TagText
 	for _, lv := range s.Levels {
 		if !a.mt5TagHolds(lv) {
