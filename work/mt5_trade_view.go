@@ -282,18 +282,15 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 
 // mt5ConfirmDialog asks before an order is sent, with every field the server
 // will be told. Confirm can be switched off in the panel; it is on by default.
+// It is the bar's orders that are asked about: a position is closed from its
+// pill, which asks with its own second press.
 func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 	s := a.mt5View()
 	if s.Pending == nil {
 		return
 	}
 	p := s.Pending
-	// A close names its position by ticket: the dialog says which one, so
-	// that what is shut is read before it is shut.
 	title, sendLabel := lang.T("确认 MT5 下单"), lang.T("确认下单")
-	if p.Closing != nil {
-		title, sendLabel = lang.T("确认 MT5 平仓"), lang.T("确认平仓")
-	}
 	w := float32(340)
 	x := (a.plotW - w) / 2
 	y := max((a.plotH-300)/2, 60)
@@ -303,30 +300,6 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 		ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(t.Text)
 		ui.Text(c, lang.F("账户 %d（%s）", p.Account.Login, lang.T("MT5 模拟"))).FontSize(12).TextColor(t.TextMuted).SingleLine()
 		replayDivider(c, k, false)
-		if p.Closing != nil {
-			cl := p.Closing
-			side := lang.T("多")
-			if cl.Side == mt5trade.Sell {
-				side = lang.T("空")
-			}
-			for _, row := range []struct{ name, value string }{
-				{"持仓", lang.F("#%d", cl.Ticket)},
-				{"品种", mt5SymbolText(cl.Symbol)},
-				{"方向", lang.F("%s %s 手", side, mt5Num(cl.Volume))},
-				{"开仓价", mt5PriceText(cl.PriceOpen, p.Spec.Digits)},
-				{"现价", mt5PriceText(cl.PriceNow, p.Spec.Digits)},
-				{"盈亏", mt5SignedMoney(cl.Profit, p.Account.Currency)},
-			} {
-				ui.Row(c).FillWidth().Children(func() {
-					ui.Text(c, lang.T(row.name)).FontSize(12).TextColor(t.TextMuted).Width(60).Shrink(0).SingleLine()
-					ui.Text(c, row.value).FontSize(12.5).FontFeatures("tnum").TextColor(t.Text).Grow(1)
-				})
-			}
-			replayDivider(c, k, false)
-			a.mt5ConfirmButtons(c, t, k, "mt5-confirm", sendLabel,
-				func() { s.Pending = nil }, a.confirmMT5Trade)
-			return
-		}
 		for _, row := range []struct{ name, value string }{
 			{"品种", mt5SymbolText(p.Request.Symbol)},
 			{"方向", mt5SideText(p.Request.Side)},
@@ -451,6 +424,11 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		replayDivider(c, k, false)
 		ui.Text(c, lang.T("下单前二次确认")).FontSize(12).TextColor(t.Text)
+		// What it covers, since it no longer covers the chart: a trader who
+		// turns it off wants the bar to send at once, not a close from the
+		// pill to go out on one press.
+		ui.Text(c, lang.T("只管下单栏发出的单；持仓信息条的平仓、反手、减半各自点两次")).
+			FontSize(11).TextColor(t.TextMuted).MaxWidth(w - 28)
 		if paperChoice(c, t, k, "mt5-confirm-toggle", lang.T("开启二次确认"), s.Confirm, false) {
 			s.Confirm = !s.Confirm
 			a.afterBuild(func() { a.mt5SetConfirm(s.Confirm) })

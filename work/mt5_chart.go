@@ -228,9 +228,16 @@ func mt5PillButton(c *ui.Context, k palette, key, tip string, icon *ui.SVG, ink 
 	return b.Children(func() { ui.Icon(c, icon).Size(12, 12).TextColor(ink) })
 }
 
-// mt5PillArmed is whether one of the pill's two-step actions is armed for p.
+// mt5PillArmed is whether one of the pill's two-press actions is armed for p.
 func mt5PillArmed(s *mt5TradeState, p mt5trade.Position) bool {
-	return s.Reduce.ArmedTicket == p.Ticket && (s.Reduce.Armed == "reverse" || s.Reduce.Armed == "half")
+	if s.Reduce.ArmedTicket != p.Ticket {
+		return false
+	}
+	switch s.Reduce.Armed {
+	case "close", "reverse", "half":
+		return true
+	}
+	return false
 }
 
 // mt5PillPlacing is whether the line in the pointer's hand is being drawn for
@@ -332,24 +339,31 @@ func mt5PillRail(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position, tip
 }
 
 // mt5PillActions are the three things a position's pill offers while the
-// pointer is on it: shut it, take the other side, take half of it off. The
-// last two ask twice — a press that turns a position inside out costs more
-// than the press that opens one — and the tip says so on the second press.
+// pointer is on it: shut it, take the other side, take half of it off. All
+// three ask twice, and it is the pill that asks rather than the bar's switch:
+// the pill sits on the candles, where a press is also a press on the chart, so
+// the first press is what says it was meant, and the tip says what the second
+// one does. A position shut by a slip is not undone by another press the way
+// an order is.
 func (a *application) mt5PillActions(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position) {
 	s := a.mt5View()
 	blocked := a.mt5WriteBlocked()
 	off := blocked != ""
+	armClose := s.Reduce.Armed == "close" && s.Reduce.ArmedTicket == p.Ticket
 	armRev := s.Reduce.Armed == "reverse" && s.Reduce.ArmedTicket == p.Ticket
 	armHalf := s.Reduce.Armed == "half" && s.Reduce.ArmedTicket == p.Ticket
 
 	closeTip := lang.F("平仓 #%d", p.Ticket)
+	if armClose {
+		closeTip = lang.F("再点一次：#%d 平仓", p.Ticket)
+	}
 	if off {
 		closeTip = blocked
 	}
 	if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-close-%d", p.Ticket), closeTip,
-		clearIcon, k.down, false, off); b.Clicked() {
+		clearIcon, k.down, armClose, off); b.Clicked() {
 		picked := p
-		a.afterBuild(func() { a.reviewMT5Close(picked) })
+		a.afterBuild(func() { a.mt5ReduceArm("close", picked) })
 	}
 
 	revTip := lang.F("反手 #%d：平掉这一仓，反向开同样多", p.Ticket)

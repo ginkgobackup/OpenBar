@@ -137,8 +137,8 @@ type mt5ReduceState struct {
 	Pct       float64
 	Input     string // what is typed in the box, "" for what the mode holds
 
-	// Armed is the manual button waiting for its second press: "reduce" or
-	// "reverse", "" for none.
+	// Armed is the manual button waiting for its second press: "reduce",
+	// "reverse", "half" or "close", "" for none.
 	Armed       string
 	ArmedTicket int64
 	ArmedAt     time.Time
@@ -398,6 +398,8 @@ func (a *application) mt5ReduceArm(kind string, p mt5trade.Position) {
 	if r.Armed == kind && r.ArmedTicket == p.Ticket {
 		r.Armed, r.ArmedTicket = "", 0
 		switch kind {
+		case "close":
+			a.mt5CloseWhole(p)
 		case "reverse":
 			a.mt5ReversePosition(p)
 		case "half":
@@ -448,6 +450,23 @@ func (a *application) mt5HalvePosition(p mt5trade.Position) {
 		return
 	}
 	a.closeMT5Part(p, vol)
+}
+
+// mt5CloseWhole shuts p and nothing less: the pill's own ✕, whose second press
+// has just been read. The bar's switch is not consulted — that switch is about
+// the orders the bar sends, and the pill asks in its own way, on the chart
+// where the press was made.
+func (a *application) mt5CloseWhole(p mt5trade.Position) {
+	s := a.mt5View()
+	if blocked := a.mt5WriteBlocked(); blocked != "" {
+		s.Message = blocked
+		return
+	}
+	if p.Ticket == 0 {
+		s.Message = lang.T("没有持仓的 ticket，无法平仓")
+		return
+	}
+	a.closeMT5Position(p)
 }
 
 // mt5ReduceManual closes the panel's size of p at once: the whole position

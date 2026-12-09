@@ -89,6 +89,7 @@ func init() {
 		"确认下单":      "Send order",
 		"下单前二次确认":   "Confirm before sending",
 		"开启二次确认":    "Ask before sending",
+		"只管下单栏发出的单；持仓信息条的平仓、反手、减半各自点两次": "For the orders the bar sends; a position's close, reverse and half each ask with a second press of their own",
 		"账户 %d（%s）": "Account %d (%s)",
 		"MT5 模拟":    "Demo",
 		"MT5 实盘":    "Live",
@@ -107,11 +108,10 @@ func init() {
 		"终端登录的是实盘账户：本面板只做模拟账户，已拒绝交易": "The terminal is logged into a live account: this panel trades demo accounts only, so the order was refused",
 
 		// Which position a close shuts is the whole of what the trader picks:
-		// the list names each by its ticket, and a close is asked about too.
+		// the list names each by its ticket, and the pill's ✕ asks twice.
 		"按住面板的空白处拖动，可以把它移到别处": "Press the panel's empty space and drag to move it",
-		"确认 MT5 平仓":         "Confirm the MT5 close",
-		"确认平仓":              "Confirm close",
 		"平仓 #%d":            "Close #%d",
+		"再点一次：#%d 平仓":       "Press again: close #%d",
 		"%s %s 手":           "%s %s lots",
 		"没有持仓的 ticket，无法平仓": "No ticket on the position, so it cannot be closed",
 

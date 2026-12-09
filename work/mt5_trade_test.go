@@ -105,31 +105,39 @@ func TestMT5AccountPanelShowsNoPositions(t *testing.T) {
 	}
 }
 
-// A close is asked about as an order is: the panel's own switch says every
-// trade is confirmed, and a close used to go on a single click regardless.
-func TestMT5CloseIsAskedAbout(t *testing.T) {
-	a, tt := mt5TestOpen(t)
-	mt5TestPositions(a)
+// The pill's ✕ asks twice, as its reverse and half do, and asks by itself: the
+// bar's switch is about the orders the bar sends. With that switch on, the
+// first press of a close must still only arm — a dialog would be the bar
+// speaking for a press made on the chart.
+func TestMT5PillCloseAsksTwice(t *testing.T) {
+	a, tt, picked := mt5TestStopLines(t)
 	s := a.mt5View()
-	s.Open = true
-	tt.Frame()
-	tt.Frame()
-	picked := s.Positions[1]
-	a.reviewMT5Close(picked)
-	if s.Pending == nil || s.Pending.Closing == nil {
-		t.Fatal("a close did not open its confirmation")
+	s.Confirm = true
+	hoverPill(t, tt, a)
+	btn, ok := tt.Find(lang.F("平仓 #%d", picked.Ticket))
+	if !ok {
+		t.Fatalf("the pill offers no close: %v", tt.Texts())
 	}
-	if s.Pending.Closing.Ticket != picked.Ticket {
-		t.Fatalf("the confirmation names #%d, the trader picked #%d",
-			s.Pending.Closing.Ticket, picked.Ticket)
+	clickAt(tt, btn)
+	if s.Reduce.Armed != "close" || s.Reduce.ArmedTicket != picked.Ticket {
+		t.Fatalf("the first press left the close as %q on #%d", s.Reduce.Armed, s.Reduce.ArmedTicket)
 	}
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText(lang.T("确认 MT5 平仓")) {
-		t.Fatalf("the close's confirmation is not shown: %v", tt.Texts())
+	if s.Pending != nil {
+		t.Fatal("the close opened the bar's confirmation instead of waiting for a second press")
 	}
-	if !tt.HasText(lang.F("#%d", picked.Ticket)) {
-		t.Fatal("the confirmation does not name the position it will shut")
+	if !tt.HasText(lang.F("再点一次：#%d 平仓", picked.Ticket)) {
+		t.Fatalf("the armed close does not say what the second press does: %v", tt.Texts())
+	}
+	shot(t, tt, "mt5-close-armed")
+	// The second press sends it down the close path; a write already in
+	// flight stops it at the guard, which is enough to see where it went.
+	s.Writing = true
+	a.mt5ReduceArm("close", picked)
+	if s.Reduce.Armed != "" {
+		t.Fatal("the second press left the close armed")
+	}
+	if s.Message != lang.T("上一笔交易还没回来") {
+		t.Fatalf("the second press went to %q", s.Message)
 	}
 }
 
@@ -154,9 +162,12 @@ func TestMT5PositionsAreSortedByTicket(t *testing.T) {
 func TestMT5CloseRefusesNoTicket(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
-	a.reviewMT5Close(mt5trade.Position{Symbol: "XAUUSD", Volume: 0.01})
-	if s.Pending != nil {
+	a.mt5CloseWhole(mt5trade.Position{Symbol: "XAUUSD", Volume: 0.01})
+	if s.Writing {
 		t.Fatal("a close went ahead without a ticket")
+	}
+	if s.Message != lang.T("没有持仓的 ticket，无法平仓") {
+		t.Fatalf("a close without a ticket said %q", s.Message)
 	}
 }
 
@@ -398,8 +409,8 @@ func TestMT5Shots(t *testing.T) {
 	tt.Frame()
 	shot(t, tt, "mt5-account")
 
-	// Two positions of one market: the toolbar offers no blind close, the
-	// panel lists each by its ticket, and a close is asked about.
+	// Two positions of one market: the toolbar offers no blind close, and the
+	// panel lists each by its ticket.
 	mt5TestPositions(a)
 	tt.Frame()
 	tt.Frame()
@@ -408,10 +419,6 @@ func TestMT5Shots(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-two-account")
-	a.reviewMT5Close(s.Positions[0])
-	tt.Frame()
-	tt.Frame()
-	shot(t, tt, "mt5-close-confirm")
 
 	// The stops of a position already held: the chart's tags say what each
 	// carries, and each has the buttons that draw its own stops.

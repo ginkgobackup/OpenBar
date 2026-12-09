@@ -63,7 +63,7 @@ type mt5TradeState struct {
 	// Pending is the order waiting for its confirmation, if any: a trade
 	// that spends money is not sent on a single click by default.
 	Pending    *mt5Pending
-	Confirm    bool // ask before sending, on by default
+	Confirm    bool // ask before the bar sends, on by default; the pill asks in its own way
 	ReportOpen bool
 
 	// Levels is where each open position's line sits on the chart, as the
@@ -147,11 +147,6 @@ type mt5Pending struct {
 	Request mt5trade.Request
 	Account mt5trade.Account
 	Spec    mt5trade.Spec
-
-	// Closing is the position a close is waiting on, nil for an order. A
-	// close spends what the position holds as surely as an order spends
-	// margin, so it is asked about the same way.
-	Closing *mt5trade.Position
 
 	// Note is what the confirmation adds to the order's own rows: how what
 	// was drawn or typed became the prices the server is told. "" for an
@@ -706,7 +701,9 @@ func direction(side mt5trade.Side) float64 {
 }
 
 // reviewMT5Entry opens the confirmation for a buy or a sell. With Confirm off
-// it goes straight to send, through the same checks.
+// it goes straight to send, through the same checks. Confirm is the bar's:
+// what the bar sends is asked about, and what the pill does is asked about by
+// the pill itself (mt5ReduceArm).
 func (a *application) reviewMT5Entry(side mt5trade.Side) {
 	s := a.mt5View()
 	if !a.mt5CanWrite() {
@@ -726,27 +723,7 @@ func (a *application) reviewMT5Entry(side mt5trade.Side) {
 	}
 }
 
-// reviewMT5Close opens the confirmation for shutting p, the one position the
-// trader picked. With Confirm off it goes straight to close, through the same
-// checks. A close is a write like any other: it used to go on a single click,
-// while the panel's own switch said every trade was asked about first.
-func (a *application) reviewMT5Close(p mt5trade.Position) {
-	s := a.mt5View()
-	if !a.mt5CanWrite() {
-		return
-	}
-	if p.Ticket == 0 {
-		s.Message = lang.T("没有持仓的 ticket，无法平仓")
-		return
-	}
-	closing := p
-	s.Pending = &mt5Pending{Account: s.Account, Spec: s.Spec, Closing: &closing}
-	if !s.Confirm {
-		a.confirmMT5Trade()
-	}
-}
-
-// confirmMT5Trade sends the pending order, or shuts the pending position.
+// confirmMT5Trade sends the pending order.
 func (a *application) confirmMT5Trade() {
 	s := a.mt5View()
 	if s.Pending == nil || !a.mt5CanWrite() {
@@ -755,11 +732,6 @@ func (a *application) confirmMT5Trade() {
 	pend := *s.Pending
 	s.Pending = nil
 	s.Writing = true
-	if pend.Closing != nil {
-		s.Message = lang.T("正在平仓…")
-		a.closeMT5Position(*pend.Closing)
-		return
-	}
 	s.Message = lang.T("正在提交订单…")
 	a.sendMT5(pend.Request)
 }
