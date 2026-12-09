@@ -260,6 +260,12 @@ func init() {
 		"把%s放在这里，点一下图表放下": "Puts the %s here; click the chart to put it down",
 		"放弃这条线，什么都不发":     "Abandon this line, sending nothing",
 		"已给 #%d 设上%s %s":  "Set #%d's %s at %s",
+		// The rail at the end of a pill: which of the two protective prices
+		// the position has, said in words for whoever cannot read its colour.
+		"未设止损和止盈":  "No stop-loss and no take-profit",
+		"只设了止损":    "Stop-loss only",
+		"只设了止盈":    "Take-profit only",
+		"止损和止盈都已设": "Stop-loss and take-profit both set",
 		// A position's tag on the chart: what it says at rest, and the three
 		// things it offers while the pointer is on it.
 		"#%d %s %s，浮动 %s":     "#%d %s %s, %s floating",

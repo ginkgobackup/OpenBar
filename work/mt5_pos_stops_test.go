@@ -401,7 +401,71 @@ func TestMT5PillOffersItsActionsOnHover(t *testing.T) {
 	shot(t, tt, "mt5-pill-hover")
 }
 
-// A position with neither stop offers one mark to draw a line with, and says
+// The rail says which of the two protective prices the server holds, in the
+// pill itself: the state is read without opening anything, and a position that
+// has neither is named differently from one that has half of it — four states,
+// four names, and no state mistaken for another.
+func TestMT5PillRailNamesWhatProtectsThePosition(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	states := []struct {
+		what   string
+		sl, tp float64
+		want   string
+	}{
+		{"neither", 0, 0, lang.T("未设止损和止盈")},
+		{"a stop", p.SL, 0, lang.T("只设了止损")},
+		{"a target", 0, p.TP, lang.T("只设了止盈")},
+		{"both", p.SL, p.TP, lang.T("止损和止盈都已设")},
+	}
+	for _, st := range states {
+		pos := p
+		pos.SL, pos.TP = st.sl, st.tp
+		s.Positions = []mt5trade.Position{pos}
+		tt.Frame()
+		tt.Frame()
+		if _, ok := tt.Find(st.want); !ok {
+			t.Fatalf("a position with %s does not say %q: %v", st.what, st.want, tt.Texts())
+		}
+		for _, other := range states {
+			if other.want != st.want && tt.HasText(other.want) {
+				t.Fatalf("a position with %s also says %q", st.what, other.want)
+			}
+		}
+	}
+}
+
+// The four states as they stand on a market with several positions at once:
+// amber for neither, one tick lit for half the protection, both lit for a
+// position that cannot lose more than it agreed to.
+func TestMT5PillRailFourStates(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	mid := s.Spec.Bid
+	positions := make([]mt5trade.Position, 0, 4)
+	for i, st := range []struct{ sl, tp float64 }{
+		{0, 0}, {-2, 0}, {0, 4}, {-2, 4},
+	} {
+		q := p
+		q.Ticket = p.Ticket + int64(i)
+		q.PriceOpen = mid - 3 + float64(i)
+		q.PriceNow = q.PriceOpen
+		q.SL, q.TP = 0, 0
+		if st.sl != 0 {
+			q.SL = q.PriceOpen + st.sl
+		}
+		if st.tp != 0 {
+			q.TP = q.PriceOpen + st.tp
+		}
+		positions = append(positions, q)
+	}
+	s.Positions = positions
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-pill-rail")
+}
+
+// A position with neither stop offers one rail to draw a line with, and says
 // nothing else about it: not a handle for each stop it lacks, which is two
 // prices nobody set, and not a dot for the stops in general, which is a mark
 // on every position that has yet to be given one.
@@ -416,12 +480,12 @@ func TestMT5PillDrawsTheLineItLacks(t *testing.T) {
 	if s.Place.Price > 0 {
 		t.Fatalf("a line is drawn with nothing asked for: %+v", s.Place)
 	}
-	// The mark is on the pill at rest, so it can be reached: a handle that
+	// The rail is on the pill at rest, so it can be reached: a handle that
 	// only exists while the pointer is on something else is a handle nobody
 	// can press.
-	mark, ok := tt.Find(mt5LineMark(bare))
+	mark, ok := tt.Find(mt5Protection(bare))
 	if !ok {
-		t.Fatalf("the pill offers no mark to draw a line with: %v", tt.Texts())
+		t.Fatalf("the pill offers no rail to draw a line with: %v", tt.Texts())
 	}
 	s.Spec.StopsLevel = 0
 	tt.Press(mark.X+mark.W/2, mark.Y+mark.H/2)
@@ -483,9 +547,9 @@ func TestMT5PlacedLineIsTheSideItLandsOn(t *testing.T) {
 	s.Positions = []mt5trade.Position{short}
 	tt.Frame()
 	tt.Frame()
-	mark, ok := tt.Find(mt5LineMark(short))
+	mark, ok := tt.Find(mt5Protection(short))
 	if !ok {
-		t.Fatalf("the pill of a short offers no mark: %v", tt.Texts())
+		t.Fatalf("the pill of a short offers no rail: %v", tt.Texts())
 	}
 	tt.Press(mark.X+mark.W/2, mark.Y+mark.H/2)
 	tt.Release(mark.X+mark.W/2, mark.Y+mark.H/2)
