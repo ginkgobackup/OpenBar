@@ -199,6 +199,15 @@ func (a *application) feedKey(sym, iv string) string {
 	if market.IsEastmoney(sym) && a.set.Unadjusted {
 		key += " raw"
 	}
+	// A broker's demo terminal and its live one quote one symbol at two
+	// prices, from two servers. Keyed by the market alone, a chart opened on
+	// the live account could be handed the bars still in memory from the
+	// demo one, and would draw one account's history followed by the other's
+	// ticks — a series that never existed. The account is in the terminal's
+	// title (the chart it shows is not: that moves all day).
+	if market.IsMT5(sym) {
+		key += " " + market.MT5TitleAccount(a.set.MT5Terminal)
+	}
 	return key
 }
 

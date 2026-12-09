@@ -4,6 +4,7 @@ package market
 
 import (
 	"testing"
+	"time"
 
 	gomt5 "github.com/mukbeast4/go-mt5"
 )
@@ -108,6 +109,59 @@ func TestMT5AFanOutlivesAllButItsLastReader(t *testing.T) {
 	f.deliver(gomt5.Tick{Bid: 2402})
 	if got := <-b; got.Bid != 2402 {
 		t.Fatalf("the reader left got %v, want 2402", got.Bid)
+	}
+}
+
+// A terminal switched ends the pollers still reading the one left behind, and
+// forgets its Market Watch and its broker's list. A live chart fed a demo
+// terminal's ticks is two accounts in one picture.
+func TestMT5SwitchingTerminalEndsThePollers(t *testing.T) {
+	const demo = "60150934 - TradeMaxGlobal-Demo: 模拟账户 - Hedge - [BTCUSD,H1]"
+	const live = "50152895 - TradeMaxGlobal-Live - Hedge - [BTCUSD,H1]"
+	m := &MT5{Terminal: demo}
+	f := fanFor(m, demo+"|BTCUSD")
+	ch := make(chan gomt5.Tick, 4)
+	f.subs[ch] = struct{}{}
+	m.sel.Store("BTCUSD", true)
+	m.list, m.listed = []MT5Symbol{{Code: "BTCUSD"}}, time.Now()
+
+	m.SetTerminal(live)
+
+	if _, ok := <-ch; ok {
+		t.Fatal("a reader of the terminal left behind is still fed")
+	}
+	if len(m.fans) != 0 {
+		t.Fatalf("%d pollers survived the switch", len(m.fans))
+	}
+	if _, ok := m.sel.Load("BTCUSD"); ok {
+		t.Fatal("the other terminal's Market Watch is still believed to hold BTCUSD")
+	}
+	if m.list != nil {
+		t.Fatal("the other terminal's broker list was kept")
+	}
+}
+
+// Setting the terminal it already reads changes nothing: the pollers go on,
+// and so does what was read of it.
+func TestMT5SettingTheSameTerminalChangesNothing(t *testing.T) {
+	const demo = "60150934 - TradeMaxGlobal-Demo: 模拟账户 - Hedge - [BTCUSD,H1]"
+	m := &MT5{Terminal: demo}
+	f := fanFor(m, demo+"|BTCUSD")
+	ch := make(chan gomt5.Tick, 1)
+	f.subs[ch] = struct{}{}
+	m.sel.Store("BTCUSD", true)
+
+	m.SetTerminal(demo)
+
+	if m.fans[demo+"|BTCUSD"] != f {
+		t.Fatal("the poller was dropped by a setting that changed nothing")
+	}
+	if _, ok := m.sel.Load("BTCUSD"); !ok {
+		t.Fatal("what was read of the same terminal was forgotten")
+	}
+	f.deliver(gomt5.Tick{Bid: 1})
+	if got := <-ch; got.Bid != 1 {
+		t.Fatalf("read %v, want the tick delivered", got.Bid)
 	}
 }
 

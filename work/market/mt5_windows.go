@@ -57,10 +57,11 @@ type MT5 struct {
 // got some, so both spent the session between "live" and "reconnecting". One
 // poller per market, and a channel of its own per reader.
 type mt5Fan struct {
-	key  string
-	skew time.Duration // the server's clock, measured when it was started
-	stop context.CancelFunc
-	once sync.Once
+	key   string
+	skew  time.Duration // the server's clock, measured when it was started
+	stop  context.CancelFunc
+	ticks <-chan gomt5.Tick // the poller's own, handed to pump
+	once  sync.Once
 
 	mu    sync.Mutex
 	subs  map[chan gomt5.Tick]struct{}
@@ -132,9 +133,30 @@ func (m *MT5) SetTerminal(title string) {
 		m.Terminal, m.client, m.skew = title, nil, 0
 	}
 	m.mu.Unlock()
-	if !same {
-		m.retire(c)
+	if same {
+		return
 	}
+	m.retire(c)
+	// The tick pollers read the terminal being left, and one of them left
+	// running would go on feeding its prices to charts of the other: a demo
+	// gold quoted under a live account is two markets in one picture.
+	m.dropFans()
+	// What was learned about the terminal left behind is not true of this
+	// one either: a Market Watch is each terminal's own, and so is the list
+	// of markets its broker sells (a demo and a live account of one broker
+	// do not always carry the same symbols).
+	m.forget()
+}
+
+// forget drops what was read from the terminal being left.
+func (m *MT5) forget() {
+	m.sel.Range(func(k, _ any) bool {
+		m.sel.Delete(k)
+		return true
+	})
+	m.listMu.Lock()
+	m.list, m.listed = nil, time.Time{}
+	m.listMu.Unlock()
 }
 
 // Close drops the connection, and the terminal's pipe with it.
@@ -525,59 +547,121 @@ func (m *MT5) hourly(ctx context.Context, code string, end int64, want int64) ([
 	return out, nil
 }
 
+// title is the terminal being read, as SetTerminal last named it.
+func (m *MT5) title() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.Terminal
+}
+
+// dropFans ends every poller, the readers of each told their feed has stopped.
+// The fans are collected under the lock and released without it: ending one
+// takes the same lock to unregister it.
+func (m *MT5) dropFans() {
+	m.fansMu.Lock()
+	fans := make([]*mt5Fan, 0, len(m.fans))
+	for _, f := range m.fans {
+		fans = append(fans, f)
+	}
+	m.fansMu.Unlock()
+	for _, f := range fans {
+		m.releaseFan(f)
+	}
+}
+
 // ticks is a reader's channel of code's ticks, the poller started for it the
 // first time, and the function that gives the channel back. Every reader of a
 // market shares one poller: the terminal is asked about a market once a
 // second however many charts show it.
 func (m *MT5) ticks(ctx context.Context, code string) (<-chan gomt5.Tick, time.Duration, func(), error) {
 	// The terminal is part of the key: a poller reads the terminal it was
-	// started on, and one left joined after the charts moved to another
-	// would feed them the account that is gone.
-	key := m.Terminal + "|" + code
-	m.fansMu.Lock()
-	f := m.fans[key]
-	if f == nil {
-		c, err := m.borrow(ctx)
+	// started on. One made for the terminal the charts have just left is
+	// thrown away and the round retried, rather than handed to a chart of
+	// the account that is now on screen.
+	for tries := 0; tries < 3; tries++ {
+		who := m.title()
+		key := who + "|" + code
+		if ch, skew, leave, ok := m.joinFan(key); ok {
+			return ch, skew, leave, nil
+		}
+		// Nobody reads this market: one connection, subscribed once. Dialing
+		// it is not done under the lock — a terminal that has gone away
+		// takes seconds to fail, and a click on another account must not
+		// wait for it.
+		f, err := m.startFan(ctx, who, code)
 		if err != nil {
-			m.fansMu.Unlock()
 			return nil, 0, nil, err
 		}
-		if err := m.watch(ctx, c, code); err != nil {
-			m.giveBack()
+		m.fansMu.Lock()
+		if m.title() != who { // the charts moved to another account meanwhile
 			m.fansMu.Unlock()
-			return nil, 0, nil, err
+			m.releaseFan(f)
+			continue
 		}
-		// Not the chart's own context: one chart closed must not stop the
-		// poller under the others.
-		fctx, stop := context.WithCancel(context.Background())
-		sub, err := c.SubscribeTicks(fctx, code)
-		if err != nil {
-			stop()
-			m.giveBack()
+		if other := m.fans[key]; other != nil { // a reader got there first
 			m.fansMu.Unlock()
-			return nil, 0, nil, fmt.Errorf("mt5 %s: %w", code, err)
-		}
-		f = &mt5Fan{
-			key: key, skew: m.skewOf(c, code), stop: stop,
-			subs: map[chan gomt5.Tick]struct{}{},
+			m.releaseFan(f)
+			continue // the next round joins it
 		}
 		if m.fans == nil {
 			m.fans = map[string]*mt5Fan{}
 		}
 		m.fans[key] = f
-		go m.pump(f, sub)
+		m.fansMu.Unlock()
+		go m.pump(f, f.ticks)
+		if ch, skew, leave, ok := m.joinFan(key); ok {
+			return ch, skew, leave, nil
+		}
+		m.releaseFan(f)
+	}
+	return nil, 0, nil, fmt.Errorf("%w（%s）", ErrMT5, code)
+}
+
+// joinFan gives a reader its own channel of a market's ticks, and false where
+// no poller reads it.
+func (m *MT5) joinFan(key string) (chan gomt5.Tick, time.Duration, func(), bool) {
+	m.fansMu.Lock()
+	defer m.fansMu.Unlock()
+	f := m.fans[key]
+	if f == nil {
+		return nil, 0, nil, false
+	}
+	f.mu.Lock()
+	if f.ended { // on its way out: the caller starts a new one
+		f.mu.Unlock()
+		delete(m.fans, key)
+		return nil, 0, nil, false
 	}
 	ch := make(chan gomt5.Tick, 256)
-	f.mu.Lock()
 	f.subs[ch] = struct{}{}
-	ended := f.ended
 	f.mu.Unlock()
-	skew := f.skew
-	m.fansMu.Unlock()
-	if ended { // the poller died between the look and the join
-		return nil, 0, nil, fmt.Errorf("%w（%s）", ErrMT5, code)
+	return ch, f.skew, func() { m.leave(f, ch) }, true
+}
+
+// startFan borrows a connection to the terminal and subscribes code's ticks
+// on it. It is not registered here: the caller registers it, or lets it go.
+func (m *MT5) startFan(ctx context.Context, who, code string) (*mt5Fan, error) {
+	c, err := m.borrow(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return ch, skew, func() { m.leave(f, ch) }, nil
+	if err := m.watch(ctx, c, code); err != nil {
+		m.giveBack()
+		return nil, err
+	}
+	// Not the chart's own context: one chart closed must not stop the poller
+	// under the others.
+	fctx, stop := context.WithCancel(context.Background())
+	sub, err := c.SubscribeTicks(fctx, code)
+	if err != nil {
+		stop()
+		m.giveBack()
+		return nil, fmt.Errorf("mt5 %s: %w", code, err)
+	}
+	return &mt5Fan{
+		key: who + "|" + code, skew: m.skewOf(c, code), stop: stop, ticks: sub,
+		subs: map[chan gomt5.Tick]struct{}{},
+	}, nil
 }
 
 // pump carries the poller's ticks to the readers, and ends them all when the
