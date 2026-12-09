@@ -177,17 +177,28 @@ func (a *application) mt5PosStops() []mt5PosStop {
 	return out
 }
 
-// mt5StopRefusal says why a protective price may not be sent for p, "" when
-// it may: a stop must sit on the side its position needs and a stops level
-// away from the quote the server would act on.
-func (a *application) mt5StopRefusal(p mt5trade.Position, which int, price float64) string {
-	s := a.mt5View()
+// mt5StopSendPrices is the pair the server is given for a line drawn at price:
+// the price being moved is carried over to the server's side of the spread, and
+// the other is what the server already holds for the position.
+func mt5StopSendPrices(sp mt5trade.Spec, p mt5trade.Position, which int, price float64) (float64, float64) {
 	sl, tp := p.SL, p.TP
 	if which == mt5StopSL {
-		sl = price
+		sl = mt5ServerPrice(sp, p, price)
 	} else {
-		tp = price
+		tp = mt5ServerPrice(sp, p, price)
 	}
+	return sl, tp
+}
+
+// mt5StopRefusal says why a protective price may not be sent for p, "" when
+// it may: a stop must sit on the side its position needs and a stops level
+// away from the quote the server would act on. price is where the line stands
+// on the chart, and the chart is the bid: a short's is carried a spread higher
+// on its way to the server, and it is that price the rules are read against,
+// not the one the line was drawn at.
+func (a *application) mt5StopRefusal(p mt5trade.Position, which int, price float64) string {
+	s := a.mt5View()
+	sl, tp := mt5StopSendPrices(s.Spec, p, which, price)
 	ref := s.Spec.Bid
 	if p.Side == mt5trade.Sell {
 		ref = s.Spec.Ask
@@ -559,17 +570,19 @@ func (a *application) mt5StopCommit() {
 		s.Message = why
 		return
 	}
-	sl, tp := p.SL, p.TP
-	if c.Which == mt5StopSL {
-		sl = c.Price
-	} else {
-		tp = c.Price
+	sl, tp := mt5StopSendPrices(s.Spec, p, c.Which, c.Price)
+	// The figure the panel reports is the one the server holds, not the one
+	// the line was dropped at: a short's stop is a spread above its line, and
+	// a message naming the line would name a price nobody is protected by.
+	sent := sl
+	if c.Which == mt5StopTP {
+		sent = tp
 	}
 	msg := lang.F("已把 #%d 的%s改到 %s", p.Ticket, mt5StopName(c.Which),
-		mt5PriceText(c.Price, s.Spec.Digits))
+		mt5PriceText(sent, s.Spec.Digits))
 	if c.From <= 0 {
 		msg = lang.F("已给 #%d 设上%s %s", p.Ticket, mt5StopName(c.Which),
-			mt5PriceText(c.Price, s.Spec.Digits))
+			mt5PriceText(sent, s.Spec.Digits))
 	}
 	a.mt5SendStops(p, sl, tp, msg)
 }

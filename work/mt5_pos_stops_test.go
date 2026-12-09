@@ -35,6 +35,36 @@ func mt5TestStopLines(t *testing.T) (*application, *ui.Tester, mt5trade.Position
 	return a, tt, p
 }
 
+// A short is closed at the ask and the chart is drawn in the bid, so a stop
+// line put down at a price has to reach the server a spread above it: it then
+// stands where the line stands, and takes the position out there rather than a
+// spread early. A long's is sent as the chart draws it, and the protective
+// price that is not being moved is what the server already holds.
+func TestMT5ShortStopIsSentASpreadHigher(t *testing.T) {
+	a, _, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Spec.Bid, s.Spec.Ask = 2000.00, 2000.30
+	short := p
+	short.Side, short.SL, short.TP = mt5trade.Sell, 0, 0
+	if sl, tp := mt5StopSendPrices(s.Spec, short, mt5StopSL, 2010.00); sl != 2010.30 || tp != 0 {
+		t.Fatalf("a short's stop was sent as %v, target %v: want 2010.30 and no target", sl, tp)
+	}
+	if sl, tp := mt5StopSendPrices(s.Spec, short, mt5StopTP, 1990.00); sl != 0 || tp != 1990.30 {
+		t.Fatalf("a short's target was sent as %v, stop %v: want 1990.30 and no stop", tp, sl)
+	}
+	long := p
+	long.Side, long.SL, long.TP = mt5trade.Buy, 0, 0
+	if sl, tp := mt5StopSendPrices(s.Spec, long, mt5StopTP, 2010.00); sl != 0 || tp != 2010.00 {
+		t.Fatalf("a long's target was sent as %v, stop %v: want the price the chart draws", tp, sl)
+	}
+	// With no spread to add there is nothing to add, and a price the server
+	// already holds is handed back untouched.
+	s.Spec.Ask = s.Spec.Bid
+	if sl, _ := mt5StopSendPrices(s.Spec, short, mt5StopSL, 2010.00); sl != 2010.00 {
+		t.Fatalf("a stop was moved to %v in a market with no spread", sl)
+	}
+}
+
 // Every stop a position carries is a line, and a stop it does not carry is
 // not: a line for something that is not there is a line to distrust.
 func TestMT5StopLinesAreTheStopsThePositionsCarry(t *testing.T) {

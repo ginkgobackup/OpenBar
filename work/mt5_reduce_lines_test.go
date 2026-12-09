@@ -191,10 +191,10 @@ func TestMT5ReduceStopSideAndSpread(t *testing.T) {
 	if mt5ReduceStopWhich(short, true) != mt5LineSideSL || mt5ReduceStopWhich(short, false) != mt5LineSideTP {
 		t.Fatal("a short's line over the price is not its stop, or under it not its target")
 	}
-	if got := mt5ReduceServerPrice(sp, long, 2010); got != 2010 {
+	if got := mt5ServerPrice(sp, long, 2010); got != 2010 {
 		t.Fatalf("a long's line was sent as %v, want the price the chart draws", got)
 	}
-	if got := mt5ReduceServerPrice(sp, short, 2010); got != 2010.30 {
+	if got := mt5ServerPrice(sp, short, 2010); got != 2010.30 {
 		t.Fatalf("a short's line was sent as %v, want it a spread up, 2010.30", got)
 	}
 }

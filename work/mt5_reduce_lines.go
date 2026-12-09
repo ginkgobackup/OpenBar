@@ -218,15 +218,9 @@ func mt5ReduceStopWhich(p mt5trade.Position, above bool) int {
 	return mt5LineSideSL
 }
 
-// mt5ReduceServerPrice is the price the server must be given for a line drawn
+// mt5ServerPrice is the price the server must be given for a line drawn
 // at price on the chart: a long is closed at the bid the chart draws, a short
 // at the ask, so a short's line carries the spread.
-func mt5ReduceServerPrice(sp mt5trade.Spec, p mt5trade.Position, price float64) float64 {
-	if p.Side == mt5trade.Sell {
-		return mt5LinePrice(sp, price+mt5LineSpread(sp))
-	}
-	return mt5LinePrice(sp, price)
-}
 
 // mt5ReduceStopRefusal says why the server would not take this line as a stop,
 // "" where it would. sp is the market's own rules, which for a line of a
@@ -381,7 +375,7 @@ func (a *application) mt5ReduceSyncStop(l *mt5ReduceLine, p mt5trade.Position) {
 	}
 	which := mt5ReduceStopWhich(p, l.Above)
 	sp := a.mt5ReduceSpecOf(l.Symbol)
-	serverPrice := mt5ReduceServerPrice(sp, p, l.Price)
+	serverPrice := mt5ServerPrice(sp, p, l.Price)
 	if why := a.mt5ReduceStopRefusal(sp, p, which, serverPrice); why != "" {
 		s.Message = why
 		return

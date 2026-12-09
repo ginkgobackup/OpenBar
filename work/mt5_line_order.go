@@ -67,6 +67,22 @@ func mt5LinePrices(sp mt5trade.Spec, side mt5trade.Side, entry, sl, tp float64) 
 	return entry + spread, sl, tp
 }
 
+// mt5ServerPrice is the price the server must be given for a protective price
+// a trader put down at price on the chart. A long is closed at the bid the
+// chart draws, so its line is the price meant; a short is closed at the ask, so
+// its line has to be carried a spread higher to be reached where it stands —
+// and to take the trader out there rather than a spread early. A price of 0 is
+// no price and stays one.
+func mt5ServerPrice(sp mt5trade.Spec, p mt5trade.Position, price float64) float64 {
+	if price <= 0 {
+		return 0
+	}
+	if p.Side == mt5trade.Sell {
+		return mt5LinePrice(sp, price+mt5LineSpread(sp))
+	}
+	return mt5LinePrice(sp, price)
+}
+
 // mt5LineKind is the order a box's entry asks for: market where the entry
 // sits within the spread of the quote, a stop order beyond it, a limit order
 // short of it. entry is the price the server would fill at. False without a
