@@ -961,10 +961,10 @@ func (a *application) sendMT5(req mt5trade.Request) {
 // as a plain fill leaves a trader holding a size they did not ask for and
 // believing they hold the one they did.
 func mt5FillText(side mt5trade.Side, symbol string, asked float64, res mt5trade.Result, digits int) string {
-	if res.Partial() && res.Volume+1e-9 < asked {
+	if got, part := res.Filled(asked); part {
 		return lang.F("部分成交：%s %s %s 手，成交价 %s，还有 %s 手没成交",
-			mt5SideText(side), symbol, mt5Num(res.Volume),
-			mt5PriceText(res.Price, digits), mt5Num(math.Max(asked-res.Volume, 0)))
+			mt5SideText(side), symbol, mt5Num(got),
+			mt5PriceText(res.Price, digits), mt5Num(asked-got))
 	}
 	return lang.F("已成交：%s %s %s 手，成交价 %s",
 		mt5SideText(side), symbol, mt5Num(asked), mt5PriceText(res.Price, digits))
@@ -1013,14 +1013,15 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 		defer c.Disconnect()
 		res, err := c.Close(ctx, p, 50)
 		var msg string
+		got, part := res.Filled(p.Volume)
 		switch {
 		case err != nil:
 			msg = mt5ErrorText(err)
-		case res.Partial() && res.Volume+1e-9 < p.Volume:
+		case part:
 			// Said with the size that went: "closed" over half a position
 			// is the sentence that makes a trader stop looking at it.
 			msg = lang.F("#%d 只平掉了 %s 手，还剩 %s 手", p.Ticket,
-				mt5Num(res.Volume), mt5Num(math.Max(p.Volume-res.Volume, 0)))
+				mt5Num(got), mt5Num(p.Volume-got))
 		default:
 			msg = lang.F("已平仓 #%d，成交价 %s", p.Ticket, mt5PriceText(res.Price, digits))
 		}

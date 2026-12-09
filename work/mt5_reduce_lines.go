@@ -703,6 +703,7 @@ func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp m
 			s.Writing = false
 			r := &s.Reduce
 			line := mt5ReduceLineByKey(r, key)
+			got, part := res.Filled(vol)
 			switch {
 			case err != nil && gone:
 				mt5ReduceDrop(r, key)
@@ -714,17 +715,17 @@ func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp m
 				}
 				s.Message = lang.F("%s线触发，但 #%d 没有平掉：%s", mt5ReduceLineName(l), ticket, mt5ErrorText(err))
 			case line == nil:
-				s.Message = lang.F("已平掉 #%d %s 手，成交价 %s", ticket, mt5Num(res.Volume),
+				s.Message = lang.F("已平掉 #%d %s 手，成交价 %s", ticket, mt5Num(got),
 					mt5PriceText(res.Price, sp.Digits))
-			case res.Volume+1e-9 < vol:
+			case part:
 				// Only part of it filled — a full close included, since the
 				// server can take a size in pieces. What is left gets a line of
 				// its own, in lots, at the same price: the position is still
 				// there, smaller, and the line that spoke for it is spent.
-				rest := mt5ReduceVolumeRest(sp, vol, res.Volume)
+				rest := mt5ReduceVolumeRest(sp, vol, got)
 				if rest <= 0 {
 					mt5ReduceDrop(r, key)
-					s.Message = lang.F("已平掉 #%d %s 手，成交价 %s", ticket, mt5Num(res.Volume),
+					s.Message = lang.F("已平掉 #%d %s 手，成交价 %s", ticket, mt5Num(got),
 						mt5PriceText(res.Price, sp.Digits))
 					break
 				}
@@ -732,11 +733,11 @@ func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp m
 				line.Fired = false
 				line.Armed, line.Extreme, line.BarT = false, 0, 0
 				s.Message = lang.F("#%d 只成交了 %s 手：剩下 %s 手留了一条余量线", ticket,
-					mt5Num(res.Volume), mt5Num(rest))
+					mt5Num(got), mt5Num(rest))
 			default:
 				mt5ReduceDrop(r, key)
 				s.Message = lang.F("%s线触发：已平掉 #%d %s 手，成交价 %s", mt5ReduceLineName(l), ticket,
-					mt5Num(res.Volume), mt5PriceText(res.Price, sp.Digits))
+					mt5Num(got), mt5PriceText(res.Price, sp.Digits))
 			}
 			mt5.mu.Unlock()
 			a.mt5ReduceLinesSave()

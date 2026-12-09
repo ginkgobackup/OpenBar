@@ -596,17 +596,18 @@ func (a *application) closeMT5Part(p mt5trade.Position, vol float64) {
 		defer c.Disconnect()
 		res, err := c.ClosePart(ctx, target, vol, 50)
 		var msg string
+		got, part := res.Filled(vol)
 		switch {
 		case err != nil:
 			msg = mt5ErrorText(err)
-		case res.Volume+1e-9 < vol:
+		case part:
 			// The size asked for and the size the server took: a cut that
 			// took half the lots leaves the rest of them open, and saying
 			// only "closed" over it hides a position still on the book.
 			msg = lang.F("减仓 #%d 只成交了 %s 手，成交价 %s，剩下的还在持仓里",
-				target.Ticket, mt5Num(res.Volume), mt5PriceText(res.Price, digits))
+				target.Ticket, mt5Num(got), mt5PriceText(res.Price, digits))
 		default:
-			msg = lang.F("已减仓 #%d %s 手，成交价 %s", target.Ticket, mt5Num(res.Volume),
+			msg = lang.F("已减仓 #%d %s 手，成交价 %s", target.Ticket, mt5Num(got),
 				mt5PriceText(res.Price, digits))
 		}
 		a.post(func() {
@@ -674,22 +675,23 @@ func (a *application) mt5ReversePosition(p mt5trade.Position) {
 		defer c.Disconnect()
 		var msg string
 		closed, err := c.Close(ctx, target, 50)
+		got, _ := closed.Filled(target.Volume)
 		switch {
 		case err != nil:
 			msg = lang.F("反手失败：#%d 没有平掉（%s），没有反向开仓", target.Ticket, mt5ErrorText(err))
-		case closed.Volume <= 0:
+		case got <= 0:
 			msg = lang.F("反手没有执行：#%d 一手都没平掉，没有反向开仓", target.Ticket)
 		default:
 			// The reverse is opened for what actually closed: on a part fill
 			// the whole size would leave the account short twice over, once
 			// by the position that did not close and once by the new one.
-			open.Volume = math.Min(closed.Volume, target.Volume)
+			open.Volume = math.Min(got, target.Volume)
 			if res, err := c.Send(ctx, open); err != nil {
 				msg = lang.F("已平掉 #%d %s 手，但反向开仓失败：%s", target.Ticket,
-					mt5Num(closed.Volume), mt5ErrorText(err))
+					mt5Num(got), mt5ErrorText(err))
 			} else {
 				msg = lang.F("已反手：平掉 #%d %s 手，反向 %s %s 手，成交价 %s", target.Ticket,
-					mt5Num(closed.Volume), mt5SideText(open.Side), mt5Num(res.Volume),
+					mt5Num(got), mt5SideText(open.Side), mt5Num(res.Volume),
 					mt5PriceText(res.Price, digits))
 			}
 		}

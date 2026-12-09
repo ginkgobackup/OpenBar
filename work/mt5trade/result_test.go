@@ -41,3 +41,33 @@ func TestAPartFillIsNotTheWholeOrder(t *testing.T) {
 		t.Fatal("a part fill was not reported as one")
 	}
 }
+
+// What a result says it took, and whether that was part of the size asked.
+// The retcode decides the second, and only the second: a DONE that echoes a
+// volume of nought is a whole fill, because the volume of a result is not the
+// volume that moved, and a caller that read it as "nothing closed" would say
+// so to a trader whose position is gone.
+func TestFilledReadsTheRetcodeBeforeTheVolume(t *testing.T) {
+	for _, c := range []struct {
+		retcode uint32
+		volume  float64
+		asked   float64
+		got     float64
+		part    bool
+		why     string
+	}{
+		{RetcodeDone, 0.10, 0.10, 0.10, false, "a finished deal, with its size"},
+		{RetcodeDone, 0, 0.10, 0.10, false, "a finished deal that echoed no size"},
+		{RetcodePlaced, 0, 0.10, 0.10, false, "an order accepted"},
+		{RetcodePartial, 0.04, 0.10, 0.04, true, "part of the size filled"},
+		{RetcodePartial, 0, 0.10, 0, true, "a part fill that took nothing"},
+		{RetcodePartial, 0.10, 0.10, 0.10, false, "a part fill of the whole"},
+		{RetcodePartial, 0.30, 0.10, 0.10, false, "a part fill larger than the ask"},
+	} {
+		got, part := Result{Retcode: c.retcode, Volume: c.volume}.Filled(c.asked)
+		if got != c.got || part != c.part {
+			t.Errorf("%s (%d, volume %v of %v): Filled = %v, %v, want %v, %v",
+				c.why, c.retcode, c.volume, c.asked, got, part, c.got, c.part)
+		}
+	}
+}

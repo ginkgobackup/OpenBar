@@ -190,6 +190,24 @@ func (r Result) OK() bool { return r.Retcode == RetcodePlaced || r.Retcode == Re
 // repeated a few seconds later against a size that no longer exists.
 func (r Result) Partial() bool { return r.Retcode == RetcodePartial }
 
+// Filled is how much of a write actually went through, and whether that was
+// part of what was asked.
+//
+// The retcode says whether the order was taken whole, and the volume says how
+// much of it there was. A DONE is the whole of it even where the volume it
+// echoes back is nought — the volume of a result is not always the volume that
+// moved, and the two fields are not the same one — so the volume is read only
+// where the server says it took part. Read the other way round, a close that
+// went through looks like one that never happened: the panel tells the trader
+// the position is still open and the line sends it again.
+func (r Result) Filled(asked float64) (float64, bool) {
+	if !r.Partial() {
+		return asked, false
+	}
+	got := math.Min(math.Max(r.Volume, 0), asked)
+	return got, got+1e-9 < asked
+}
+
 // Placed, Done and Partial are the answers that mean something happened: an
 // order accepted, a deal done, and a deal done for part of the size.
 const (
