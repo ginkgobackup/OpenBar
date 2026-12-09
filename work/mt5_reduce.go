@@ -142,6 +142,11 @@ type mt5ReduceState struct {
 	Armed       string
 	ArmedTicket int64
 	ArmedAt     time.Time
+	// ArmedFrom is where the arm was given: a pill on the chart goes when
+	// the pointer leaves it, a button of this panel when the pointer leaves
+	// that button. Each surface drops only its own, so that arming 平仓 in
+	// the panel is not undone by a pill the pointer is nowhere near.
+	ArmedFrom mt5ArmFrom
 
 	Lines []mt5ReduceLine
 
@@ -380,23 +385,34 @@ func (a *application) mt5ReduceOpen(open bool) {
 	if open {
 		r.fix()
 		r.Page = 0
-		r.Armed, r.ArmedTicket = "", 0
+		r.Armed, r.ArmedTicket, r.ArmedFrom = "", 0, armFromPanel
 		r.Activity = time.Now()
 		r.Had = len(a.mt5ReducePositions()) > 0
 	}
 	r.Open = open
 }
 
+// mt5ArmFrom is the surface that gave an arm: the pills drawn over the chart,
+// or the buttons of the list. Each drops only its own when the pointer leaves
+// it, so that arming 平仓 in the list is not undone by a pill the pointer is
+// nowhere near, and arming on a pill is not undone by the list.
+type mt5ArmFrom uint8
+
+const (
+	armFromPanel mt5ArmFrom = iota
+	armFromPill
+)
+
 // mt5ReduceArm is the first press of a manual button: it arms, and the second
 // sends. Every position of the market may be armed — this app is the only
 // thing talking to the terminal, so there is no position here that belongs to
 // someone else.
-func (a *application) mt5ReduceArm(kind string, p mt5trade.Position) {
+func (a *application) mt5ReduceArm(kind string, p mt5trade.Position, from mt5ArmFrom) {
 	s := a.mt5View()
 	r := &s.Reduce
 	a.mt5ReduceTouch()
 	if r.Armed == kind && r.ArmedTicket == p.Ticket {
-		r.Armed, r.ArmedTicket = "", 0
+		r.Armed, r.ArmedTicket, r.ArmedFrom = "", 0, armFromPanel
 		switch kind {
 		case "close":
 			a.mt5CloseWhole(p)
@@ -409,7 +425,7 @@ func (a *application) mt5ReduceArm(kind string, p mt5trade.Position) {
 		}
 		return
 	}
-	r.Armed, r.ArmedTicket, r.ArmedAt = kind, p.Ticket, time.Now()
+	r.Armed, r.ArmedTicket, r.ArmedAt, r.ArmedFrom = kind, p.Ticket, time.Now(), from
 	if kind == "reverse" && mt5OwnerOf(p.Magic) == mt5OwnerForeign {
 		s.Message = lang.F("注意：#%d 来自外部（magic=%d），反手会用本工具的 magic 反向新开一仓。再点一次执行",
 			p.Ticket, p.Magic)
@@ -422,7 +438,7 @@ func (a *application) mt5ReduceDisarm() {
 	if s.Reduce.Armed == "" {
 		return
 	}
-	s.Reduce.Armed, s.Reduce.ArmedTicket = "", 0
+	s.Reduce.Armed, s.Reduce.ArmedTicket, s.Reduce.ArmedFrom = "", 0, armFromPanel
 }
 
 // mt5HalvePosition takes half of p off at market. The panel's own manual close

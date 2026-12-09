@@ -363,7 +363,7 @@ func (a *application) mt5PillActions(c *ui.Context, t *ui.Theme, k palette, p mt
 	if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-close-%d", p.Ticket), closeTip,
 		clearIcon, k.down, armClose, off); b.Clicked() {
 		picked := p
-		a.afterBuild(func() { a.mt5ReduceArm("close", picked) })
+		a.afterBuild(func() { a.mt5ReduceArm("close", picked, armFromPill) })
 	}
 
 	revTip := lang.F("反手 #%d：平掉这一仓，反向开同样多", p.Ticket)
@@ -376,7 +376,7 @@ func (a *application) mt5PillActions(c *ui.Context, t *ui.Theme, k palette, p mt
 	if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-reverse-%d", p.Ticket), revTip,
 		reverseIcon, t.TextMuted, armRev, off); b.Clicked() {
 		picked := p
-		a.afterBuild(func() { a.mt5ReduceArm("reverse", picked) })
+		a.afterBuild(func() { a.mt5ReduceArm("reverse", picked, armFromPill) })
 	}
 
 	halfTip := lang.F("减半 #%d：平掉一半", p.Ticket)
@@ -389,7 +389,7 @@ func (a *application) mt5PillActions(c *ui.Context, t *ui.Theme, k palette, p mt
 	if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-half-%d", p.Ticket), halfTip,
 		halfIcon, t.TextMuted, armHalf, off); b.Clicked() {
 		picked := p
-		a.afterBuild(func() { a.mt5ReduceArm("half", picked) })
+		a.afterBuild(func() { a.mt5ReduceArm("half", picked, armFromPill) })
 	}
 }
 
@@ -439,9 +439,10 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 	case dim:
 		row.Background(k.field.Alpha(0.55)).Border(1, tint.Alpha(0.2))
 	}
-	if !hover && mt5PillArmed(s, p) {
+	if !hover && mt5PillArmed(s, p) && s.Reduce.ArmedFrom == armFromPill {
 		// The pill is on screen while the pointer is on it: an arm that
 		// outlived the pointer would fire on a pill nobody is looking at.
+		// An arm given in the list is the list's to drop.
 		a.afterBuild(a.mt5ReduceDisarm)
 	}
 	// Read once for the mark: a write the server would refuse disables it, and

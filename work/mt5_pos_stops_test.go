@@ -632,7 +632,7 @@ func TestMT5PlacedLineIsTheSideItLandsOn(t *testing.T) {
 func TestMT5HalveIsAskedTwice(t *testing.T) {
 	a, _, p := mt5TestStopLines(t)
 	s := a.mt5View()
-	a.mt5ReduceArm("half", p)
+	a.mt5ReduceArm("half", p, armFromPill)
 	if s.Reduce.Armed != "half" || s.Reduce.ArmedTicket != p.Ticket {
 		t.Fatalf("the first press armed %q for %d", s.Reduce.Armed, s.Reduce.ArmedTicket)
 	}
@@ -640,7 +640,7 @@ func TestMT5HalveIsAskedTwice(t *testing.T) {
 	// before anything is sent — which is also what tells the second press ran
 	// the halve and not the panel's own size.
 	s.Account.FIFO = true
-	a.mt5ReduceArm("half", p)
+	a.mt5ReduceArm("half", p, armFromPill)
 	if s.Reduce.Armed != "" {
 		t.Fatal("the second press left the button armed")
 	}

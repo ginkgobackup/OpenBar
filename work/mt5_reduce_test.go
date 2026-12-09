@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image/color"
 	"math"
 	"testing"
 	"time"
@@ -83,14 +84,14 @@ func TestMT5ReduceVolumeFollowsTheOldRules(t *testing.T) {
 func TestMT5ReduceTakesEveryPositionOver(t *testing.T) {
 	a, _, _, manual := mt5TestReduce(t)
 	s := a.mt5View()
-	a.mt5ReduceArm("reduce", manual)
+	a.mt5ReduceArm("reduce", manual, armFromPanel)
 	if s.Reduce.Armed != "reduce" || s.Reduce.ArmedTicket != manual.Ticket {
 		t.Fatalf("a position opened by hand was not armed: %q on #%d", s.Reduce.Armed, s.Reduce.ArmedTicket)
 	}
 	// A position from another program is taken over as well.
 	foreign := mt5trade.Position{Ticket: 776216111, Symbol: "XAUUSD", Side: mt5trade.Buy, Volume: 0.10, Magic: 12345}
 	s.Positions = append(s.Positions, foreign)
-	a.mt5ReduceArm("reduce", foreign)
+	a.mt5ReduceArm("reduce", foreign, armFromPanel)
 	if s.Reduce.ArmedTicket != foreign.Ticket {
 		t.Fatalf("a position from another program was not armed: %q on #%d", s.Reduce.Armed, s.Reduce.ArmedTicket)
 	}
@@ -199,14 +200,14 @@ func TestMT5ReducePanelListsEveryPosition(t *testing.T) {
 func TestMT5ReduceArmsBeforeItSends(t *testing.T) {
 	a, _, own, _ := mt5TestReduce(t)
 	s := a.mt5View()
-	a.mt5ReduceArm("reduce", own)
+	a.mt5ReduceArm("reduce", own, armFromPanel)
 	if s.Reduce.Armed != "reduce" || s.Reduce.ArmedTicket != own.Ticket {
 		t.Fatalf("the first press left %q on #%d", s.Reduce.Armed, s.Reduce.ArmedTicket)
 	}
 	if s.Writing {
 		t.Fatal("the first press sent something")
 	}
-	a.mt5ReduceArm("reverse", own)
+	a.mt5ReduceArm("reverse", own, armFromPanel)
 	if s.Reduce.Armed != "reverse" {
 		t.Fatalf("the second button did not take the arm: %q", s.Reduce.Armed)
 	}
@@ -311,14 +312,14 @@ func TestMT5ReduceCloseAsksTwice(t *testing.T) {
 	if !tt.HasText(lang.T("平仓")) {
 		t.Fatalf("the row offers no whole close: %v", tt.Texts())
 	}
-	a.mt5ReduceArm("close", own)
+	a.mt5ReduceArm("close", own, armFromPanel)
 	if s.Reduce.Armed != "close" || s.Reduce.ArmedTicket != own.Ticket {
 		t.Fatalf("the first press left %q on #%d", s.Reduce.Armed, s.Reduce.ArmedTicket)
 	}
 	if s.Writing {
 		t.Fatal("the first press closed the position")
 	}
-	a.mt5ReduceArm("close", own)
+	a.mt5ReduceArm("close", own, armFromPanel)
 	if !s.Writing {
 		t.Fatal("the second press sent nothing")
 	}
@@ -450,4 +451,138 @@ func TestMT5ReducePanelIsDragged(t *testing.T) {
 	if at := s.Reduce.PanelAt; at.X > a.plotW || at.Y > a.plotH {
 		t.Fatalf("the panel left the plot: %+v", at)
 	}
+}
+
+// The panel is moved by its own numbers, not by a transform put on it as it
+// paints: a tip is anchored to the box a button was laid out in, so a
+// transformed panel moved while the boxes its tips hang on stayed where the
+// panel had opened. The buttons have to move in the layout for a tip to
+// follow them, and a press on one of them must not drag the panel.
+func TestMT5ReducePanelMovesWhatIsPinnedToIt(t *testing.T) {
+	a, tt, _, _ := mt5TestReduce(t)
+	s := a.mt5View()
+	before, ok := tt.Find(lang.T("平仓"))
+	if !ok {
+		t.Fatalf("no 平仓: %v", tt.Texts())
+	}
+	count, ok := tt.Find(lang.F("%d 笔 · %s 手", len(s.Positions), mt5Num2(0.64)))
+	if !ok {
+		t.Fatalf("no count of positions to take the panel by: %v", tt.Texts())
+	}
+	x, y := count.X+count.W/2, count.Y+count.H/2
+	const dx, dy = 40.0, 16.0
+	tt.Move(x, y)
+	tt.Frame()
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Move(x+dx, y+dy)
+	tt.Frame()
+	tt.Frame()
+	after, ok := tt.Find(lang.T("平仓"))
+	if !ok {
+		t.Fatalf("no 平仓 after the drag: %v", tt.Texts())
+	}
+	if gx, gy := float64(after.X-before.X), float64(after.Y-before.Y); math.Abs(gx-dx) > 2 || math.Abs(gy-dy) > 2 {
+		t.Fatalf("the panel's buttons moved (%.1f, %.1f) for a drag of (%.0f, %.0f)", gx, gy, dx, dy)
+	}
+	tt.Release(x+dx, y+dy)
+	tt.Frame()
+	// A tip is placed from the box its button was laid out in, so the boxes
+	// having moved (above) is what carries the tips along. The pointer can
+	// still find the button where it now is, and its tip is on it.
+	if btn, ok := tt.Find(lang.T("减仓")); ok {
+		tx, ty := btn.X+btn.W/2, btn.Y+btn.H/2
+		tt.Move(tx, ty)
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		tt.Frame()
+		if tip, ok := tt.Find(lang.T("在图上画一条减仓线：价格到线时按上面的手数或百分比减仓；点一下画线，再点一下图表落定")); ok {
+			if gap := btn.Y - (tip.Y + tip.H); gap < -2 || gap > 24 {
+				t.Fatalf("the tip sits %.1f from the button it belongs to", gap)
+			}
+			if mid, want := tip.X+tip.W/2, btn.X+btn.W/2; mid < want-40 || mid > want+40 {
+				t.Fatalf("the tip is centred at %.0f, away from its button at %.0f", mid, want)
+			}
+			shot(t, tt, "mt5-reduce-tip")
+		} else {
+			t.Fatalf("no tip under the pointer: %v", tt.Texts())
+		}
+	}
+	// A press on a button is the button's: the panel stays where it is.
+	held := s.Reduce.PanelAt
+	bx, by := after.X+after.W/2, after.Y+after.H/2
+	tt.Move(bx, by)
+	tt.Frame()
+	tt.Press(bx, by)
+	tt.Frame()
+	tt.Move(bx+20, by+10)
+	tt.Frame()
+	if moved := s.Reduce.PanelAt; moved != held {
+		t.Fatalf("a press on 平仓 moved the panel from %+v to %+v", held, moved)
+	}
+	tt.Release(bx+20, by+10)
+	tt.Frame()
+}
+
+// A button under the pointer is the colour itself; at rest it is a tint of
+// that colour over the panel, which is a shade too near the rest state of a
+// list to read. The two are told apart by how far apart the channels of the
+// pixel are: a tint keeps them near each other, a fill does not.
+func TestMT5ReduceButtonLightsUpUnderThePointer(t *testing.T) {
+	a, tt, own, _ := mt5TestReduce(t)
+	b, ok := tt.Find(lang.T("减仓"))
+	if !ok {
+		t.Fatalf("no 减仓: %v", tt.Texts())
+	}
+	x, y := b.X+b.W/2, b.Y+b.H-4
+	rest := mt5Spread(mt5Pixel(tt, x, y))
+	tt.Move(x, y)
+	tt.Frame()
+	tt.Frame()
+	hot := mt5Spread(mt5Pixel(tt, x, y))
+	if rest > 40 {
+		t.Fatalf("at rest the button already reads %d channels apart, not a tint", rest)
+	}
+	if hot < 90 {
+		t.Fatalf("under the pointer the button reads %d channels apart against %d at rest", hot, rest)
+	}
+	shot(t, tt, "mt5-reduce-hover")
+	// The same at the other end of the row, and then armed: a filled button
+	// that has been pressed once must not look like one only pointed at.
+	if flat, ok := tt.Find(lang.T("平仓")); ok {
+		fx, fy := flat.X+flat.W/2, flat.Y+flat.H-4
+		tt.Move(fx, fy)
+		tt.Frame()
+		tt.Frame()
+		shot(t, tt, "mt5-reduce-hover-red")
+		a.mt5ReduceArm("close", own, armFromPanel)
+		tt.Frame()
+		tt.Frame()
+		// An arm given here is this list's: the pills over the chart drop
+		// only their own when the pointer leaves them, and they used to
+		// drop this one too, which left the second press unable to come.
+		if got := a.mt5View().Reduce.Armed; got != "close" {
+			t.Fatalf("the arm given in the panel became %q on the next frame", got)
+		}
+		if !tt.HasText(lang.T("确认?")) {
+			t.Fatalf("an armed 平仓 does not ask again: %v", tt.Texts())
+		}
+		shot(t, tt, "mt5-reduce-armed")
+	}
+}
+
+// mt5Pixel is what the frame painted at a point of the window.
+func mt5Pixel(tt *ui.Tester, x, y float32) color.RGBA {
+	return tt.Image().RGBAAt(int(x), int(y))
+}
+
+// mt5Spread is how far apart a colour's channels are: 0 for a grey, 255 for
+// a colour at its purest.
+func mt5Spread(c color.RGBA) int {
+	lo, hi := c.R, c.R
+	for _, v := range []uint8{c.G, c.B} {
+		lo, hi = min(lo, v), max(hi, v)
+	}
+	return int(hi - lo)
 }

@@ -27,20 +27,27 @@ func mt5ReduceCell(c *ui.Context, text string, w float32, size float32, weight i
 
 // mt5ReduceButton is one of a row's buttons: dead where the position is not
 // one the panel may act on, and saying why in its tooltip rather than only
-// looking dead.
+// looking dead. Under the pointer it turns solid in its own colour, since a
+// tint of that colour over the panel's is a shade too near the rest state to
+// read as "this one, here".
 func (a *application) mt5ReduceButton(c *ui.Context, t *ui.Theme, k palette, key, label, tip string,
 	col, ink ui.Color, height float32, on bool, armed bool, press func()) ui.Element {
 	b := ui.ButtonBase(c.Key(key)).Height(height).PaddingX(6).Shrink(0).Center().Radius(4).
 		Cursor(ui.CursorPointer).Label(label).Tooltip(tip).Border(1, col.Alpha(0.45)).Disabled(!on)
-	bg := col.Alpha(0.14)
+	bg := col.Alpha(0.12)
 	switch {
 	case armed:
-		bg = k.down.Alpha(0.85)
-		ink = k.downInk
+		// Armed fills the button and rings it, so the second press is not
+		// taken for the first one again. The ink is the fill's own — white
+		// on the red — since the side's ink is the red itself, which on a
+		// red fill says nothing.
+		bg, ink = k.down, ui.Hex("#ffffff")
+		b.Border(1, ink.Alpha(0.9)).Shadow(0, 0, 0, 2, k.down.Alpha(0.45))
 	case !on:
 		bg, ink = k.bg.Alpha(0.4), t.TextMuted.Alpha(0.6)
 	case b.Hovered():
-		bg = col.Alpha(0.28)
+		bg, ink = col, mt5FillInk(k, col, ink)
+		b.Border(1, col)
 	}
 	b.Background(bg)
 	if b.Children(func() {
@@ -49,6 +56,19 @@ func (a *application) mt5ReduceButton(c *ui.Context, t *ui.Theme, k palette, key
 		press()
 	}
 	return b
+}
+
+// mt5FillInk is the ink that reads on a button filled with col: near black
+// under the amber, whose fill is light in either theme, and white under the
+// blue and the red; a grey fill keeps the ink it had.
+func mt5FillInk(k palette, col, ink ui.Color) ui.Color {
+	switch col {
+	case k.amber:
+		return ui.Hex("#131722")
+	case k.line:
+		return ink
+	}
+	return ui.Hex("#ffffff")
 }
 
 // mt5ReducePanel is the panel itself. It shows on MT5 charts only, and goes
@@ -84,18 +104,27 @@ func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
 	w := min(float32(mt5ReducePanelWidth), a.plotW-16)
 	x := max((a.plotW-w)/2, 8)
 	top := float32(56)
-	panel := ui.Column(c.Key("mt5-reduce")).Absolute().Left(x).Top(top).Width(w).Padding(12).Gap(6).Radius(10).
-		Background(k.field).Border(1, k.line).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.3)).
-		Label(lang.T("持仓管理"))
 	// The panel sits over the chart, so the pointer moves it: it follows a
 	// press anywhere on it that is not a button or a field, and stays
 	// within the plot, so that its title can always be reached again.
-	loX, hiX := 8-x, a.plotW-8-w-x
-	loY, hiY := 8-top, a.plotH-8-mt5ReducePanelHeight(len(pos), len(r.Lines))-top
-	panel.Draggable(&r.PanelAt, ui.DraggableOptions{
-		Bounds: &ui.Rect{X: loX, Y: loY, W: max(hiX-loX, 0), H: max(hiY-loY, 0)},
-		Rigid:  true,
-	})
+	h := mt5ReducePanelHeight(len(pos), len(r.Lines))
+	loX, hiX := 8-x, max(a.plotW-8-w-x, 0)
+	loY, hiY := 8-top, max(a.plotH-8-h-top, 0)
+	r.PanelAt.X = min(max(r.PanelAt.X, loX), hiX)
+	r.PanelAt.Y = min(max(r.PanelAt.Y, loY), hiY)
+	panel := ui.Column(c.Key("mt5-reduce")).Absolute().Left(x+r.PanelAt.X).Top(top+r.PanelAt.Y).Width(w).Padding(12).Gap(6).Radius(10).
+		Background(k.field).Border(1, k.line).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.3)).
+		Label(lang.T("持仓管理"))
+	// The panel is moved by these numbers rather than by the transform the
+	// runtime puts on a Draggable as it paints: a tip is anchored to the
+	// box a button was laid out in, and a transform moves the button
+	// without moving that box, which left the tips of a moved panel
+	// standing where the panel had opened.
+	if dx, dy, ok := panel.Dragged(); ok {
+		r.PanelAt.X = min(max(r.PanelAt.X+dx, loX), hiX)
+		r.PanelAt.Y = min(max(r.PanelAt.Y+dy, loY), hiY)
+		panel.Left(x + r.PanelAt.X).Top(top + r.PanelAt.Y)
+	}
 	panel.Children(func() {
 		a.mt5ReduceHeader(c, t, k, pos)
 		a.mt5ReduceControls(c, t, k)
@@ -138,11 +167,16 @@ func (a *application) mt5ReduceHeader(c *ui.Context, t *ui.Theme, k palette, pos
 			TextColor(k.move(gain)).Shrink(0).SingleLine()
 		b := ui.ButtonBase(c.Key("mt5-reduce-close")).Height(22).PaddingX(7).Shrink(0).Center().Radius(4).
 			Cursor(ui.CursorPointer).Label(lang.T("关闭持仓管理")).Tooltip(lang.T("关闭持仓管理")).Border(1, k.line)
-		if b.Hovered() {
-			b.Background(k.hover)
+		hot := b.Hovered()
+		if hot {
+			b.Background(k.down).Border(1, k.down)
 		}
 		if b.Children(func() {
-			fixedText(c, ui.Span{Text: "✕", Size: 11, Weight: 600, Color: t.TextMuted})
+			ink := t.TextMuted
+			if hot {
+				ink = mt5FillInk(k, k.down, ink)
+			}
+			fixedText(c, ui.Span{Text: "✕", Size: 11, Weight: 600, Color: ink})
 		}).Clicked() {
 			a.afterBuild(func() { a.mt5ReduceOpen(false) })
 		}
@@ -309,11 +343,16 @@ func (a *application) mt5ReduceStopCell(c *ui.Context, t *ui.Theme, k palette, p
 			Label(lang.F("关闭 #%d 的%s", p.Ticket, mt5StopName(which))).
 			Tooltip(lang.F("把 #%d 的%s从服务器上删掉", p.Ticket, mt5StopName(which))).
 			Disabled(!a.mt5CanWrite())
-		if b.Hovered() {
-			b.Background(k.hover)
+		hot := b.Hovered()
+		if hot {
+			b.Background(col)
 		}
 		if b.Children(func() {
-			ui.Icon(c, closeIcon).Size(9, 9).TextColor(col)
+			ink := col
+			if hot {
+				ink = mt5FillInk(k, col, ink)
+			}
+			ui.Icon(c, closeIcon).Size(9, 9).TextColor(ink)
 		}).Clicked() {
 			target, w := p, which
 			a.afterBuild(func() { a.mt5StopRemoveAt(target, w) })
@@ -418,9 +457,9 @@ func (a *application) mt5ReduceManualButtons(c *ui.Context, t *ui.Theme, k palet
 	rb := a.mt5ReduceButton(c, t, k, fmt.Sprintf("mt5-reduce-manual-%d", p.Ticket),
 		reduceLabel, lang.T("立刻按上面的手数或百分比减仓；点一下确认，再点一下执行"),
 		k.accent, k.accent, 22, true, reduceArmed, func() {
-			a.afterBuild(func() { a.mt5ReduceArm("reduce", p) })
+			a.afterBuild(func() { a.mt5ReduceArm("reduce", p, armFromPanel) })
 		})
-	if reduceArmed && !rb.Hovered() {
+	if reduceArmed && !rb.Hovered() && r.ArmedFrom == armFromPanel {
 		// The armed button is armed only while the pointer is on it:
 		// walking away is how a trader says "not that one".
 		a.afterBuild(a.mt5ReduceDisarm)
@@ -433,9 +472,9 @@ func (a *application) mt5ReduceManualButtons(c *ui.Context, t *ui.Theme, k palet
 	vb := a.mt5ReduceButton(c, t, k, fmt.Sprintf("mt5-reduce-rev-%d", p.Ticket),
 		revLabel, lang.T("平掉这一笔，再反向开同样手数；点一下确认，再点一下执行"),
 		k.down, k.downInk, 22, true, revArmed, func() {
-			a.afterBuild(func() { a.mt5ReduceArm("reverse", p) })
+			a.afterBuild(func() { a.mt5ReduceArm("reverse", p, armFromPanel) })
 		})
-	if revArmed && !vb.Hovered() {
+	if revArmed && !vb.Hovered() && r.ArmedFrom == armFromPanel {
 		a.afterBuild(a.mt5ReduceDisarm)
 	}
 	// 平仓 asks in the same way as 反手: two presses on the row that names
@@ -449,9 +488,9 @@ func (a *application) mt5ReduceManualButtons(c *ui.Context, t *ui.Theme, k palet
 	cb := a.mt5ReduceButton(c, t, k, fmt.Sprintf("mt5-reduce-flat-%d", p.Ticket),
 		closeLabel, lang.T("立刻按市价平掉整笔（只这一笔，不按上面的手数）；点一下确认，再点一下执行"),
 		k.down, k.downInk, 22, true, closeArmed, func() {
-			a.afterBuild(func() { a.mt5ReduceArm("close", p) })
+			a.afterBuild(func() { a.mt5ReduceArm("close", p, armFromPanel) })
 		})
-	if closeArmed && !cb.Hovered() {
+	if closeArmed && !cb.Hovered() && r.ArmedFrom == armFromPanel {
 		a.afterBuild(a.mt5ReduceDisarm)
 	}
 }

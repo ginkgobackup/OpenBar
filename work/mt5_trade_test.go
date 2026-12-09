@@ -150,7 +150,7 @@ func TestMT5PillCloseAsksTwice(t *testing.T) {
 	// The second press sends it down the close path; a write already in
 	// flight stops it at the guard, which is enough to see where it went.
 	s.Writing = true
-	a.mt5ReduceArm("close", picked)
+	a.mt5ReduceArm("close", picked, armFromPill)
 	if s.Reduce.Armed != "" {
 		t.Fatal("the second press left the close armed")
 	}
