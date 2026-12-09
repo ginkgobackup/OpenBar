@@ -307,10 +307,10 @@ type mt5TagText struct {
 	why    string
 }
 
-// mt5PosPill is one position's pill: at rest the side, the size and the gain,
-// a mark for a stop it has yet to carry, and — while the pointer is on it —
-// the three actions before them and the ticket, which says nothing while there
-// is only one position in the market.
+// mt5PosPill is one position's pill: at rest the side, the size, the gain and
+// the mark that draws a stop, and — while the pointer is on it — the three
+// actions before them and the ticket, which says nothing while there is only
+// one position in the market.
 func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5TagText, y, gainW float32, many bool) {
 	s := a.mt5View()
 	p := tg.picked
@@ -344,13 +344,6 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 		mt5SteadyText(c, tg.gain, gainW, 11, 600, k.move(p.Profit))
 		if hover || many {
 			fixedText(c, span(lang.F("#%d", p.Ticket), 10, t.TextMuted, 400))
-		}
-		// A position without both protective prices says so at rest: a mark
-		// that only appears under the pointer is a mark nobody looks for
-		// while the price is running.
-		if p.SL <= 0 || p.TP <= 0 {
-			ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(k.amber).
-				Tooltip(lang.T("未设止损和止盈")).Label(lang.T("未设止损和止盈"))
 		}
 		// One mark for a protective price, however many the position is
 		// missing — and it is the last of the pill's blocks, so that it

@@ -263,7 +263,6 @@ func init() {
 		// A position's tag on the chart: what it says at rest, and the three
 		// things it offers while the pointer is on it.
 		"#%d %s %s，浮动 %s":     "#%d %s %s, %s floating",
-		"未设止损和止盈":             "No stop-loss and take-profit on this position",
 		"反手 #%d：平掉这一仓，反向开同样多": "Reverse #%d: shut it and open the same size the other way",
 		"再点一次：#%d 反手":         "Click again: reverse #%d",
 		"减半 #%d：平掉一半":         "Halve #%d: close half of it",

@@ -401,9 +401,10 @@ func TestMT5PillOffersItsActionsOnHover(t *testing.T) {
 	shot(t, tt, "mt5-pill-hover")
 }
 
-// A position with neither stop says so at rest and offers one mark to draw a
-// line with: not a handle for each stop it lacks, which is two prices nobody
-// set, and a chart of several positions is what they clutter.
+// A position with neither stop offers one mark to draw a line with, and says
+// nothing else about it: not a handle for each stop it lacks, which is two
+// prices nobody set, and not a dot for the stops in general, which is a mark
+// on every position that has yet to be given one.
 func TestMT5PillDrawsTheLineItLacks(t *testing.T) {
 	a, tt, p := mt5TestStopLines(t)
 	s := a.mt5View()
@@ -414,9 +415,6 @@ func TestMT5PillDrawsTheLineItLacks(t *testing.T) {
 	tt.Frame()
 	if s.Place.Price > 0 {
 		t.Fatalf("a line is drawn with nothing asked for: %+v", s.Place)
-	}
-	if !tt.HasText(lang.T("未设止损和止盈")) {
-		t.Fatalf("a position with no stops says nothing at rest: %v", tt.Texts())
 	}
 	// The mark is on the pill at rest, so it can be reached: a handle that
 	// only exists while the pointer is on something else is a handle nobody
