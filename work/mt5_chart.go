@@ -231,7 +231,11 @@ func mt5PillButton(c *ui.Context, k palette, key, tip string, icon *ui.SVG, col 
 		// second press is not to be taken for the first one again. The
 		// ring is two pixels on a button this small, or it reads as the
 		// edge of the fill rather than a mark of its own.
-		b.Background(col).Border(2, mt5FillInk(k, col, col))
+		//
+		// The ring is the pill's own field, the same colour on all three:
+		// a ring that took the icon's ink read as white on two and as a
+		// black frame on the amber, so the same state looked like two.
+		b.Background(col).Border(2, k.field)
 		b.Shadow(0, 0, 0, 2, col.Alpha(0.4))
 		ink = mt5FillInk(k, col, col)
 	case b.Hovered():

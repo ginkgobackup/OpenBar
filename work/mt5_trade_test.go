@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"image/color"
 	"os"
 	"testing"
 
@@ -119,6 +120,40 @@ func TestMT5AccountPanelShowsNoPositions(t *testing.T) {
 	for _, want := range []string{lang.T("终端"), lang.T("下单前二次确认"), lang.F("余额 %s", mt5Money(s.Account.Balance, s.Account.Currency))} {
 		if !tt.HasText(want) {
 			t.Fatalf("the account panel does not say %q: %v", want, tt.Texts())
+		}
+	}
+}
+
+// Armed looks the same on all three: the ring is the pill's own field, so it
+// is one colour rather than the icon's ink — which read as white on two and
+// as a black frame on the amber, and made one state look like two.
+func TestMT5PillArmedRingIsTheSameColourOnEveryAction(t *testing.T) {
+	a, tt, picked := mt5TestStopLines(t)
+	hoverPill(t, tt, a)
+	tips := map[string]string{
+		"close":   lang.F("平仓 #%d", picked.Ticket),
+		"reverse": lang.F("反手 #%d：平掉这一仓，反向开同样多", picked.Ticket),
+		"half":    lang.F("减半 #%d：平掉一半", picked.Ticket),
+	}
+	rings := map[string]color.RGBA{}
+	for _, kind := range []string{"close", "reverse", "half"} {
+		b, ok := tt.Find(tips[kind])
+		if !ok {
+			t.Fatalf("no %s on the pill: %v", kind, tt.Texts())
+		}
+		a.mt5ReduceArm(kind, picked, armFromPill)
+		tt.Frame()
+		tt.Frame()
+		// A pixel just inside the edge is the ring: two pixels of it.
+		rings[kind] = mt5Pixel(tt, b.X+1, b.Y+b.H/2)
+		a.mt5ReduceDisarm()
+		tt.Frame()
+	}
+	close, rev := rings["close"], rings["reverse"]
+	half := rings["half"]
+	for _, pair := range [][2]color.RGBA{{close, rev}, {close, half}} {
+		if x, y := pair[0], pair[1]; x != y {
+			t.Fatalf("the armed ring is %v on one action and %v on another", x, y)
 		}
 	}
 }
