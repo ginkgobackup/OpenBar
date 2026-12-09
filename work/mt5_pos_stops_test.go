@@ -67,6 +67,25 @@ func TestMT5StopLinesAreTheStopsThePositionsCarry(t *testing.T) {
 			t.Fatalf("a stop line without a price: %+v", lv)
 		}
 	}
+	// Two positions of one market say which is which at rest: the side and
+	// the size alone can be the same for both.
+	for _, want := range []string{lang.F("#%d", p.Ticket), lang.F("#%d", 776215999)} {
+		if !saysExactly(tt, want) {
+			t.Fatalf("neither pill says %q at rest: %v", want, tt.Texts())
+		}
+	}
+}
+
+// saysExactly reports whether the last frame shows want as a text of its own.
+// HasText would also accept it inside a tag's label, which names a stop and
+// so prints the ticket whether or not a pill does.
+func saysExactly(tt *ui.Tester, want string) bool {
+	for _, text := range tt.Texts() {
+		if text == want {
+			return true
+		}
+	}
+	return false
 }
 
 // A press within reach of a stop takes it; it then follows the pointer with
@@ -93,7 +112,7 @@ func TestMT5StopLineIsCarriedAndPutDown(t *testing.T) {
 	// A line in hand says what the next press does.
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(lang.T("再点一下放下并提交")) {
+	if !tt.HasText(lang.T("再点一下放下，Esc 放弃")) {
 		t.Fatalf("the tag does not say how to put the stop down: %v", tt.Texts())
 	}
 	// Put back where it was: nothing is sent.
@@ -240,57 +259,227 @@ func TestMT5StopButtonDrawsALine(t *testing.T) {
 	if math.Abs(s.StopCarry.Price-want) > 1e-9 {
 		t.Fatalf("the stop is at %v, want the price under the pointer, %v", s.StopCarry.Price, want)
 	}
-	// The slot offers letting the line go, and — with nothing on the server —
-	// not taking one off.
+	// A line in hand says how it is put down, and how it is let go: the press
+	// is what sends it, so there has to be a way out that sends nothing.
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(lang.F("取消%s", lang.T("止损"))) {
-		t.Fatalf("the tag does not offer letting the line go: %v", tt.Texts())
-	}
-	if tt.HasText(lang.F("移除%s", lang.T("止损"))) {
-		t.Fatal("the tag offers to remove a stop the server does not hold")
-	}
-	if !tt.HasText(lang.F("给 #%d 画%s线", bare.Ticket, lang.T("止盈"))) {
-		t.Fatalf("the tag lost its own target button: %v", tt.Texts())
+	if !tt.HasText(lang.T("再点一下放下，Esc 放弃")) {
+		t.Fatalf("the tag does not say how a line in hand is put down: %v", tt.Texts())
 	}
 }
 
-// Letting a line go sends nothing, and a stop the server holds can be taken
-// off it — but not while the panel is blocked, which says why instead.
-func TestMT5StopLineCanBeLetGoAndRemoved(t *testing.T) {
+// Escape lets a carried stop go, and sends nothing: a line under the pointer
+// is not yet the price meant.
+func TestMT5StopLineIsLetGoWithEscape(t *testing.T) {
 	a, tt, p := mt5TestStopLines(t)
 	s := a.mt5View()
 	a.mt5StopStart(p, mt5StopSL)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(lang.F("取消%s", lang.T("止损"))) {
-		t.Fatalf("the tag does not offer letting the line go: %v", tt.Texts())
-	}
-	if !tt.HasText(lang.F("移除%s", lang.T("止损"))) {
-		t.Fatalf("the tag does not offer taking a held stop off the server: %v", tt.Texts())
+	if s.StopCarry == nil {
+		t.Fatal("the line was not taken")
 	}
 	shot(t, tt, "mt5-stop-carried")
-	a.mt5StopDrop()
-	if s.StopCarry != nil || s.Writing {
-		t.Fatalf("letting the line go left %+v, writing=%v", s.StopCarry, s.Writing)
-	}
-	// A stop the server does not hold has nothing to remove.
-	s.StopCarry = &mt5StopCarry{Ticket: p.Ticket, Which: mt5StopTP, Price: p.TP, From: 0, Symbol: p.Symbol}
-	a.mt5StopRemove()
-	if s.Writing || s.StopCarry != nil {
-		t.Fatalf("a removal of nothing was sent: writing=%v carry=%+v", s.Writing, s.StopCarry)
-	}
-	// A blocked panel says why, and the line is not left in the hand.
-	s.StopCarry = &mt5StopCarry{Ticket: p.Ticket, Which: mt5StopSL, Price: p.SL, From: p.SL, Symbol: p.Symbol}
-	s.Writing = true
-	a.mt5StopRemove()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	if s.StopCarry != nil {
-		t.Fatal("the line stayed in hand after a refused removal")
+		t.Fatalf("Escape left the line in hand: %+v", s.StopCarry)
 	}
+	if s.Writing {
+		t.Fatal("Escape sent something")
+	}
+}
+
+// A stop is taken off the server from its own tag — which used to mean taking
+// the line in hand and then pressing another button. A stop the server does
+// not hold has nothing to take, and a blocked panel says why instead.
+func TestMT5StopTagTakesTheStopOffTheServer(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	bare := p
+	bare.SL = 0
+	a.mt5StopRemoveAt(bare, mt5StopSL)
+	if s.Writing {
+		t.Fatal("a removal of nothing was sent")
+	}
+	s.Writing = true
+	a.mt5StopRemoveAt(p, mt5StopSL)
 	if s.Message == "" {
 		t.Fatal("the refusal says nothing")
 	}
-	s.Writing = false
+	s.Writing, s.Message = false, ""
+
+	// The ✕ is on the tag under the pointer, and not before it.
+	off := lang.F("把 #%d 的%s从服务器上删掉", p.Ticket, lang.T("止损"))
+	tt.Frame()
+	if tt.HasText(off) {
+		t.Fatalf("the tag offers its ✕ at rest: %v", tt.Texts())
+	}
+	// The tag itself says where it is: a tag that stepped aside from a pill
+	// is drawn where it sits, not where its line is.
+	tag, ok := tt.Find(lang.F("%s #%d %s", lang.T("止损"), p.Ticket, mt5PriceText(p.SL, s.Spec.Digits)))
+	if !ok {
+		t.Fatalf("no tag drawn for the stop: %v", tt.Texts())
+	}
+	tt.Move(tag.X+tag.W-12, tag.Y+tag.H/2)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(off) {
+		t.Fatalf("the tag has no ✕ under the pointer: %v", tt.Texts())
+	}
+}
+
+// hoverPill puts the pointer on the pill of the one position the chart shows,
+// and says where it put it.
+func hoverPill(t *testing.T, tt *ui.Tester, a *application) {
+	t.Helper()
+	s := a.mt5View()
+	if len(s.TagYs) == 0 {
+		t.Fatal("no pill was drawn")
+	}
+	tt.Move(chartLeft(a)+a.plotW-60, a.bounds.Y+s.TagYs[0]+11)
+	tt.Frame()
+	tt.Frame()
+	if s.PillHover == 0 {
+		t.Fatal("the pointer on the pill did not put it under the pointer")
+	}
+}
+
+// The pill says at rest only what a trader reads at a glance — direction, the
+// size and the gain — and offers the three things that change the position
+// only while the pointer is on it.
+func TestMT5PillOffersItsActionsOnHover(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	tt.Frame()
+	tt.Frame()
+	closing := lang.F("平仓 #%d", p.Ticket)
+	if tt.HasText(closing) {
+		t.Fatalf("the pill offers its actions at rest: %v", tt.Texts())
+	}
+	// One position in the market needs no ticket to be told from another.
+	if saysExactly(tt, lang.F("#%d", p.Ticket)) {
+		t.Fatalf("a lone pill says its ticket at rest: %v", tt.Texts())
+	}
+	hoverPill(t, tt, a)
+	if !saysExactly(tt, lang.F("#%d", p.Ticket)) {
+		t.Fatalf("the pill under the pointer does not say its ticket: %v", tt.Texts())
+	}
+	for _, want := range []string{
+		closing,
+		lang.F("反手 #%d：平掉这一仓，反向开同样多", p.Ticket),
+		lang.F("减半 #%d：平掉一半", p.Ticket),
+		lang.F("#%d", p.Ticket),
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("the pill under the pointer does not offer %q: %v", want, tt.Texts())
+		}
+	}
+	shot(t, tt, "mt5-pill-hover")
+}
+
+// A position with neither stop says so at rest, and offers the two entries
+// where the stops would go: a target over the price for a long, a stop under
+// it, each at a price the server would take and clear of the pill itself.
+func TestMT5PillOffersEntriesForTheStopsItLacks(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	bare := p
+	bare.SL, bare.TP = 0, 0
+	s.Positions = []mt5trade.Position{bare}
+	tt.Frame()
+	tt.Frame()
+	if len(s.Ghosts) != 0 {
+		t.Fatalf("entries without the pointer on the pill: %+v", s.Ghosts)
+	}
+	if !tt.HasText(lang.T("未设止损和止盈")) {
+		t.Fatalf("a position with no stops says nothing at rest: %v", tt.Texts())
+	}
+	hoverPill(t, tt, a)
+	tt.Frame()
+	ghosts := s.Ghosts
+	if len(ghosts) != 2 {
+		t.Fatalf("%d entries, want one for each stop it lacks: %+v", len(ghosts), ghosts)
+	}
+	for _, g := range ghosts {
+		switch g.Which {
+		case mt5StopSL:
+			if g.Price >= s.Spec.Bid {
+				t.Fatalf("a long's stop entry at %v, not under the price %v", g.Price, s.Spec.Bid)
+			}
+		case mt5StopTP:
+			if g.Price <= s.Spec.Bid {
+				t.Fatalf("a long's target entry at %v, not over the price %v", g.Price, s.Spec.Bid)
+			}
+		}
+		if !tt.HasText(lang.F("+ %s %s", mt5StopName(g.Which), mt5PriceText(g.Price, s.Spec.Digits))) {
+			t.Fatalf("no entry offers %v: %v", g.Price, tt.Texts())
+		}
+	}
+	// Clear of the pill it belongs to: an entry that opens within a couple of
+	// pills of the price line cannot be told from the pill.
+	span := a.mt5LineSpan(s.Spec.Bid)
+	if least := span * mt5StopEntryRoom / float64(a.mapper().h); s.Spec.Bid-ghosts[0].Price < least {
+		t.Fatalf("the entry sits %v from the price, want at least %v", s.Spec.Bid-ghosts[0].Price, least)
+	}
+	shot(t, tt, "mt5-pill-entries")
+}
+
+// The entries stand where the trade's own geometry puts them, not where a
+// fixed layout does: a short's stop is over the price and its target under it,
+// the mirror of a long's, so the two are told apart before either is pressed.
+func TestMT5ShortPillPutsItsStopOverThePrice(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	short := p
+	short.Side, short.SL, short.TP = mt5trade.Sell, 0, 0
+	s.Positions = []mt5trade.Position{short}
+	tt.Frame()
+	tt.Frame()
+	hoverPill(t, tt, a)
+	ghosts := s.Ghosts
+	if len(ghosts) != 2 {
+		t.Fatalf("%d entries for a short with neither stop: %+v", len(ghosts), ghosts)
+	}
+	for _, g := range ghosts {
+		switch g.Which {
+		case mt5StopSL:
+			if g.Price <= s.Spec.Ask {
+				t.Fatalf("a short's stop entry at %v, not over the price %v", g.Price, s.Spec.Ask)
+			}
+		case mt5StopTP:
+			if g.Price >= s.Spec.Bid {
+				t.Fatalf("a short's target entry at %v, not under the price %v", g.Price, s.Spec.Bid)
+			}
+		}
+	}
+	shot(t, tt, "mt5-short-pill-entries")
+}
+
+// The two-step actions on the pill are armed once and run on the second press:
+// a press that turns a position inside out costs more than the press that
+// opens one.
+func TestMT5HalveIsAskedTwice(t *testing.T) {
+	a, _, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	a.mt5ReduceArm("half", p)
+	if s.Reduce.Armed != "half" || s.Reduce.ArmedTicket != p.Ticket {
+		t.Fatalf("the first press armed %q for %d", s.Reduce.Armed, s.Reduce.ArmedTicket)
+	}
+	// The account closes the oldest first, so half of a chosen one is refused
+	// before anything is sent — which is also what tells the second press ran
+	// the halve and not the panel's own size.
+	s.Account.FIFO = true
+	a.mt5ReduceArm("half", p)
+	if s.Reduce.Armed != "" {
+		t.Fatal("the second press left the button armed")
+	}
+	if want := lang.T("这个账户按最老的持仓先平：不能指定某一笔部分平仓，只能全平"); s.Message != want {
+		t.Fatalf("the second press said %q, want %q", s.Message, want)
+	}
+	if s.Writing {
+		t.Fatal("a refused halve was sent")
+	}
+	s.Account.FIFO = false
 }
 
 // The lines drawn for the next order keep the pointer while they are being

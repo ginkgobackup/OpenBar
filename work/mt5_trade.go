@@ -78,6 +78,17 @@ type mt5TradeState struct {
 	// drawn after them can step aside rather than print over their buttons.
 	TagYs []float32
 
+	// PillHover is the position whose pill the pointer is on, 0 for none, as
+	// this frame built it: the frame paints the entries a pill offers for the
+	// stops the position does not carry, and the chips for them are drawn
+	// from Ghosts, as the last frame painted those.
+	PillHover int64
+
+	// Ghosts are the prices a hovered position's missing stops would start
+	// at, as the last frame drew them: entries, not stops, so they carry no
+	// ticket of their own.
+	Ghosts []mt5PosStop
+
 	// Line is the stop and target drawn on the chart for the next order,
 	// nil when there are none. They are not a drawing: they stand for one
 	// order, and they go when it is sent.

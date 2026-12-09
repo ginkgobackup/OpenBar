@@ -24,6 +24,16 @@ func mt5TestLevels(a *application) {
 	}
 }
 
+// mt5PillLabel is a pill's name for a reader: the ticket, the side and the
+// size — what the pill says at rest, and what a test looks it up by.
+func mt5PillLabel(p mt5trade.Position) string {
+	side := lang.T("多")
+	if p.Side == mt5trade.Sell {
+		side = lang.T("空")
+	}
+	return lang.F("#%d %s %s", p.Ticket, side, mt5Num(p.Volume))
+}
+
 // Every open position of the chart's market gets a line at the price it was
 // opened at, and one of another market gets none: the panel reads positions
 // for the market it was last refreshed for, and a chart must not draw
@@ -61,11 +71,11 @@ func TestMT5ChartTagsEachPositionByTicket(t *testing.T) {
 		if p.Symbol != "XAUUSD" {
 			continue
 		}
-		if !tt.HasText(lang.F("平仓 #%d", p.Ticket)) {
+		if !tt.HasText(mt5PillLabel(p)) {
 			t.Fatalf("position #%d has no tag of its own on the chart: %v", p.Ticket, tt.Texts())
 		}
 	}
-	if tt.HasText(lang.F("平仓 #%d", 700000001)) {
+	if tt.HasText(mt5PillLabel(mt5trade.Position{Ticket: 700000001, Side: mt5trade.Buy, Volume: 1})) {
 		t.Fatal("a position of another market is tagged on this chart")
 	}
 }
@@ -114,12 +124,11 @@ func TestMT5ChartSaysWhereAnOffscreenPositionLies(t *testing.T) {
 	if off[765468805] != -1 {
 		t.Fatalf("#765468805 opened above the chart is marked %d, want -1", off[765468805])
 	}
-	price := mt5PriceText(95000, s.Spec.Digits)
-	if !tt.HasText("▲ " + price) {
-		t.Fatalf("the tag does not say the entry price lies above: %v", tt.Texts())
+	if !tt.HasText(lang.T("开仓价在图表上方")) {
+		t.Fatalf("the pill does not say the entry price lies above: %v", tt.Texts())
 	}
 	// And the one on the chart says nothing of the kind.
-	if tt.HasText("▼ " + mt5PriceText(80120, s.Spec.Digits)) {
+	if tt.HasText(lang.T("开仓价在图表下方")) {
 		t.Fatal("a position drawn on the chart is marked as lying below it")
 	}
 }
@@ -139,7 +148,7 @@ func TestMT5ChartTagsSurviveAReadLandingBetweenFrames(t *testing.T) {
 		if p.Symbol != "XAUUSD" {
 			continue
 		}
-		if !tt.HasText(lang.F("平仓 #%d", p.Ticket)) {
+		if !tt.HasText(mt5PillLabel(p)) {
 			t.Fatalf("#%d has no tag before the read: %v", p.Ticket, tt.Texts())
 		}
 	}
@@ -151,7 +160,7 @@ func TestMT5ChartTagsSurviveAReadLandingBetweenFrames(t *testing.T) {
 		if p.Symbol != "XAUUSD" {
 			continue
 		}
-		if !tt.HasText(lang.F("平仓 #%d", p.Ticket)) {
+		if !tt.HasText(mt5PillLabel(p)) {
 			t.Fatalf("a read landing between frames blanked #%d's tag: %v", p.Ticket, tt.Texts())
 		}
 	}
@@ -168,7 +177,7 @@ func TestMT5ChartTagDoesNotSlideWithItsGain(t *testing.T) {
 	s := a.mt5View()
 	tt.Frame()
 	tt.Frame()
-	ticket := lang.F("#%d", 776215821)
+	ticket := mt5PillLabel(mt5trade.Position{Ticket: 776215821, Side: mt5trade.Buy, Volume: 0.44})
 	before, ok := tt.Find(ticket)
 	if !ok {
 		t.Fatalf("no tag for %s: %v", ticket, tt.Texts())
@@ -202,7 +211,7 @@ func TestMT5ChartTagStepsOnceWhenAGainGrowsADigit(t *testing.T) {
 	s := a.mt5View()
 	tt.Frame()
 	tt.Frame()
-	ticket := lang.F("#%d", 776215821)
+	ticket := mt5PillLabel(mt5trade.Position{Ticket: 776215821, Side: mt5trade.Buy, Volume: 0.44})
 	before, ok := tt.Find(ticket)
 	if !ok {
 		t.Fatalf("no tag for %s: %v", ticket, tt.Texts())
@@ -239,7 +248,7 @@ func TestMT5ChartTagDoesNotSlideWhenItsLineLeavesThePane(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	ticket := lang.F("#%d", 776215821)
+	ticket := mt5PillLabel(mt5trade.Position{Ticket: 776215821, Side: mt5trade.Buy, Volume: 0.44})
 	before, ok := tt.Find(ticket)
 	if !ok {
 		t.Fatalf("no tag for %s: %v", ticket, tt.Texts())
@@ -257,7 +266,7 @@ func TestMT5ChartTagDoesNotSlideWhenItsLineLeavesThePane(t *testing.T) {
 	if math.Abs(float64(after.X-before.X)) > 0.5 {
 		t.Fatalf("the tag slid from x=%v to x=%v when its line left the pane", before.X, after.X)
 	}
-	if !tt.HasText("▲ " + mt5PriceText(95000, s.Spec.Digits)) {
+	if !tt.HasText(lang.T("开仓价在图表上方")) {
 		t.Fatalf("the tag does not say the entry price now lies above: %v", tt.Texts())
 	}
 }

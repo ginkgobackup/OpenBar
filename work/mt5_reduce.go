@@ -397,9 +397,12 @@ func (a *application) mt5ReduceArm(kind string, p mt5trade.Position) {
 	a.mt5ReduceTouch()
 	if r.Armed == kind && r.ArmedTicket == p.Ticket {
 		r.Armed, r.ArmedTicket = "", 0
-		if kind == "reverse" {
+		switch kind {
+		case "reverse":
 			a.mt5ReversePosition(p)
-		} else {
+		case "half":
+			a.mt5HalvePosition(p)
+		default:
 			a.mt5ReduceManual(p)
 		}
 		return
@@ -418,6 +421,33 @@ func (a *application) mt5ReduceDisarm() {
 		return
 	}
 	s.Reduce.Armed, s.Reduce.ArmedTicket = "", 0
+}
+
+// mt5HalvePosition takes half of p off at market. The panel's own manual close
+// goes out with a size typed there; half is half whatever is typed, which is
+// what a tag on the chart can promise without opening the panel.
+func (a *application) mt5HalvePosition(p mt5trade.Position) {
+	s := a.mt5View()
+	if blocked := a.mt5WriteBlocked(); blocked != "" {
+		s.Message = blocked
+		return
+	}
+	vol, full, err := mt5ReduceVolume(s.Spec, p.Volume, 50, true)
+	if err != nil {
+		s.Message = mt5ErrorText(err)
+		return
+	}
+	if full {
+		a.closeMT5Position(p)
+		return
+	}
+	if s.Account.FIFO {
+		// The server closes the oldest position first whatever ticket is
+		// named, so a partial close of a chosen one would shut another.
+		s.Message = lang.T("这个账户按最老的持仓先平：不能指定某一笔部分平仓，只能全平")
+		return
+	}
+	a.closeMT5Part(p, vol)
 }
 
 // mt5ReduceManual closes the panel's size of p at once: the whole position

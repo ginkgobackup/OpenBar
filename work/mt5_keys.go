@@ -30,6 +30,12 @@ func (a *application) mt5Shortcuts(c *ui.Context) {
 	if s.Pending != nil {
 		return
 	}
+	// A stop in the pointer's hand is let go with Escape: a press is what puts
+	// it down, and a press is what sends it, so there has to be a way out that
+	// sends nothing.
+	if s.StopCarry != nil {
+		c.OnShortcut(0, ui.KeyEscape, func() { a.afterBuild(a.mt5StopDrop) })
+	}
 	if s.Line == nil {
 		c.OnWindowShortcut(ui.Cmd, ui.KeyB, func() {
 			a.afterBuild(func() { a.mt5KeyOrder(mt5trade.Buy) })

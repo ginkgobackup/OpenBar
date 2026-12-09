@@ -249,11 +249,22 @@ func init() {
 		"先点一下图表，把这条线放下": "Click the chart first, to put this line down",
 		"再点一下图表，把这条线放下": "Click the chart again to put this line down",
 		// A position's own stops, drawn on the chart and carried by the pointer.
-		"点一下跟随鼠标，再点一下放下并提交给服务器": "Click it to have it follow the pointer, click again to put it down and send it to the server",
-		"再点一下放下并提交":             "Click again to put it down and send",
-		"这里不能放":                 "It cannot be put here",
-		"这个持仓已经不在了":             "This position is no longer there",
-		"已把 #%d 的%s改到 %s":       "Moved #%d's %s to %s",
+		"点一下跟随鼠标，再点一下放下并提交给服务器":            "Click it to have it follow the pointer, click again to put it down and send it to the server",
+		"再点一下放下并提交":                        "Click again to put it down and send",
+		"再点一下放下，Esc 放弃":                    "Click again to put it down, Escape to let it go",
+		"点一下，这条线就跟着鼠标走；再点一下图表放下并提交给服务器":    "Click it to have it follow the pointer; click the chart again to put it down and send it to the server",
+		"点一下，在图上画一条%s线跟着鼠标走；再点一下放下并提交给服务器": "Click it to draw a %s line that follows the pointer; click again to put it down and send it to the server",
+		// A position's tag on the chart: what it says at rest, and the three
+		// things it offers while the pointer is on it.
+		"#%d %s %s，浮动 %s":     "#%d %s %s, %s floating",
+		"未设止损和止盈":             "No stop-loss and take-profit on this position",
+		"反手 #%d：平掉这一仓，反向开同样多": "Reverse #%d: shut it and open the same size the other way",
+		"再点一次：#%d 反手":         "Click again: reverse #%d",
+		"减半 #%d：平掉一半":         "Halve #%d: close half of it",
+		"再点一次：#%d 减半":         "Click again: halve #%d",
+		"这里不能放":               "It cannot be put here",
+		"这个持仓已经不在了":           "This position is no longer there",
+		"已把 #%d 的%s改到 %s":     "Moved #%d's %s to %s",
 		// 画线下单: an order from a long or short box drawn on the chart.
 		"只有多头和空头画线可以下单":          "Only a long or a short box can place an order",
 		"这个画线还没有入场价、止盈和止损":       "This drawing has no entry, target and stop yet",

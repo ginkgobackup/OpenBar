@@ -194,27 +194,159 @@ func mt5DigitsOf(v float64) int {
 	return n
 }
 
-// mt5PositionOverlay is the tag of each position on the chart: its ticket,
-// side, size and gain, and the buttons that change it. The line itself is
-// painted by drawMT5Positions; this only sits on it.
+// The marks a position's pill and its stop tags draw: the two ways of taking
+// a position off, and the grip that says a tag is held and dragged.
+var (
+	reverseIcon = svg("<path d='M3 6.2h7.6M8.4 3.8l2.4 2.4-2.4 2.4'/><path d='M13 9.8H5.4M7.6 7.4 5.2 9.8l2.4 2.4'/>")
+	halfIcon    = svg("<circle cx='8' cy='8' r='5.2'/><path d='M8 2.8a5.2 5.2 0 0 1 0 10.4z' fill='currentColor' stroke='none'/>")
+)
+
+// mt5PillButton is one of a pill's actions: 18px square, an icon, and a tip
+// that says what it does — or, where the server would refuse it, why it may
+// not be pressed. on marks the one waiting for its second press.
+func mt5PillButton(c *ui.Context, k palette, key, tip string, icon *ui.SVG, ink ui.Color, on, off bool) ui.Element {
+	b := ui.ButtonBase(c.Key(key)).Size(18, 18).Shrink(0).Center().Radius(3).
+		Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).Disabled(off)
+	if off {
+		ink = ink.Alpha(0.45)
+	}
+	switch {
+	case b.Hovered():
+		b.Background(ink.Alpha(0.18))
+	case on:
+		b.Background(ink.Alpha(0.14))
+	}
+	return b.Children(func() { ui.Icon(c, icon).Size(12, 12).TextColor(ink) })
+}
+
+// mt5PillArmed is whether one of the pill's two-step actions is armed for p.
+func mt5PillArmed(s *mt5TradeState, p mt5trade.Position) bool {
+	return s.Reduce.ArmedTicket == p.Ticket && (s.Reduce.Armed == "reverse" || s.Reduce.Armed == "half")
+}
+
+// mt5PillActions are the three things a position's pill offers while the
+// pointer is on it: shut it, take the other side, take half of it off. The
+// last two ask twice — a press that turns a position inside out costs more
+// than the press that opens one — and the tip says so on the second press.
+func (a *application) mt5PillActions(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position) {
+	s := a.mt5View()
+	blocked := a.mt5WriteBlocked()
+	off := blocked != ""
+	armRev := s.Reduce.Armed == "reverse" && s.Reduce.ArmedTicket == p.Ticket
+	armHalf := s.Reduce.Armed == "half" && s.Reduce.ArmedTicket == p.Ticket
+
+	closeTip := lang.F("平仓 #%d", p.Ticket)
+	if off {
+		closeTip = blocked
+	}
+	if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-close-%d", p.Ticket), closeTip,
+		clearIcon, k.down, false, off); b.Clicked() {
+		picked := p
+		a.afterBuild(func() { a.reviewMT5Close(picked) })
+	}
+
+	revTip := lang.F("反手 #%d：平掉这一仓，反向开同样多", p.Ticket)
+	if armRev {
+		revTip = lang.F("再点一次：#%d 反手", p.Ticket)
+	}
+	if off {
+		revTip = blocked
+	}
+	if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-reverse-%d", p.Ticket), revTip,
+		reverseIcon, t.TextMuted, armRev, off); b.Clicked() {
+		picked := p
+		a.afterBuild(func() { a.mt5ReduceArm("reverse", picked) })
+	}
+
+	halfTip := lang.F("减半 #%d：平掉一半", p.Ticket)
+	if armHalf {
+		halfTip = lang.F("再点一次：#%d 减半", p.Ticket)
+	}
+	if off {
+		halfTip = blocked
+	}
+	if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-half-%d", p.Ticket), halfTip,
+		halfIcon, t.TextMuted, armHalf, off); b.Clicked() {
+		picked := p
+		a.afterBuild(func() { a.mt5ReduceArm("half", picked) })
+	}
+}
+
+// mt5TagText is what a pill says, gathered before any is built: the fields
+// that move with the market are given one width for all of them, so that a
+// pill keeps its place while its figures do.
+type mt5TagText struct {
+	lv     mt5Level
+	picked mt5trade.Position
+	side   string
+	gain   string
+	arrow  string
+	why    string
+}
+
+// mt5PosPill is one position's pill: at rest the side, the size and the gain;
+// while the pointer is on it, the three actions before them, and the ticket —
+// which says nothing while there is only one position in the market, and
+// nothing at rest unless there are two that could be mistaken for one another.
+func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5TagText, y, gainW float32, many bool) {
+	s := a.mt5View()
+	p := tg.picked
+	tint := k.up
+	if p.Side == mt5trade.Sell {
+		tint = k.down
+	}
+	row := ui.Row(c.Key(fmt.Sprintf("mt5-pill-%d", p.Ticket))).Absolute().Right(axisW+8).Top(y).
+		Height(22).Padding(0, 7).Gap(6).AlignItems(ui.Center).Radius(4).
+		Background(k.field).Border(1, tint.Alpha(0.55)).
+		Label(lang.F("#%d %s %s", p.Ticket, tg.side, mt5Num(p.Volume)))
+	hover := row.Hovered()
+	if hover {
+		// The frame paints the entries for the stops this position does not
+		// carry only while its pill is the one the pointer is on.
+		s.PillHover = p.Ticket
+	} else if mt5PillArmed(s, p) {
+		// The pill is on screen while the pointer is on it: an arm that
+		// outlived the pointer would fire on a pill nobody is looking at.
+		a.afterBuild(a.mt5ReduceDisarm)
+	}
+	row.Children(func() {
+		if hover {
+			a.mt5PillActions(c, t, k, p)
+		}
+		// The arrow holds its width whether or not the entry is off the
+		// chart: a pill that widened every time the price crossed the pane's
+		// edge would move the buttons out from under the pointer.
+		fixedText(c, span(tg.arrow, 10, t.TextMuted, 400)).Width(8).Tooltip(tg.why).Label(tg.why)
+		fixedText(c, span(tg.side, 11.5, tint, 650))
+		fixedText(c, span(mt5Num(p.Volume), 11, t.Text, 400))
+		mt5SteadyText(c, tg.gain, gainW, 11, 600, k.move(p.Profit))
+		if hover || many {
+			fixedText(c, span(lang.F("#%d", p.Ticket), 10, t.TextMuted, 400))
+		}
+		// A position without both protective prices says so at rest: a
+		// mark that only appears under the pointer is a mark nobody looks
+		// for while the price is running.
+		if p.SL <= 0 || p.TP <= 0 {
+			ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(k.amber).
+				Tooltip(lang.T("未设止损和止盈")).Label(lang.T("未设止损和止盈"))
+		}
+	})
+}
+
+// mt5PositionOverlay is the pill of each position on the chart: the line
+// itself is painted by drawMT5Positions, this only sits on it.
+//
+// The tag used to carry everything it could do at once — ticket, both prices,
+// a stop, a target and a close. Seven blocks, wider than the market it named,
+// with the gain in the middle of them moving every tick: a button under the
+// pointer slid out from under it as the pointer reached for it.
 func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
 	if !a.mt5ChartVisible() {
+		s.PillHover = 0
 		return
 	}
-	s := a.mt5View()
-	// What each tag will say, gathered before any is drawn: the fields that
-	// change with the market are given one width for all of them, so that a
-	// tag keeps its place while its figures move.
-	type tagText struct {
-		lv     mt5Level
-		picked mt5trade.Position
-		side   string
-		gain   string
-		prices string
-		arrow  string
-		why    string
-	}
-	var tags []tagText
+	var tags []mt5TagText
 	for _, lv := range s.Levels {
 		if !a.mt5TagHolds(lv) {
 			continue
@@ -226,10 +358,7 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		}
 		// Every tag says the same things: where it was opened, where it
 		// stands, and — when the entry price is off the chart, where its
-		// line is pinned to the edge — which way it lies. The arrow is part
-		// of the steady width: it comes and goes as the chart is panned,
-		// and a row that changed width then would move every time the entry
-		// price crossed the edge of the pane.
+		// line is pinned to the edge — which way it lies.
 		arrow, why := "", ""
 		switch {
 		case lv.Off < 0:
@@ -237,46 +366,33 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		case lv.Off > 0:
 			arrow, why = "▼", lang.T("开仓价在图表下方")
 		}
-		tags = append(tags, tagText{
+		tags = append(tags, mt5TagText{
 			lv: lv, picked: picked, side: side,
-			gain:   mt5SignedMoney(picked.Profit, s.Account.Currency),
-			prices: arrow + " " + mt5PriceText(picked.PriceOpen, s.Spec.Digits) + " → " + mt5PriceText(picked.PriceNow, s.Spec.Digits),
-			arrow:  arrow, why: why,
+			gain:  mt5SignedMoney(picked.Profit, s.Account.Currency),
+			arrow: arrow, why: why,
 		})
 	}
-	gains, prices := make([]string, len(tags)), make([]string, len(tags))
+	gains := make([]string, len(tags))
 	for i := range tags {
-		gains[i], prices[i] = tags[i].gain, tags[i].prices
+		gains[i] = tags[i].gain
 	}
 	// The box is kept for a gain as large as the account's equity, not merely
 	// for the widest gain on the chart: a position's own gain crosses a power
-	// of ten every so often, and the row would step each time it did. Equity
+	// of ten every so often, and the pill would step each time it did. Equity
 	// crosses one far more rarely, and a gain that outgrows the account is not
-	// a figure to be sliding a row for.
+	// a figure to be sliding a pill for.
 	gains = append(gains, mt5SignedMoney(-(math.Pow(10, float64(mt5DigitsOf(s.Account.Equity)))-0.01),
 		s.Account.Currency))
-	// And for prices as large as the widest of the market's own, with the
-	// arrow that only an off-chart position carries: a price crossing a power
-	// of ten, or a line leaving the pane, must not move the row either.
-	top := 0.0
-	for i := range tags {
-		top = max(top, tags[i].picked.PriceOpen, tags[i].picked.PriceNow)
-	}
-	if top > 0 {
-		room := math.Pow(10, float64(mt5DigitsOf(top))) - math.Pow(10, -float64(max(s.Spec.Digits, 0)))
-		prices = append(prices, "▼ "+mt5PriceText(room, s.Spec.Digits)+" → "+mt5PriceText(room, s.Spec.Digits))
-	}
-	gainW := mt5Widest(c, gains, 11, 400)
-	priceW := mt5Widest(c, prices, 11, 400)
+	gainW := mt5Widest(c, gains, 11, 600)
 
 	used := []float32{}
-	// Where the tags were put, for the ones drawn after these: a stop's tag
+	// Where the pills were put, for the ones drawn after these: a stop's tag
 	// steps aside from a position's rather than printing over its buttons.
 	s.TagYs = s.TagYs[:0]
+	s.PillHover = 0
 	for _, tg := range tags {
-		lv, picked := tg.lv, tg.picked
-		y := lv.Y
-		// Tags step aside from one another: several positions of one market
+		y := tg.lv.Y
+		// Pills step aside from one another: several positions of one market
 		// can sit within a few points of each other.
 		for _, previous := range used {
 			if math.Abs(float64(y-previous)) < 25 {
@@ -285,37 +401,9 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		}
 		used = append(used, y)
 		s.TagYs = append(s.TagYs, y)
-		ui.Row(c.Key(lv.Key)).Absolute().Right(axisW+8).Top(y).Gap(4).AlignItems(ui.Center).
-			Padding(3, 6).Radius(4).Background(k.field).Border(1, k.accent.Alpha(0.7)).
-			Label(lang.F("#%d %s %s", picked.Ticket, tg.side, mt5Num(picked.Volume))).Children(func() {
-			ui.Text(c, lang.F("#%d", picked.Ticket)).FontSize(11).FontFeatures("tnum").
-				TextColor(t.TextMuted).Shrink(0).SingleLine()
-			ui.Text(c, lang.F("%s %s", tg.side, mt5Num(picked.Volume))).FontSize(11).
-				TextColor(t.Text).Shrink(0).SingleLine()
-			mt5SteadyText(c, tg.gain, gainW, 11, 400, k.move(picked.Profit))
-			mt5SteadyText(c, tg.prices, priceW, 11, 400, t.TextMuted).Tooltip(tg.why)
-			a.mt5StopLineButtons(c, t, k, picked, 22)
-			b := ui.ButtonBase(c.Key(fmt.Sprintf("mt5-level-close-%d", picked.Ticket))).Height(22).PaddingX(7).
-				Shrink(0).Center().Radius(4).Cursor(ui.CursorPointer).
-				Label(lang.F("平仓 #%d", picked.Ticket)).Border(1, k.line).Disabled(!a.mt5CanWrite())
-			if b.Hovered() {
-				b.Background(k.hover)
-			}
-			if b.Children(func() {
-				// The tag names the ticket it would shut, as the panel's rows
-				// do: a close is never offered without saying which position
-				// it closes.
-				fixedText(c, ui.Span{Text: lang.F("平仓 #%d", picked.Ticket), Size: 11, Weight: 600, Color: t.Text})
-			}).Clicked() {
-				// The tag holds the position as it was read, so the ticket
-				// sent is the one shown: a refresh between the click and the
-				// send must not turn it into whichever position sits in that
-				// slot now.
-				a.afterBuild(func() { a.reviewMT5Close(picked) })
-			}
-		})
+		a.mt5PosPill(c, t, k, tg, y, gainW, len(tags) > 1)
 	}
 	// The stops of the same positions, which are carried on the chart rather
-	// than typed into the dialog.
+	// than typed into the dialog, and the entries for the ones they lack.
 	a.mt5PosStopsOverlay(c, t, k)
 }
