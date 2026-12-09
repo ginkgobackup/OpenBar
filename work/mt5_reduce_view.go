@@ -83,6 +83,10 @@ func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
 	if _, ok := mt5SymbolOf(a.symbol); !ok {
 		return
 	}
+	// The lines belong to the panel that lists them: it reads them before it
+	// draws, so a file left by an older version is seen the first time the
+	// panel is opened rather than at the first tick of the watch.
+	a.mt5ReduceLinesLoad()
 	pos := a.mt5ReducePositions()
 	if len(pos) > 0 {
 		r.Had = true

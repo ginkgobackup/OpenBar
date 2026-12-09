@@ -487,16 +487,17 @@ func TestMT5ALinesFileFromBeforeSaysWhatItLeftOnTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Reduce.Lines, s.Reduce.loadedLines = nil, false
-	a.mt5ReduceLinesLoad()
+	// The panel reads the file before it draws, so this is the whole of what
+	// a trader does: open the panel on a machine that has one of the old ones.
+	a.mt5ReduceOpen(true)
+	tt.Frame()
+	tt.Frame()
 	if len(s.Reduce.Lines) != 3 {
 		t.Fatalf("%d lines came back, want the three in the file", len(s.Reduce.Lines))
 	}
 	if s.Reduce.legacyStops != 2 {
 		t.Fatalf("the file left %d stops on the server, want 2", s.Reduce.legacyStops)
 	}
-	a.mt5ReduceOpen(true)
-	tt.Frame()
-	tt.Frame()
 	note := lang.F("旧版有 %d 条全平线给服务器留过止损，本版不再管理：请到终端里核对这些持仓的止损", 2)
 	if !tt.HasText(note) {
 		t.Fatalf("the panel does not say what the old file left: %v", tt.Texts())
