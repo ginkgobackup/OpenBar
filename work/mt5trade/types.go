@@ -126,31 +126,6 @@ func (s Spec) Frozen(ref, price float64) error {
 	return Errf(CodeFrozen, nil, strconv.Itoa(s.FreezeLevel), trimFloat(math.Floor(dist)))
 }
 
-// A CheckResult is the server's answer to a check: the account as the order
-// would leave it, and whether the server would take the order at all. It
-// carries this package's types only, so the application never has to import
-// the terminal's library, which does not exist off Windows.
-type CheckResult struct {
-	Retcode     uint32
-	Balance     float64
-	Equity      float64
-	Profit      float64
-	Margin      float64
-	MarginFree  float64
-	MarginLevel float64
-	Comment     string
-}
-
-// OK is whether the server would take the order.
-//
-// A check answers with 0 for a request it would take, not with the 10009 a
-// send answers with: the trade server numbers a dry run in its own dialect,
-// where nought is "no complaint". Reading a good check as a refusal would
-// hold back every order the panel ever sent.
-func (r *CheckResult) OK() bool {
-	return r.Retcode == 0 || r.Retcode == RetcodePlaced || r.Retcode == RetcodeDone
-}
-
 // A Write is one attempt to change an account, as it happened: what was sent,
 // to which login, and what came back. The package does not write it anywhere —
 // a library that opens files behind a caller's back is a library that fills a
@@ -327,7 +302,6 @@ const (
 	CodeAccount             // Cause: the terminal's answer
 	CodePositions           // Cause: the terminal's answer
 	CodeOrders              // Cause: the terminal's answer
-	CodeCheck               // Cause: the terminal's answer
 	CodeSend                // Cause: the terminal's answer
 	CodeBadSide             // Args: the side as typed
 	CodeBadKind             // Args: the kind as typed
@@ -393,7 +367,6 @@ var codeNames = map[Code]string{
 	CodeAccount:        "mt5: account failed",
 	CodePositions:      "mt5: positions failed",
 	CodeOrders:         "mt5: orders failed",
-	CodeCheck:          "mt5: check failed",
 	CodeSend:           "mt5: send failed",
 	CodeBadSide:        "mt5: bad side",
 	CodeBadKind:        "mt5: bad kind",

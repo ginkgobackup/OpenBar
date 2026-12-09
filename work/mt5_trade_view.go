@@ -118,9 +118,9 @@ func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 // mt5Notice is what the bar could not say in its one line. The bar already
 // holds an account, a size, a kind, two buttons and a panel opener before the
 // message gets a turn, and what is left of a nine hundred point row fits three
-// characters: a refusal cut down to "预检…" is a refusal nobody read. So the
-// messages that carry a figure or an unknown outcome are drawn above the bar
-// instead, in as many lines as they take, until they are put away.
+// characters: a refusal cut down to three characters is a refusal nobody read.
+// So the messages that carry a figure or an unknown outcome are drawn above
+// the bar instead, in as many lines as they take, until they are put away.
 func (a *application) mt5Notice(c *ui.Context, t *ui.Theme, k palette, x, y, width float32) {
 	s := a.mt5View()
 	if s.Notice == "" {
@@ -141,7 +141,7 @@ func (a *application) mt5Notice(c *ui.Context, t *ui.Theme, k palette, x, y, wid
 					k.line, t.Text, 24, true, false, func() {
 						// The bar's stub is the same message: putting the
 						// notice away has to put its fragment away too, or a
-						// line reading "预检…" outlives what it stood for.
+						// cut-down line outlives what it stood for.
 						s.Notice, s.Message = "", ""
 					})
 			})
@@ -352,7 +352,6 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		ui.Text(c, lang.F("账户 %d（%s）", p.Account.Login, badge)).FontSize(12).TextColor(badgeInk).SingleLine()
 		replayDivider(c, k, false)
-		margin, shortfall := mt5PendingMargin(p, p.Account.Currency)
 		for _, row := range []struct{ name, value string }{
 			{"品种", mt5SymbolText(p.Request.Symbol)},
 			{"方向", mt5SideText(p.Request.Side)},
@@ -362,15 +361,11 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 			{"止损", mt5StopText(p.Request.SL, p.Spec.Digits)},
 			{"止盈", mt5StopText(p.Request.TP, p.Spec.Digits)},
 			{"杠杆", mt5OrderLeverageText(p)},
-			{"保证金", margin},
 		} {
 			ui.Row(c).FillWidth().Children(func() {
 				ui.Text(c, lang.T(row.name)).FontSize(12).TextColor(t.TextMuted).Width(60).Shrink(0).SingleLine()
 				ui.Text(c, row.value).FontSize(12.5).FontFeatures("tnum").TextColor(t.Text).Grow(1)
 			})
-		}
-		if shortfall != "" {
-			ui.Text(c, shortfall).FontSize(11.5).TextColor(k.down).MaxWidth(w - 32)
 		}
 		if p.Note != "" {
 			ui.Text(c, p.Note).FontSize(11.5).TextColor(t.TextMuted).MaxWidth(w - 32)

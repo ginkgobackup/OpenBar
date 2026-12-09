@@ -140,22 +140,24 @@ func TestMT5TheConfirmationNamesARealAccountAsReal(t *testing.T) {
 	}
 }
 
-// The whole of it seen at once: a real login, real money, the shortfall the
-// server named, and a send button that still sends — the figures are a
-// reading, not a lock.
-func TestMT5ARealOrderDialogShowsLiveMoneyAndWhatIsMissing(t *testing.T) {
+// The whole of it seen at once: a real login, real money, and a dialog that
+// says so in red. A trader who reads demo on a dialog about a real account
+// has been told the one wrong thing that costs money.
+func TestMT5ARealOrderIsAskedAboutAsLive(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	mt5TestReal(a)
 	s := a.mt5View()
 	s.Pending = &mt5Pending{
 		Request: mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Buy, Kind: mt5trade.Market, Volume: 0.44},
 		Account: s.Account, Spec: s.Spec,
-		Check: &mt5trade.CheckResult{Retcode: 10019, Margin: 3200.5, MarginFree: 41.5},
 	}
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-confirm-live")
+	if _, ok := tt.Find(lang.F("账户 %d（%s）", 60150934, lang.T("MT5 实盘"))); !ok {
+		t.Fatal("the dialog does not call a real account real")
+	}
 	if _, ok := tt.Find(lang.T("确认下单")); !ok {
-		t.Fatal("the send button is gone: a shortfall must not take the press away")
+		t.Fatal("the send button is not on the dialog")
 	}
 }

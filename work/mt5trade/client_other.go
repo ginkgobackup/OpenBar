@@ -48,10 +48,6 @@ func (c *Client) Send(context.Context, Request) (Result, error) { return Result{
 
 func (c *Client) Orders(context.Context, string) ([]Order, error) { return nil, ErrUnsupported }
 
-func (c *Client) Check(context.Context, Request) (*CheckResult, error) {
-	return nil, ErrUnsupported
-}
-
 func (c *Client) Close(context.Context, Position, int) (Result, error) {
 	return Result{}, ErrUnsupported
 }

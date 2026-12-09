@@ -763,32 +763,6 @@ func (c *Client) SetStops(ctx context.Context, p Position, sl, tp float64) (Resu
 	return c.submit(ctx, conn, req)
 }
 
-// Check is Send without sending: the server prices the margin, and says
-// whether it would take the order. Nothing on the account changes.
-func (c *Client) Check(ctx context.Context, r Request) (*CheckResult, error) {
-	conn, err := c.dial(ctx)
-	if err != nil {
-		return nil, err
-	}
-	sp, err := c.Spec(ctx, r.Symbol)
-	if err != nil {
-		return nil, err
-	}
-	req, err := build(sp, r)
-	if err != nil {
-		return nil, err
-	}
-	res, err := conn.OrderCheck(ctx, req)
-	if err != nil {
-		return nil, Errf(CodeCheck, err)
-	}
-	return &CheckResult{
-		Retcode: res.Retcode, Balance: res.Balance, Equity: res.Equity,
-		Profit: res.Profit, Margin: res.Margin, MarginFree: res.MarginFree,
-		MarginLevel: res.MarginLevel, Comment: res.Comment,
-	}, nil
-}
-
 // submit is one round trip to the trade server.
 func (c *Client) submit(ctx context.Context, conn *gomt5.Client, req gomt5.TradeRequest) (Result, error) {
 	start := time.Now()

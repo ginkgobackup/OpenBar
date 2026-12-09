@@ -23,28 +23,6 @@ func TestSlippageFollowsTheSpreadOfTheMarket(t *testing.T) {
 	}
 }
 
-// A check answers 0 for a request it would take; a send answers 10009. Both
-// mean "yes", and a panel that only knew the send's dialect would read every
-// good check as a refusal and hold back every order it ever sent.
-func TestACheckSaysYesWithNought(t *testing.T) {
-	for _, c := range []struct {
-		code uint32
-		want bool
-	}{
-		{0, true},
-		{RetcodePlaced, true},
-		{RetcodeDone, true},
-		{10019, false},
-		{10014, false},
-		{10029, false},
-	} {
-		r := &CheckResult{Retcode: c.code}
-		if got := r.OK(); got != c.want {
-			t.Errorf("retcode %d: OK = %v, want %v", c.code, got, c.want)
-		}
-	}
-}
-
 // The freeze distance is the band around the quote where the market takes no
 // trade operation at all: a stop set inside it is not "tight", it is a change
 // the server refuses with a bare 10029 while the terminal draws nothing.

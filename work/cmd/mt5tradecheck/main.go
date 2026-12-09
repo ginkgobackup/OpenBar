@@ -162,19 +162,6 @@ func main() {
 		fmt.Printf("\npending orders: %d\n", len(ords))
 	}
 
-	// A check prices the margin without sending anything.
-	vol := sp.MinVolume
-	side, kind := mt5trade.Buy, mt5trade.Market
-	chk, err := c.Check(ctx, mt5trade.Request{Symbol: *symbol, Side: side, Kind: kind, Volume: vol})
-	if err != nil {
-		fmt.Printf("\ncheck %.2f lots ERR: %v\n", vol, err)
-		os.Exit(0)
-	}
-	fmt.Printf("\ncheck %.2f lots %s at market: retcode %d margin %.2f free after %.2f level %.2f\n",
-		vol, side, chk.Retcode, chk.Margin, chk.MarginFree, chk.MarginLevel)
-	if !chk.OK() {
-		fmt.Printf("  order check answered retcode %d (%s): its margins are what count, see below\n", chk.Retcode, chk.Comment)
-	}
 	if !*probe {
 		fmt.Println("\nnothing was sent: -probe sends one demo order and closes it")
 		return

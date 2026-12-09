@@ -27,7 +27,7 @@ func TestTheTradeLogHoldsWhatWasSentAndWhatCameBack(t *testing.T) {
 	})
 	appendTradeLog(path, mt5trade.Write{
 		At: at, Terminal: "MetaTrader 5 - TradeMaxGlobal-Live", Login: 60150934,
-		Demo: false, Op: "precheck", Symbol: "XAUUSD", Volume: 1,
+		Demo: false, Op: "open", Symbol: "XAUUSD", Volume: 1,
 		Retcode: 10019, Err: "no money",
 	})
 

@@ -450,16 +450,9 @@ func init() {
 		// A real account: locked until somebody answers for it by name, and
 		// asked about on every order even when the switch says otherwise.
 		"实盘账户还没解锁：在「MT5 账户」面板里确认用这个账户交易": "This real account is not unlocked yet: confirm it in the MT5 account panel before trading",
-		// What the confirmation reads off the server while it is open: the
-		// money the order takes, which is not a figure the panel can work
-		// out for itself. A shortfall is said, not acted on.
-		"查询中…":       "reading…",
-		"%s · 可用 %s": "%s · %s free",
-		"保证金不够，差 %s": "not enough margin, %s short",
-		"服务器会拒绝：%s":  "the server would refuse it: %s",
-		"结果未知…":      "Outcome unknown…",
-		"收起这条消息":     "Dismiss this message",
-		"下单消息":       "Ordering message",
+		"结果未知…":  "Outcome unknown…",
+		"收起这条消息": "Dismiss this message",
+		"下单消息":   "Ordering message",
 		"价格离现价只有 %s 点，本品种在 %s 点内冻结一切改单和撤单：往远处放": "The price is only %s points from the quote, and this market freezes every change and cancellation within %s points: move it further out",
 		"这笔请求正被服务器处理：等几秒再看持仓，不要重复提交":            "The server is still processing this request: wait a few seconds and check the positions; do not submit it again",
 		"订单或持仓被冻结：价格离现价太近，本品种在这个距离内不接受改单":       "The order or position is frozen: the price is too close to the quote, and this market does not accept changes within that distance",
