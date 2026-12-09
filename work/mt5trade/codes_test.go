@@ -9,9 +9,9 @@ import (
 // A string a trader may read must not be written here: this package is asked
 // the same thing by a panel that speaks two languages, so it answers in
 // neither. Its failures are Codes, and the wording is where the reading is.
-//
-// The one Chinese left is data, not a sentence: isDemo matches a broker's own
-// window title, which says 模拟账户 in Chinese.
+// Nothing in this package says a word in any language any more, Chinese or
+// otherwise: even the question of whether an account is a demo one is answered
+// by the account's own TradeMode.
 var readable = regexp.MustCompile("[\u4e00-\u9fff]")
 
 // TestNoReadableStringsInErrors is the guard that keeps a bare Chinese error

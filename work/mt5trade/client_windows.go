@@ -210,13 +210,24 @@ func (c *Client) Account(ctx context.Context) (Account, error) {
 		Expert:        info.TradeExpert,
 		Hedge:         info.MarginMode == 2 || strings.Contains(strings.ToLower(title), "hedge"),
 		FIFO:          info.FIFOClose,
-		Demo:          isDemo(info.Server, title),
+		// The account says what it is: 0 demo, 1 contest, 2 real. It used to
+		// be read off the server's name and the window's title, which is the
+		// one guess standing between this panel and real money — a broker
+		// whose live server carries "demo" in its name was let through, and
+		// a demo one that says nothing about itself was turned away.
+		Demo: isDemoAccount(info.TradeMode),
 	}
 	c.mu.Lock()
 	c.acct, c.known = acct, true
 	c.mu.Unlock()
 	return acct, nil
 }
+
+// isDemoAccount is whether an account's own TradeMode says it is a demo one:
+// 0 demo, 1 contest, 2 real. A contest trades real money and is not demo, so
+// the one question "may this panel write here" has the same answer for both
+// of the modes that are not a demo.
+func isDemoAccount(mode int64) bool { return mode == 0 }
 
 // guard refuses a write when the terminal is serving another account than
 // the one this client was made for. It reads the login first, so an account
@@ -235,18 +246,6 @@ func (c *Client) guard(ctx context.Context) error {
 		return Errf(CodeLiveAccount, nil, strconv.FormatInt(acct.Login, 10), acct.Server)
 	}
 	return nil
-}
-
-// isDemo reads a login's kind from what the server and the terminal call it:
-// TradeMax names its demo server "-Demo" and puts "模拟账户" in the title.
-func isDemo(server, title string) bool {
-	for _, s := range []string{server, title} {
-		l := strings.ToLower(s)
-		if strings.Contains(l, "demo") || strings.Contains(s, "模拟") {
-			return true
-		}
-	}
-	return false
 }
 
 // Positions lists every open position, or just symbol's when it is not "".
@@ -330,12 +329,20 @@ func kindOf(t gomt5.OrderType) Kind {
 	return Market
 }
 
-// fillingType is the filling mode the server accepts for symbol: the
-// terminal offers three, of which FOK is the one most servers take for a
-// market order and RETURN for a pending one.
+// fillingType is the filling mode the server accepts for symbol.
+//
+// mode is MQL5's SYMBOL_FILLING_MODE bitmap, which has three bits: FOK 1,
+// IOC 2, BOC 4. RETURN is not one of them — it is a filling of its own that
+// has no bit, and it is only legal on a pending order. This function read the
+// bit for BOC as RETURN and asked for it first, so on a symbol that supports
+// book-or-cancel every market order went out as RETURN and came back 10030
+// "unsupported filling".
+//
+// A market order fills whole or in part and is never returned, so it asks for
+// FOK where the symbol lists it and IOC otherwise. A pending order is returned
+// by default: that is what "return" is for, and it needs no bit to be allowed.
 func fillingType(mode int64, pending bool) gomt5.OrderFilling {
-	// The mode's bits: FOK is 1, IOC 2, RETURN 4, BOC 8.
-	if mode&4 != 0 {
+	if pending {
 		return gomt5.OrderFillingReturn
 	}
 	if mode&1 != 0 {
@@ -344,9 +351,9 @@ func fillingType(mode int64, pending bool) gomt5.OrderFilling {
 	if mode&2 != 0 {
 		return gomt5.OrderFillingIOC
 	}
-	if pending {
-		return gomt5.OrderFillingReturn
-	}
+	// A symbol that lists neither cannot fill a market order at all. FOK is
+	// asked for anyway: the server says so in its own words, which is more
+	// use to a trader than this package guessing at a mode it cannot know.
 	return gomt5.OrderFillingFOK
 }
 

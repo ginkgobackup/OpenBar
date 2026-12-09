@@ -2,7 +2,6 @@ package main
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -481,18 +480,10 @@ func mt5ShortTitle(title string) string {
 // mt5ModeText is a title's field with the account's mode named in the
 // language shown, where the field says it.
 func mt5ModeText(f string) string {
-	if mt5SaysDemo(f) {
+	if mt5IsDemoTitle(f) {
 		return lang.T("模拟账户")
 	}
 	return f
-}
-
-// mt5SaysDemo is whether a title's field says the account is a demo one:
-// "demo" as brokers without Chinese write it, 模拟 as the demo terminal here
-// is titled.
-func mt5SaysDemo(f string) bool {
-	low := strings.ToLower(f)
-	return strings.Contains(low, "demo") || strings.Contains(f, "模拟")
 }
 
 // splitOn splits s on sep.
