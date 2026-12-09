@@ -886,9 +886,11 @@ func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp m
 			case line == nil:
 				s.Message = lang.F("已平掉 #%d %s 手，成交价 %s", ticket, mt5Num(res.Volume),
 					mt5PriceText(res.Price, sp.Digits))
-			case !full && res.Volume+1e-9 < vol:
-				// Only part of it filled: what is left gets a line of its
-				// own, in lots, at the same price.
+			case res.Volume+1e-9 < vol:
+				// Only part of it filled — a full close included, since the
+				// server can take a size in pieces. What is left gets a line of
+				// its own, in lots, at the same price: the position is still
+				// there, smaller, and the line that spoke for it is spent.
 				rest := mt5ReduceVolumeRest(sp, vol, res.Volume)
 				if rest <= 0 {
 					mt5ReduceDrop(r, key)
@@ -936,7 +938,7 @@ func mt5ReduceVolumeRest(sp mt5trade.Spec, asked, filled float64) float64 {
 		return 0
 	}
 	if sp.VolumeStep > 0 {
-		rest = math.Round(math.Floor(rest/sp.VolumeStep+1e-9)*sp.VolumeStep*1e6) / 1e6
+		rest = mt5trade.FloorVolume(rest, sp.VolumeStep)
 	}
 	if sp.MinVolume > 0 && rest < sp.MinVolume {
 		return 0 // less than the market takes is not a line to leave behind

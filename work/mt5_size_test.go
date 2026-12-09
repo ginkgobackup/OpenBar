@@ -231,8 +231,8 @@ func TestMT5LotsFloorKeepsAnOddStepDecimals(t *testing.T) {
 	if lots != 0.75 {
 		t.Fatalf("lots = %v, want 0.75", lots)
 	}
-	if mt5StepDecimals(0.25) != 2 {
-		t.Fatalf("a step of 0.25 has %d decimals, want 2", mt5StepDecimals(0.25))
+	if mt5trade.StepDecimals(0.25) != 2 {
+		t.Fatalf("a step of 0.25 has %d decimals, want 2", mt5trade.StepDecimals(0.25))
 	}
 }
 

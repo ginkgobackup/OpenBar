@@ -319,7 +319,10 @@ func mt5ReduceVolume(sp mt5trade.Spec, held, val float64, isPercent bool) (float
 	}
 	vol := target
 	if sp.VolumeStep > 0 {
-		vol = math.Round(math.Floor(target/sp.VolumeStep+1e-9)*sp.VolumeStep*1e6) / 1e6
+		// The step is cut by the same function the order itself is cut by:
+		// a close of 0.3 lots on a market whose step is 0.25 is a close the
+		// server refuses, however it was worked out here.
+		vol = mt5trade.FloorVolume(target, sp.VolumeStep)
 	}
 	if sp.MinVolume > 0 && vol < sp.MinVolume {
 		vol = sp.MinVolume
@@ -582,9 +585,16 @@ func (a *application) closeMT5Part(p mt5trade.Position, vol float64) {
 		defer c.Disconnect()
 		res, err := c.ClosePart(ctx, target, vol, 50)
 		var msg string
-		if err != nil {
+		switch {
+		case err != nil:
 			msg = mt5ErrorText(err)
-		} else {
+		case res.Volume+1e-9 < vol:
+			// The size asked for and the size the server took: a cut that
+			// took half the lots leaves the rest of them open, and saying
+			// only "closed" over it hides a position still on the book.
+			msg = lang.F("减仓 #%d 只成交了 %s 手，成交价 %s，剩下的还在持仓里",
+				target.Ticket, mt5Num(res.Volume), mt5PriceText(res.Price, digits))
+		default:
 			msg = lang.F("已减仓 #%d %s 手，成交价 %s", target.Ticket, mt5Num(res.Volume),
 				mt5PriceText(res.Price, digits))
 		}
@@ -652,13 +662,25 @@ func (a *application) mt5ReversePosition(p mt5trade.Position) {
 		defer cancel()
 		defer c.Disconnect()
 		var msg string
-		if _, err := c.Close(ctx, target, 50); err != nil {
+		closed, err := c.Close(ctx, target, 50)
+		switch {
+		case err != nil:
 			msg = lang.F("反手失败：#%d 没有平掉（%s），没有反向开仓", target.Ticket, mt5ErrorText(err))
-		} else if res, err := c.Send(ctx, open); err != nil {
-			msg = lang.F("已平掉 #%d，但反向开仓失败：%s", target.Ticket, mt5ErrorText(err))
-		} else {
-			msg = lang.F("已反手：平掉 #%d，反向 %s %s 手，成交价 %s", target.Ticket,
-				mt5SideText(open.Side), mt5Num(res.Volume), mt5PriceText(res.Price, digits))
+		case closed.Volume <= 0:
+			msg = lang.F("反手没有执行：#%d 一手都没平掉，没有反向开仓", target.Ticket)
+		default:
+			// The reverse is opened for what actually closed: on a part fill
+			// the whole size would leave the account short twice over, once
+			// by the position that did not close and once by the new one.
+			open.Volume = math.Min(closed.Volume, target.Volume)
+			if res, err := c.Send(ctx, open); err != nil {
+				msg = lang.F("已平掉 #%d %s 手，但反向开仓失败：%s", target.Ticket,
+					mt5Num(closed.Volume), mt5ErrorText(err))
+			} else {
+				msg = lang.F("已反手：平掉 #%d %s 手，反向 %s %s 手，成交价 %s", target.Ticket,
+					mt5Num(closed.Volume), mt5SideText(open.Side), mt5Num(res.Volume),
+					mt5PriceText(res.Price, digits))
+			}
 		}
 		a.post(func() {
 			mt5.mu.Lock()

@@ -304,6 +304,22 @@ func TestMT5ReduceRemainder(t *testing.T) {
 	}
 }
 
+// A remainder is cut at the market's own step, like every other size: on a
+// market that trades in quarters, half a lot closed out of one leaves a
+// quarter, not 0.5 rounded into something the server refuses.
+func TestMT5ReduceRemainderKeepsAnOddStep(t *testing.T) {
+	sp := mt5trade.Spec{VolumeStep: 0.25, MinVolume: 0.25}
+	if rest := mt5ReduceVolumeRest(sp, 1.0, 0.6); rest != 0.25 {
+		t.Fatalf("the remainder is %v, want 0.25", rest)
+	}
+	if rest := mt5ReduceVolumeRest(sp, 0.75, 0.25); rest != 0.5 {
+		t.Fatalf("the remainder is %v, want 0.5", rest)
+	}
+	if rest := mt5ReduceVolumeRest(sp, 0.5, 0.5); rest != 0 {
+		t.Fatal("a close that filled has a remainder")
+	}
+}
+
 // The lines are kept between runs: a line drawn and left running is still a
 // line when the app is opened again.
 func TestMT5ReduceLinesAreKeptBetweenRuns(t *testing.T) {

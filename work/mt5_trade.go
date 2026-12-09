@@ -882,12 +882,11 @@ func (a *application) sendMT5(req mt5trade.Request) {
 		defer cancel()
 		defer c.Disconnect()
 		res, err := c.Send(ctx, req)
-		var msg string
+		msg := ""
 		if err != nil {
 			msg = mt5ErrorText(err)
 		} else {
-			msg = lang.F("已成交：%s %s %s 手，成交价 %s",
-				mt5SideText(req.Side), req.Symbol, mt5Num(req.Volume), mt5PriceText(res.Price, digits))
+			msg = mt5FillText(req.Side, req.Symbol, req.Volume, res, digits)
 		}
 		a.post(func() {
 			mt5.mu.Lock()
@@ -895,6 +894,8 @@ func (a *application) sendMT5(req mt5trade.Request) {
 			s.Message = msg
 			// The lines stood for this one order: once it is filled they are
 			// spent, and leaving them would offer to send it a second time.
+			// A part fill counts here too: what did not fill is not resting
+			// anywhere, so a line left behind would send the whole size again.
 			if err == nil {
 				s.Line = nil
 			}
@@ -902,6 +903,20 @@ func (a *application) sendMT5(req mt5trade.Request) {
 		})
 		a.refreshMT5(true)
 	})
+}
+
+// mt5FillText is what the panel says about an order the server answered: the
+// whole of it, or the part it took and the part it did not. A part fill said
+// as a plain fill leaves a trader holding a size they did not ask for and
+// believing they hold the one they did.
+func mt5FillText(side mt5trade.Side, symbol string, asked float64, res mt5trade.Result, digits int) string {
+	if res.Partial() && res.Volume+1e-9 < asked {
+		return lang.F("部分成交：%s %s %s 手，成交价 %s，还有 %s 手没成交",
+			mt5SideText(side), symbol, mt5Num(res.Volume),
+			mt5PriceText(res.Price, digits), mt5Num(math.Max(asked-res.Volume, 0)))
+	}
+	return lang.F("已成交：%s %s %s 手，成交价 %s",
+		mt5SideText(side), symbol, mt5Num(asked), mt5PriceText(res.Price, digits))
 }
 
 // closeMT5Position shuts one position at market, the one named by its ticket:
@@ -947,9 +962,15 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 		defer c.Disconnect()
 		res, err := c.Close(ctx, p, 50)
 		var msg string
-		if err != nil {
+		switch {
+		case err != nil:
 			msg = mt5ErrorText(err)
-		} else {
+		case res.Partial() && res.Volume+1e-9 < p.Volume:
+			// Said with the size that went: "closed" over half a position
+			// is the sentence that makes a trader stop looking at it.
+			msg = lang.F("#%d 只平掉了 %s 手，还剩 %s 手", p.Ticket,
+				mt5Num(res.Volume), mt5Num(math.Max(p.Volume-res.Volume, 0)))
+		default:
 			msg = lang.F("已平仓 #%d，成交价 %s", p.Ticket, mt5PriceText(res.Price, digits))
 		}
 		a.post(func() {

@@ -779,7 +779,12 @@ func (c *Client) submit(ctx context.Context, conn *gomt5.Client, req gomt5.Trade
 		return Result{}, Errf(CodeSend, err)
 	}
 	out := result(res)
-	if !out.OK() {
+	// A part-filled order is not a refused one: a deal went through and the
+	// rest of the size is still on the book. Returning it as an error would
+	// have every caller report a trade that did not happen, and the one that
+	// matters — a close — would be retried against a position that is now
+	// smaller than the size asked for.
+	if !out.OK() && !out.Partial() {
 		return out, &ErrRejected{Retcode: out.Retcode, Comment: out.Comment, Result: out}
 	}
 	return out, nil

@@ -170,13 +170,22 @@ type Result struct {
 	Comment    string
 }
 
-// OK is whether the server took the order.
+// OK is whether the server took the whole of the order.
 func (r Result) OK() bool { return r.Retcode == RetcodePlaced || r.Retcode == RetcodeDone }
 
-// Placed and Done are the success codes: an order accepted, and a deal done.
+// Partial is whether the server took part of it: a deal went through, the
+// money moved, and what is left is still open. Treated as a failure this is
+// the worst of both answers — the panel says nothing happened while the
+// position it was asked to close is still there, smaller, and the request is
+// repeated a few seconds later against a size that no longer exists.
+func (r Result) Partial() bool { return r.Retcode == RetcodePartial }
+
+// Placed, Done and Partial are the answers that mean something happened: an
+// order accepted, a deal done, and a deal done for part of the size.
 const (
-	RetcodePlaced uint32 = 10009
-	RetcodeDone   uint32 = 10008
+	RetcodePlaced  uint32 = 10009
+	RetcodeDone    uint32 = 10008
+	RetcodePartial uint32 = 10010
 )
 
 // Code says why a call failed. It is data, not a sentence: this package is
@@ -333,28 +342,50 @@ func RoundVolume(v, step, minVol, maxVol float64) (float64, bool) {
 // roundVolume takes v down to the market's step without going under its
 // minimum, and reports whether the step left anything to trade at all.
 func roundVolume(v, step, minVol, maxVol float64) (float64, bool) {
-	if !(v > 0) || !(step > 0) {
-		return 0, false
-	}
-	// The step is a price-like decimal, so the division is done on whole
-	// steps to keep 0.01 from becoming 0.009999999999999998.
-	n := math.Floor(v/step + 1e-9)
-	out := n * step
-	if scale := decimalScale(step); scale > 0 {
-		p := math.Pow(10, float64(scale))
-		out = math.Round(out*p) / p
-	}
-	if out < minVol || (maxVol > 0 && out > maxVol) || out <= 0 {
+	out := FloorVolume(v, step)
+	if out <= 0 || out < minVol || (maxVol > 0 && out > maxVol) {
 		return 0, false
 	}
 	return out, true
 }
 
-// decimalScale is how many decimals a step needs as the terminal writes it:
-// below a tick a step is written out to its own last digit, so 0.01 is 2
-// rather than the 17 a float's shortest rounded form would give.
-func decimalScale(v float64) int {
-	return -int(math.Floor(math.Log10(v) + 1e-9))
+// FloorVolume takes v down to the market's step and does nothing else: no
+// minimum, no maximum. This is the one place the step is applied, so a size
+// the panel works out and a size it sends are cut the same way — the rule was
+// written four times in this tree and drifted: one copy counted a step of
+// 0.25 as a single decimal, and rounding 0.25 to one decimal turned a size up
+// to 0.3, which is neither the size asked for nor on the step.
+func FloorVolume(v, step float64) float64 {
+	if !(v > 0) || !(step > 0) {
+		return 0
+	}
+	// The step is a price-like decimal, so the division is done on whole
+	// steps to keep 0.01 from becoming 0.009999999999999998.
+	n := math.Floor(v/step + 1e-9)
+	out := n * step
+	// Multiplying whole steps back out leaves a tail the terminal would
+	// refuse and the trader could not read: 727 * 0.01 is 7.2700000000000005.
+	// Cut it at the step's own decimals — the length of the step as written,
+	// not its power of ten.
+	if d := StepDecimals(step); d > 0 {
+		p := math.Pow(10, float64(d))
+		out = math.Round(out*p) / p
+	}
+	return out
+}
+
+// StepDecimals is how many decimals the market's lot step carries: 2 for 0.01
+// and also for 0.25, 3 for 0.025. A step is a decimal someone chose, so its
+// own last digit is where the size stops — not the power of ten below it,
+// which is one short as soon as the step is not 1, 2 or 5 times one.
+func StepDecimals(step float64) int {
+	for d := 0; d < 8; d++ {
+		scaled := step * math.Pow(10, float64(d))
+		if math.Abs(scaled-math.Round(scaled)) <= 1e-9 {
+			return d
+		}
+	}
+	return 8
 }
 
 // trimFloat is v with the shortest decimals that read back as v.

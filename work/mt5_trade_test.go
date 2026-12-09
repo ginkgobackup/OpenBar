@@ -4,6 +4,7 @@ import (
 	"errors"
 	"image/color"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -673,5 +674,36 @@ func TestMT5StopsClearOfAsksForTheMarketDistance(t *testing.T) {
 	}
 	if err := mt5StopsClearOf(sp, 2000.00, mt5trade.Sell, 2001.10, 0); err != nil {
 		t.Fatalf("a short's stop clear of the market's level was refused: %v", err)
+	}
+}
+
+// A part fill is said as one, with both sizes: what the server took and what
+// it left. Said as a plain fill it reads as the size that was asked for, and
+// a trader holding less than they believe they hold is a trader who does not
+// know what they are exposed to.
+func TestMT5APartFillSaysBothSizes(t *testing.T) {
+	part := mt5trade.Result{Retcode: mt5trade.RetcodePartial, Volume: 0.6, Price: 3400}
+	said := mt5FillText(mt5trade.Buy, "XAUUSD", 1.0, part, 2)
+	if !strings.Contains(said, "部分成交") {
+		t.Fatalf("a part fill was said as %q", said)
+	}
+	if !strings.Contains(said, "0.6") || !strings.Contains(said, "0.4") {
+		t.Fatalf("the fill and what it left are not both named: %q", said)
+	}
+	whole := mt5trade.Result{Retcode: mt5trade.RetcodeDone, Volume: 1.0, Price: 3400}
+	if got := mt5FillText(mt5trade.Buy, "XAUUSD", 1.0, whole, 2); strings.Contains(got, "部分") ||
+		!strings.Contains(got, "已成交") {
+		t.Fatalf("a whole fill was said as %q", got)
+	}
+}
+
+// A fill that took the whole size leaves nothing behind, so nothing is said
+// about a remainder: a part fill reported for a whole one would be the same
+// lie from the other side.
+func TestMT5AFillThatFilledSaysNoRemainder(t *testing.T) {
+	full := mt5trade.Result{Retcode: mt5trade.RetcodePartial, Volume: 1.0, Price: 3400}
+	said := mt5FillText(mt5trade.Sell, "XAUUSD", 1.0, full, 2)
+	if strings.Contains(said, "还有 0 手") {
+		t.Fatalf("a filled size was said to have a remainder: %q", said)
 	}
 }
