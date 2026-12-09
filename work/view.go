@@ -505,6 +505,7 @@ func (a *application) cellBox(c *ui.Context, t *ui.Theme, k palette, i int, box 
 		})
 		outside = box.PressedOutside()
 		a.loadOlder()
+		a.syncFootprint()
 	})
 	return outside
 }
@@ -769,9 +770,9 @@ func (a *application) zoomBar(c *ui.Context, k palette, hx, hy float32, over boo
 	a.setActive(slices.Index(a.cells, a.cell))
 	switch {
 	case inClick:
-		a.view.zoom(zoomPerNotch, a.plotW/2, a.plotW, n)
+		a.view.zoom(zoomPerNotch, a.plotW/2, a.plotW, n, a.widest())
 	case outClick:
-		a.view.zoom(1/zoomPerNotch, a.plotW/2, a.plotW, n)
+		a.view.zoom(1/zoomPerNotch, a.plotW/2, a.plotW, n, a.widest())
 	case backClick:
 		a.view.pan(a.view.spacing) // a bar back
 	case onClick:
@@ -817,6 +818,9 @@ func cornerButton(c *ui.Context, k palette, text, tip string, on bool) ui.Elemen
 // them come and go with the price and the layout.
 func (a *application) chartMenu(m *ui.Menu, price float64) {
 	st := &a.set.Chart
+	if !math.IsNaN(price) && m.Item(lang.F("复制价格 %s", a.commaPrice(a.symbol, price))).ID("copy-price").Chosen() {
+		a.copyText(a.priceText(a.symbol, price))
+	}
 	if m.Item(lang.T("重置图表")).ID("reset").Chosen() {
 		a.resetView()
 	}
@@ -999,7 +1003,7 @@ func (a *application) chartInput(ev ui.InputEvent) bool {
 		case sideways:
 			a.view.pan(-ev.DX)
 		default:
-			a.view.zoom(float32(f), ev.X, a.plotW, n)
+			a.view.zoom(float32(f), ev.X, a.plotW, n, a.widest())
 		}
 	default:
 		return false
@@ -1040,7 +1044,7 @@ func (a *application) glideStep(now time.Time, still bool) bool {
 	dz, dp := g.zoom*k, g.pan*float32(k)
 	g.zoom, g.pan, g.at = g.zoom-dz, g.pan-dp, now
 	if dz != 0 {
-		a.view.zoom(float32(math.Exp(dz)), g.x, a.plotW, n)
+		a.view.zoom(float32(math.Exp(dz)), g.x, a.plotW, n, a.widest())
 	}
 	a.view.pan(dp)
 	a.clampView(&a.view, a.plotW, n)

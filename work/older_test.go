@@ -126,7 +126,7 @@ func TestOlderAskedWhereverThePlotIs(t *testing.T) {
 			a, posts := pagedApp(t, f, n)
 			a.plotW = 3000 // at the smallest spacing, room for 12000 bars
 			a.view = view{spacing: minSpacing, offset: tc.at}
-			a.view.clamp(a.plotW, n)
+			a.clampView(&a.view, a.plotW, n)
 			a.loadOlder()
 			if !a.older {
 				t.Fatalf("no page asked for with the view at %v", a.view.offset)

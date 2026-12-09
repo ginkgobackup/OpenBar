@@ -70,6 +70,8 @@ type application struct {
 	splitHeld   string                   // the line between charts being dragged
 	layoutMenu  bool                     // the layout menu is open
 	tabMenu     bool                     // the menu a new tab starts from is open
+	tabsSub     bool                     // the layout menu shows the ways a new tab starts
+	pendTab     *tabSettings             // the tab the search makes once it picks a market
 	watchMenu   bool                     // the menu of where the watchlist goes is open
 	ivMenu      bool                     // the menu of every bar size is open
 	typeMenu    bool                     // the menu of chart types is open
@@ -119,20 +121,27 @@ type application struct {
 	mt5Listed  []market.MT5Symbol // the MT5 terminal's markets, beyond the known ones
 	mt5Asking  bool
 	mt5Asked   time.Time
-	searchGen  int // grows as what the search looks through changes
-	watchList  ui.ListState
-	found      foundCache
-	priced     map[string]time.Time // when the results' prices were asked for
-	dayOpens   map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
-	ext        map[string]extState  // US stocks' pre-market and after-hours prices, by symbol
-	paper      paperForm            // the live paper trading bar's order being made
-	trading    tradingState
-	realTrade  realTradingState
+	// The search's instrument lists, cached on disk so it works before they
+	// come. The fetchers are fields so it can be tested without a network.
+	allFetch, perpFetch, othersFetch func(context.Context) ([]market.Ticker, error)
+	searchGen                        int // grows as what the search looks through changes
+	watchList                        ui.ListState
+	found                            foundCache
+	priced                           map[string]time.Time // when the results' prices were asked for
+	dayOpens                         map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
+	ext                              map[string]extState  // US stocks' pre-market and after-hours prices, by symbol
+	paper                            paperForm            // the live paper trading bar's order being made
+	trading                          tradingState
+	realTrade                        realTradingState
 
 	searchIdx         int
 	searchReveal      bool
 	searchShown       searchFilter
 	visibleSearchHits []market.Ticker
+
+	// tradesOf is where a footprint's trades come from: false for a market
+	// without them. A field, for the tests.
+	tradesOf func(sym string) (tradeFeed, bool)
 
 	// The drawings: the tool in hand, what is copied and on which market.
 	tool    string
@@ -266,13 +275,15 @@ type application struct {
 	autoTrade     autoTradeRuntime
 	tradeNotifyOn bool
 
-	// What leaves the window, main.go's: a desktop notification, a PNG
-	// put on the clipboard, and files saved where the user picks, name
+	// What leaves the window, main.go's: a desktop notification, text and
+	// a PNG put on the clipboard, and files saved where the user picks, name
 	// suggested ("" when canceled). The tests keep them in.
 	notifyDesktop func(title, body string)
+	copyText      func(text string)
 	copyImage     func(png []byte) error
 	saveImage     func(name string, png []byte) (string, error)
 	saveCSV       func(name string, data []byte) (string, error)
+	saveXLSX      func(name string, data []byte) (string, error)
 	syncer        syncer
 }
 
@@ -308,12 +319,25 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		indAlertSeries: map[int64]*series{},
 		webhookHTTP:    &http.Client{Timeout: 10 * time.Second},
 		notifyDesktop:  func(string, string) {},
+		copyText:       func(string) {},
 		copyImage:      func([]byte) error { return errors.New("no clipboard") },
 		saveImage:      func(string, []byte) (string, error) { return "", nil },
 		saveCSV:        func(string, []byte) (string, error) { return "", nil },
+		saveXLSX:       func(string, []byte) (string, error) { return "", nil },
 		icons:          newIcons("", bin.Icons, bin.Icon),
 		lang:           ownLanguage(),
 		menuPrice:      math.NaN(),
+	}
+	// Read the clients at call time: tests and proxies can replace them after
+	// the application is built.
+	a.allFetch = func(ctx context.Context) ([]market.Ticker, error) { return a.bin.Tickers(ctx) }
+	a.perpFetch = func(ctx context.Context) ([]market.Ticker, error) {
+		return market.Exchanges[0].Perp(a.bin.HTTP).Tickers(ctx)
+	}
+	a.othersFetch = func(ctx context.Context) ([]market.Ticker, error) { return fetchOtherTickers(ctx, a.bin.HTTP) }
+	a.tradesOf = func(sym string) (tradeFeed, bool) {
+		tf, ok := a.feedOf(sym).(tradeFeed)
+		return tf, ok
 	}
 	for _, ts := range set.Tabs {
 		t := &tab{tabSettings: ts}
@@ -342,6 +366,15 @@ func maxDrawingID(all map[string][]drawing) (id int64) {
 }
 
 func (a *application) start() {
+	// A day-old price step is still right. Load them before the charts and
+	// the quotes start so neither asks the exchange for symbols we know.
+	if refresh := a.loadSymbolInfoCache(); len(refresh) > 0 {
+		a.spawn(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			a.lookup(ctx, refresh)
+		})
+	}
 	a.opening = true // the charts ask for their bars: nothing new to keep yet
 	for _, t := range a.tabs {
 		a.openTab(t)
@@ -858,6 +891,29 @@ func (a *application) stocksFor(q string) []market.Instrument {
 	return market.WithPopular(slices.Clone(a.usFound[q]))
 }
 
+// loadSymbolInfoCache puts yesterday's price steps in place before the first
+// quote request. It reports the watched symbols that need a background
+// refresh when the file is older than a day; a fresh file needs none.
+func (a *application) loadSymbolInfoCache() []string {
+	cached, ok, fresh := a.readSymbolCache(a.marketCacheFile("symbol-info.json"))
+	if !ok {
+		return nil
+	}
+	for name, sym := range cached {
+		a.infos[name] = sym
+	}
+	if fresh {
+		return nil
+	}
+	var refresh []string
+	for _, name := range a.quotedSymbols() {
+		if _, ok := cached[name]; ok {
+			refresh = append(refresh, name)
+		}
+	}
+	return refresh
+}
+
 // loadUS reads the list of US stocks from the cache folder or, a week old or
 // missing, from Nasdaq, keeping the old one if Nasdaq does not answer.
 func (a *application) loadUS() {
@@ -1174,7 +1230,8 @@ func byFeed(names []string) (groups [][]string) {
 }
 
 // lookup fetches names and price steps. One delisted name fails a batch, so
-// then it asks one by one.
+// then it asks one by one. The UI thread alone keeps a.infos and its copy on
+// disk, so lookups running at once never write the file over each other.
 func (a *application) lookup(ctx context.Context, names []string) {
 	var syms []market.Symbol
 	for _, group := range byFeed(names) {
@@ -1189,25 +1246,35 @@ func (a *application) lookup(ctx context.Context, names []string) {
 		}
 		syms = append(syms, got...)
 	}
+	if len(syms) == 0 {
+		return
+	}
 	a.post(func() {
 		for _, s := range syms {
 			a.infos[s.Name] = s
 		}
+		a.searchGen++
+		a.writeSymbolCache(a.marketCacheFile("symbol-info.json"), a.infos)
 	})
 }
 
-// loadPerps fetches every perpetual once, for the search. It takes a proxy
-// from mainland China; without one the search has no perpetuals.
+// loadPerps fetches every perpetual once, for the search, the last
+// session's list searchable until it comes. It takes a proxy from mainland
+// China; without one the search has no perpetuals' prices.
 func (a *application) loadPerps() {
 	if a.perpState == 1 || a.perpState == 2 {
 		return
 	}
 	a.perpState = 1
-	perp := market.Exchanges[0].Perp(a.bin.HTTP)
+	file := a.marketCacheFile("search-perps.json")
+	if cached, ok := a.readTickerCache(file); ok {
+		a.perps = cached
+		a.searchGen++
+	}
 	a.spawn(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		all, err := perp.Tickers(ctx)
+		all, err := a.perpFetch(ctx)
 		a.post(func() {
 			if err != nil {
 				a.perpState = 3
@@ -1215,43 +1282,81 @@ func (a *application) loadPerps() {
 			}
 			a.perps, a.perpState = all, 2
 			a.searchGen++
+			a.writeTickerCache(file, all)
 		})
 	})
 }
 
-// loadExchanges fetches every market of the exchanges after Binance once,
-// for the search, each list as it comes; Binance's are loadAll's and
-// loadPerps'. A list that does not come is left out: from mainland China
-// they all take a proxy.
-func (a *application) loadExchanges() {
+// fetchOtherTickers is the default feed for the exchanges after Binance.
+// Each list comes on its own; a venue that is down is simply left out.
+func fetchOtherTickers(ctx context.Context, h *http.Client) ([]market.Ticker, error) {
+	feeds := make([]market.Crypto, 0, 2*(len(market.Exchanges)-1))
 	for _, ex := range market.Exchanges[1:] {
-		for _, feed := range []market.Crypto{ex.Spot(a.bin.HTTP), ex.Perp(a.bin.HTTP)} {
-			a.spawn(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-				defer cancel()
-				all, err := feed.Tickers(ctx)
-				if err != nil {
-					return
-				}
-				a.post(func() {
-					a.others = append(a.others, all...)
-					a.searchGen++
-				})
-			})
+		feeds = append(feeds, ex.Spot(h), ex.Perp(h))
+	}
+	got, errs := make([][]market.Ticker, len(feeds)), make([]error, len(feeds))
+	var wg sync.WaitGroup
+	for i, feed := range feeds {
+		wg.Add(1)
+		go func(i int, f market.Crypto) {
+			defer wg.Done()
+			got[i], errs[i] = f.Tickers(ctx)
+		}(i, feed)
+	}
+	wg.Wait()
+	var out []market.Ticker
+	for i := range feeds {
+		if errs[i] == nil {
+			out = append(out, got[i]...)
 		}
 	}
+	if len(out) == 0 {
+		return nil, errors.New("no exchange lists")
+	}
+	return out, nil
 }
 
-// loadAll fetches every market once, for the search.
+// loadExchanges fetches every market of the exchanges after Binance once,
+// for the search, the last session's list searchable until it comes.
+// Binance's are loadAll's and loadPerps'. Without a proxy the other venues
+// may not answer.
+func (a *application) loadExchanges() {
+	file := a.marketCacheFile("search-others.json")
+	if cached, ok := a.readTickerCache(file); ok {
+		a.others = cached
+		a.searchGen++
+	}
+	a.spawn(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		all, err := a.othersFetch(ctx)
+		a.post(func() {
+			if err != nil {
+				return // the old list stays, without prices, until the venues answer
+			}
+			a.others = all
+			a.searchGen++
+			a.writeTickerCache(file, all)
+		})
+	})
+}
+
+// loadAll fetches every Binance market once, for the search, the last
+// session's list searchable until it comes.
 func (a *application) loadAll() {
 	if a.allState == 1 || a.allState == 2 {
 		return
 	}
 	a.allState = 1
+	file := a.marketCacheFile("search-all.json")
+	if cached, ok := a.readTickerCache(file); ok {
+		a.all = cached
+		a.searchGen++
+	}
 	a.spawn(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		all, err := a.bin.Tickers(ctx)
+		all, err := a.allFetch(ctx)
 		a.post(func() {
 			if err != nil {
 				a.allState = 3
@@ -1259,6 +1364,7 @@ func (a *application) loadAll() {
 			}
 			a.all, a.allState = all, 2
 			a.searchGen++
+			a.writeTickerCache(file, all)
 		})
 	})
 }
@@ -1358,6 +1464,15 @@ func (a *application) choose(sym string) {
 		a.addCompare(sym)
 		return
 	}
+	if ts := a.pendTab; ts != nil { // the new tab the search was asked for, made now
+		a.pendTab = nil
+		a.addTab(*ts)
+		if sym != a.symbol {
+			a.openSynced(sym, a.interval)
+		}
+		a.watchQuotes()
+		return
+	}
 	if tab >= 0 && tab < len(a.tabs) {
 		a.showTab(tab)
 	}
@@ -1398,7 +1513,7 @@ func (a *application) home() float32 { return float32(a.set.Chart.RightBars) }
 // clampView is clamp for the chart's view v in a plot w wide, its edges
 // locked when the settings say.
 func (a *application) clampView(v *view, w float32, n int) {
-	v.clamp(w, n)
+	v.clamp(w, n, a.widest())
 	if a.set.Chart.LockEdges && n > 0 && w > 0 {
 		v.lock(w, n, a.home(), a.atStart)
 	}
