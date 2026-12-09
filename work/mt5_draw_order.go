@@ -473,9 +473,13 @@ func (a *application) mt5LeverageChip(c *ui.Context, t *ui.Theme, k palette, req
 // moves. The stop stays where it was stood, and a press near it is the
 // chart's. It reports whether it took the event.
 func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
-	// The lines that close a position are the pointer's first while one is
-	// in its hand; a position's own stops come next, and the pair drawn for
-	// the next order last.
+	// The line a pending order would be placed at is the newest thing on the
+	// chart and the pointer's first, then the lines that close a position,
+	// then a position's own stops, and the pair drawn for the next order
+	// last.
+	if a.mt5PendLineInput(ev, inPlot) {
+		return true
+	}
 	if a.mt5ReduceLineInput(ev, inPlot) {
 		return true
 	}
@@ -483,6 +487,11 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 	// something already held, and a line drawn for the next order is not
 	// placed over them.
 	if a.mt5PosStopInput(ev, inPlot) {
+		return true
+	}
+	// A waiting order's stops belong to something the server holds, after the
+	// position's own and before the pair drawn for the next order.
+	if a.mt5OrderStopInput(ev, inPlot) {
 		return true
 	}
 	s := a.mt5View()

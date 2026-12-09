@@ -678,7 +678,7 @@ func TestMT5StopsClearOfAsksForTheMarketDistance(t *testing.T) {
 // know what they are exposed to.
 func TestMT5APartFillSaysBothSizes(t *testing.T) {
 	part := mt5trade.Result{Retcode: mt5trade.RetcodePartial, Volume: 0.6, Price: 3400}
-	said := mt5FillText(mt5trade.Buy, "XAUUSD", 1.0, part, 2)
+	said := mt5FillText(mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Buy, Kind: mt5trade.Market, Volume: 1.0}, part, 2)
 	if !strings.Contains(said, "部分成交") {
 		t.Fatalf("a part fill was said as %q", said)
 	}
@@ -686,7 +686,7 @@ func TestMT5APartFillSaysBothSizes(t *testing.T) {
 		t.Fatalf("the fill and what it left are not both named: %q", said)
 	}
 	whole := mt5trade.Result{Retcode: mt5trade.RetcodeDone, Volume: 1.0, Price: 3400}
-	if got := mt5FillText(mt5trade.Buy, "XAUUSD", 1.0, whole, 2); strings.Contains(got, "部分") ||
+	if got := mt5FillText(mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Buy, Kind: mt5trade.Market, Volume: 1.0}, whole, 2); strings.Contains(got, "部分") ||
 		!strings.Contains(got, "已成交") {
 		t.Fatalf("a whole fill was said as %q", got)
 	}
@@ -697,8 +697,22 @@ func TestMT5APartFillSaysBothSizes(t *testing.T) {
 // lie from the other side.
 func TestMT5AFillThatFilledSaysNoRemainder(t *testing.T) {
 	full := mt5trade.Result{Retcode: mt5trade.RetcodePartial, Volume: 1.0, Price: 3400}
-	said := mt5FillText(mt5trade.Sell, "XAUUSD", 1.0, full, 2)
+	said := mt5FillText(mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Sell, Kind: mt5trade.Market, Volume: 1.0}, full, 2)
 	if strings.Contains(said, "还有 0 手") {
 		t.Fatalf("a filled size was said to have a remainder: %q", said)
+	}
+}
+
+// An order that waits is placed, not filled, and the price it carries is the
+// one it was drawn at: the server echoes no deal price for it.
+func TestMT5APendingOrderSaysPlacedNotFilled(t *testing.T) {
+	res := mt5trade.Result{Retcode: mt5trade.RetcodePlaced, Price: 0}
+	said := mt5FillText(mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Buy, Kind: mt5trade.Limit,
+		Volume: 0.2, Price: 3770.00}, res, 2)
+	if !strings.Contains(said, "已挂单") || strings.Contains(said, "已成交") {
+		t.Fatalf("a pending order was said as %q", said)
+	}
+	if !strings.Contains(said, "3770.00") || strings.Contains(said, "0.00 ") || strings.Contains(said, "价 0.00") {
+		t.Fatalf("a pending order was said at %q", said)
 	}
 }

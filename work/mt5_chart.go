@@ -130,6 +130,11 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 		lv.Y = a.mt5TagTop(yy - a.bounds.Y - 11)
 	}
 	s.Levels = levels
+	// The orders this market is waiting for, drawn in the same frame and with
+	// the same map, before the stops and the closing lines of the positions.
+	a.drawMT5Orders(p, plot, y, k)
+	// The line a pending order would be placed at, drawn solid among them.
+	a.drawMT5PendLine(p, plot, y, k)
 	// The stops of the same positions, drawn in the same frame and with the
 	// same map, so a stop is never off its price by a frame.
 	a.drawMT5PosStops(p, plot, y, k)

@@ -692,7 +692,7 @@ func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp m
 	s.Writing = true
 	s.Message = lang.F("%s线触发：正在平掉 #%d %s 手…", mt5ReduceLineName(l), p.Ticket, mt5Num(vol))
 	a.repaint()
-	client := mt5trade.ForLogin(term, login).AllowLive(a.mt5Live())
+	client := mt5trade.ForLogin(term, login).AllowLive(a.mt5Live()).WithAudit(mt5LogWrite)
 	a.spawn(func() {
 		defer func() {
 			if rec := recover(); rec != nil {
@@ -711,9 +711,9 @@ func (a *application) mt5ReduceFireAt(l mt5ReduceLine, p mt5trade.Position, sp m
 		var res mt5trade.Result
 		var err error
 		if full {
-			res, err = client.Close(ctx, target, 50)
+			res, err = client.Close(ctx, target, 0)
 		} else {
-			res, err = client.ClosePart(ctx, target, vol, 50)
+			res, err = client.ClosePart(ctx, target, vol, 0)
 		}
 		// A close that failed because the position is already gone is not a
 		// failure: whatever closed it did the line's work, and an error about

@@ -13,11 +13,18 @@ type Client struct {
 	DemoOnly bool
 	Login    int64
 	Live     map[string]bool
+
+	// Audit is the shape the application sets on every platform; nothing is
+	// ever written here, so it is never called.
+	Audit AuditFunc
 }
 
 // AllowLive would name the real accounts a client may write to. Nothing is
 // written here at all, so it only keeps the shape the same.
 func (c *Client) AllowLive(map[string]bool) *Client { return c }
+
+// WithAudit keeps the shape of the Windows client. No write ever reaches it.
+func (c *Client) WithAudit(f AuditFunc) *Client { c.Audit = f; return c }
 
 // ErrUnsupported is why there is no trading here.
 var ErrUnsupported = Errf(CodeUnsupported, nil)
@@ -50,6 +57,14 @@ func (c *Client) Close(context.Context, Position, int) (Result, error) {
 }
 
 func (c *Client) ClosePart(context.Context, Position, float64, int) (Result, error) {
+	return Result{}, ErrUnsupported
+}
+
+func (c *Client) DeleteOrder(context.Context, Order) (Result, error) {
+	return Result{}, ErrUnsupported
+}
+
+func (c *Client) ModifyOrder(context.Context, Order, float64, float64, float64) (Result, error) {
 	return Result{}, ErrUnsupported
 }
 

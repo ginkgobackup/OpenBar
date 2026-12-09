@@ -63,7 +63,7 @@ func allCodes() []Code {
 		CodeWatch, CodeSpec, CodeAccount, CodePositions, CodeOrders,
 		CodeCheck, CodeSend, CodeBadSide, CodeBadKind, CodeBadVolume,
 		CodeBadCloseVolume, CodeLoginMismatch, CodeLiveAccount, CodeSendUnknown, CodeTradeDisabled,
-		CodeBuyOnly, CodeSellOnly, CodeCloseOnly, CodeNoQuote,
+		CodeBuyOnly, CodeSellOnly, CodeCloseOnly, CodeNoQuote, CodeFrozen,
 	}
 }
 
@@ -100,6 +100,7 @@ func allErrors() []error {
 		Errf(CodeSellOnly, nil, "XAUUSD"),
 		Errf(CodeCloseOnly, nil, "XAUUSD"),
 		Errf(CodeNoQuote, nil, "XAUUSD"),
+		Errf(CodeFrozen, nil, "20", "7"),
 		&ErrRejected{Retcode: 10019, Comment: "No money"},
 		&ErrRejected{Retcode: 10004},
 	}

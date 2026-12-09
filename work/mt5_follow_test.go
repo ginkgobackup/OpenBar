@@ -15,11 +15,13 @@ type fakeMT5Reader struct {
 	acct mt5trade.Account
 	spec mt5trade.Spec
 	pos  []mt5trade.Position
+	ords []mt5trade.Order
 
-	acctErr, specErr, posErr error
+	acctErr, specErr, posErr, ordsErr error
 
-	asked  int
-	closed int
+	asked    int
+	ordAsked int
+	closed   int
 }
 
 func (f *fakeMT5Reader) Account(context.Context) (mt5trade.Account, error) {
@@ -33,6 +35,11 @@ func (f *fakeMT5Reader) Spec(context.Context, string) (mt5trade.Spec, error) {
 
 func (f *fakeMT5Reader) Positions(context.Context, string) ([]mt5trade.Position, error) {
 	return f.pos, f.posErr
+}
+
+func (f *fakeMT5Reader) Orders(context.Context, string) ([]mt5trade.Order, error) {
+	f.ordAsked++
+	return f.ords, f.ordsErr
 }
 
 func (f *fakeMT5Reader) Disconnect() { f.closed++ }

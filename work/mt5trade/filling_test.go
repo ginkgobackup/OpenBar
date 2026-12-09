@@ -69,13 +69,14 @@ func TestContestIsNotDemo(t *testing.T) {
 // all, and an instant-execution account answers such an order with a requote
 // the moment the price moves.
 func TestNoSlippageTypedIsNotZeroTolerance(t *testing.T) {
+	pips := Spec{Point: 0.0001, SpreadPoints: 2}
 	for _, c := range []struct{ asked, want int }{
 		{0, DefaultDeviation},
 		{-3, DefaultDeviation},
 		{5, 5},
 		{50, 50},
 	} {
-		if got := defaultDeviation(c.asked); got != c.want {
+		if got := defaultDeviation(c.asked, pips); got != c.want {
 			t.Errorf("deviation %d: got %d, want %d", c.asked, got, c.want)
 		}
 	}

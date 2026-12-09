@@ -15,6 +15,7 @@ type mt5Reader interface {
 	Account(context.Context) (mt5trade.Account, error)
 	Spec(context.Context, string) (mt5trade.Spec, error)
 	Positions(context.Context, string) ([]mt5trade.Position, error)
+	Orders(context.Context, string) ([]mt5trade.Order, error)
 	Disconnect()
 }
 
@@ -32,13 +33,18 @@ type mt5Read struct {
 	Account      mt5trade.Account
 	Spec         mt5trade.Spec
 	Positions    []mt5trade.Position
+	Orders       []mt5trade.Order
 	AccountErr   error
 	SpecErr      error
 	PositionsErr error
+	OrdersErr    error
 }
 
-// readMT5 asks the terminal for everything the panel shows, stopping at the
-// first read that leaves nothing to show the rest against.
+// readMT5 is the panel's own read: the account, the market's rules, what is
+// open, and what is waiting. The book is read every time, as the positions
+// are: the chart draws the orders it holds, so an order is not a figure that
+// only exists while a panel is open — one placed in the terminal itself is
+// drawn here too.
 func readMT5(ctx context.Context, r mt5Reader, symbol string) mt5Read {
 	var rd mt5Read
 	rd.Account, rd.AccountErr = r.Account(ctx)
@@ -50,6 +56,7 @@ func readMT5(ctx context.Context, r mt5Reader, symbol string) mt5Read {
 		return rd
 	}
 	rd.Positions, rd.PositionsErr = r.Positions(ctx, symbol)
+	rd.Orders, rd.OrdersErr = r.Orders(ctx, symbol)
 	return rd
 }
 
@@ -93,11 +100,18 @@ func (a *application) mt5ApplyRead(term string, gen int, seq int64, quiet bool, 
 	if rd.PositionsErr == nil {
 		s.Positions = rd.Positions
 	}
+	// The same for what is waiting: one failed read of the book is not the
+	// book becoming empty, which would take every line off the chart.
+	if rd.OrdersErr == nil {
+		s.Orders = rd.Orders
+	}
 	s.Updated = time.Now()
 	why := ""
 	switch {
 	case rd.PositionsErr != nil:
 		why = mt5ErrorText(rd.PositionsErr)
+	case rd.OrdersErr != nil:
+		why = mt5ErrorText(rd.OrdersErr)
 	case !a.mt5LiveUnlocked(rd.Account):
 		why = lang.T("实盘账户还没解锁：在「MT5 账户」面板里确认用这个账户交易")
 	}

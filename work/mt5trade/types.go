@@ -14,6 +14,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Side is which way an order goes.
@@ -34,8 +35,8 @@ const (
 	StopLim Kind = "stoplim" // a stop that leaves a limit order behind
 )
 
-// DefaultDeviation is how far a market order lets the fill run when none was
-// given: twenty points, one or two spreads on most markets.
+// DefaultDeviation is the floor under DeviationFor: twenty points, one or two
+// spreads on the markets where a point is a pip.
 //
 // Zero is not "no limit". It is no tolerance at all: on an instant-execution
 // account the order comes back a requote (10004) the moment the price moves
@@ -43,6 +44,24 @@ const (
 // time. A slippage nobody typed should be a sane number, not the strictest
 // one there is.
 const DefaultDeviation = 20
+
+// DeviationFor is the slippage a market order carries when the trader named
+// none: three spreads, and never less than DefaultDeviation.
+//
+// A point is not the same distance on every market. Twenty points is two pips
+// on EURUSD, and on an index quoted to 0.01 it is a fifth of one index point:
+// a tolerance that in practice is none, so the order comes back a requote or
+// a rejection the trader reads as "the panel does not work". The spread is
+// the one number that is already in the market's own points and is the size
+// of the move that produces those requotes, which is why the tolerance is
+// measured in spreads rather than in a constant.
+func DeviationFor(sp Spec) int {
+	d := sp.SpreadPoints * 3
+	if d < DefaultDeviation {
+		return DefaultDeviation
+	}
+	return d
+}
 
 // A Request is one order as the trader typed it: the market's code as the
 // terminal names it ("XAUUSD"), not OpenBar's ("MT5:XAUUSD").
@@ -86,6 +105,27 @@ type Spec struct {
 // Ticks is the distance of points in prices.
 func (s Spec) Points(points int) float64 { return float64(points) * s.Point }
 
+// Frozen is why a price may not be set or moved to right now.
+//
+// FreezeLevel is the band around the quote inside which the market takes no
+// trade operation at all: a stop or a pending price that close is not merely
+// "too tight", it is a change the server refuses with 10029 while the terminal
+// draws nothing to say so. ref is the price the operation is measured from —
+// the side of the quote that would close the position, or the side a pending
+// order of that direction is priced against. A market that publishes no
+// freeze distance, or a price of nought (one being taken away), is never
+// frozen.
+func (s Spec) Frozen(ref, price float64) error {
+	if s.FreezeLevel <= 0 || s.Point <= 0 || ref <= 0 || price <= 0 {
+		return nil
+	}
+	dist := math.Abs(price-ref) / s.Point
+	if dist >= float64(s.FreezeLevel) {
+		return nil
+	}
+	return Errf(CodeFrozen, nil, strconv.Itoa(s.FreezeLevel), trimFloat(math.Floor(dist)))
+}
+
 // A CheckResult is the server's answer to a check: the account as the order
 // would leave it, and whether the server would take the order at all. It
 // carries this package's types only, so the application never has to import
@@ -102,7 +142,49 @@ type CheckResult struct {
 }
 
 // OK is whether the server would take the order.
-func (r *CheckResult) OK() bool { return r.Retcode == RetcodePlaced || r.Retcode == RetcodeDone }
+//
+// A check answers with 0 for a request it would take, not with the 10009 a
+// send answers with: the trade server numbers a dry run in its own dialect,
+// where nought is "no complaint". Reading a good check as a refusal would
+// hold back every order the panel ever sent.
+func (r *CheckResult) OK() bool {
+	return r.Retcode == 0 || r.Retcode == RetcodePlaced || r.Retcode == RetcodeDone
+}
+
+// A Write is one attempt to change an account, as it happened: what was sent,
+// to which login, and what came back. The package does not write it anywhere —
+// a library that opens files behind a caller's back is a library that fills a
+// disk — it hands it to Audit, and the application says where it goes.
+type Write struct {
+	At       time.Time
+	Terminal string // the window title the order went to
+	Login    int64  // the account the terminal was serving
+	Server   string
+	Demo     bool
+	Op       string // "open", "close", "stops", "pending", "modify", "cancel"
+
+	Symbol    string
+	Volume    float64
+	Price     float64
+	SL, TP    float64
+	Deviation int // points, as sent
+	Position  int64
+	Order     int64 // the pending order a modify or a cancel names
+	Comment   string
+
+	// The answer. Retcode is 0 when the call never reached the trade server,
+	// which is not the same as a server that said nothing: Err says which.
+	Retcode uint32
+	Deal    int64
+	Ticket  int64
+	Filled  float64
+	Fill    float64
+	Err     string
+	Took    time.Duration
+}
+
+// AuditFunc is told about every write a Client makes, after it is answered.
+type AuditFunc func(Write)
 
 // An Account is the login the terminal is serving.
 type Account struct {
@@ -238,6 +320,7 @@ const (
 	CodeNoSymbol            // the request names no market
 	CodeNoTicket            // the position carries no ticket
 	CodeNoStopsTicket       // the position to set stops on carries no ticket
+	CodeNoOrderTicket       // the pending order to take off carries no ticket
 	CodeCloseTooMuch        // Args: the lots asked for, the lots held
 	CodeWatch               // Args: symbol. Cause: the terminal's answer
 	CodeSpec                // Args: symbol. Cause: the terminal's answer
@@ -258,6 +341,7 @@ const (
 	CodeSellOnly            // Args: symbol
 	CodeCloseOnly           // Args: symbol
 	CodeNoQuote             // Args: symbol
+	CodeFrozen              // Args: the freeze distance, the distance found, both in points
 )
 
 // Error is a failure as data: what went wrong, the values it went wrong with,
@@ -302,6 +386,7 @@ var codeNames = map[Code]string{
 	CodeNoSymbol:       "mt5: no symbol",
 	CodeNoTicket:       "mt5: no ticket",
 	CodeNoStopsTicket:  "mt5: no ticket for stops",
+	CodeNoOrderTicket:  "mt5: no ticket for order",
 	CodeCloseTooMuch:   "mt5: close more than held",
 	CodeWatch:          "mt5: watch failed",
 	CodeSpec:           "mt5: spec failed",
@@ -322,6 +407,7 @@ var codeNames = map[Code]string{
 	CodeSellOnly:       "mt5: sell only",
 	CodeCloseOnly:      "mt5: close only",
 	CodeNoQuote:        "mt5: no quote",
+	CodeFrozen:         "mt5: price frozen",
 }
 
 // ErrRejected is a trade the server refused: the retcode says why, and the

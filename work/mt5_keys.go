@@ -43,6 +43,13 @@ func (a *application) mt5Shortcuts(c *ui.Context) {
 		c.OnWindowShortcut(ui.Cmd, ui.KeyS, func() {
 			a.afterBuild(func() { a.mt5KeyOrder(mt5trade.Sell) })
 		})
+		if s.PendLine != nil {
+			// The draft is the only thing on the chart that stands for an
+			// order: one key sends what its line says.
+			c.OnWindowShortcut(ui.Cmd, ui.KeyEnter, func() {
+				a.afterBuild(a.reviewMT5PendLine)
+			})
+		}
 	} else {
 		// The side of a drawn order is the stop's, not a key's: one key
 		// sends what the two lines stand for.
@@ -53,6 +60,20 @@ func (a *application) mt5Shortcuts(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd, ui.KeyL, func() {
 		a.afterBuild(a.toggleMT5LineOrder)
 	})
+	c.OnWindowShortcut(ui.Cmd, ui.KeyP, func() {
+		a.afterBuild(a.toggleMT5PendLine)
+	})
+	// A draft line in the pointer's hand is let go with Escape: a press is
+	// what puts it down, and putting nothing down is what cancels it. The
+	// line itself stays until the tag's ✕ takes it off.
+	if s.PendLine != nil && s.PendLine.holding() {
+		c.OnShortcut(0, ui.KeyEscape, func() {
+			a.afterBuild(func() {
+				l := a.mt5View().PendLine
+				l.Held, l.Carry = false, mt5StopNone
+			})
+		})
+	}
 }
 
 // mt5KeyOrder is the typed order a key asked for. It is reviewMT5Entry

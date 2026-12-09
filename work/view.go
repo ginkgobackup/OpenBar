@@ -605,6 +605,8 @@ func (a *application) chart(c *ui.Context, t *ui.Theme, k palette) {
 		a.mt5AccountPanel(c, t, k)
 		a.mt5ConfirmDialog(c, t, k)
 		a.mt5PositionOverlay(c, t, k)
+		a.mt5OrdersOverlay(c, t, k)
+		a.mt5PendLineOverlay(c, t, k)
 		a.mt5ReduceLinesOverlay(c, t, k)
 		a.mt5LineOrderOverlay(c, t, k)
 		// Above the chart's own tags: a panel a tag can print over is a

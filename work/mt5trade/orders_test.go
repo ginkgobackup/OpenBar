@@ -118,3 +118,75 @@ func TestPendingTypeCoversEveryKindAndSide(t *testing.T) {
 		}
 	}
 }
+
+// A cancel is one action, one ticket and the market the order stands in: the
+// server reads the ticket, and a request without one names no order at all.
+func TestRemoveRequestNamesTheOrderAndItsMarket(t *testing.T) {
+	o := Order{Ticket: 900112233, Symbol: "XAUUSD", Side: Buy, Kind: Limit, Price: 3790}
+	req, err := removeRequest(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Action != gomt5.TradeActionRemove || req.Order != o.Ticket || req.Symbol != o.Symbol {
+		t.Fatalf("action %v, order %d, symbol %q", req.Action, req.Order, req.Symbol)
+	}
+	if req.Volume != 0 || req.Price != 0 {
+		t.Fatalf("a cancel carried a size or a price: %+v", req)
+	}
+	for _, bad := range []Order{
+		{Symbol: "XAUUSD", Kind: Limit},
+		{Ticket: 1, Kind: Limit},
+	} {
+		if _, err := removeRequest(bad); err == nil {
+			t.Fatalf("an order without what a cancel needs was taken off: %+v", bad)
+		} else if e, ok := err.(*Error); !ok || (e.Code != CodeNoOrderTicket && e.Code != CodeNoSymbol) {
+			t.Fatalf("an order without what a cancel needs: %v", err)
+		}
+	}
+}
+
+// A modify is the whole order as it will stand: the price it already has
+// unless another is given, the stop-limit it carries, and the two protective
+// prices exactly as the caller gives them — nought included, since nought is
+// how one is taken away.
+func TestModifyRequestSendsTheWholeOrder(t *testing.T) {
+	o := Order{Ticket: 900112233, Symbol: "XAUUSD", Side: Sell, Kind: Limit,
+		Volume: 0.2, Price: 3800.00, StopLim: 0, SL: 3820.00, TP: 3760.00}
+	req, err := modifyRequest(o, 0, 3825.00, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Action != gomt5.TradeActionModify || req.Order != o.Ticket || req.Symbol != o.Symbol {
+		t.Fatalf("action %v, order %d, symbol %q", req.Action, req.Order, req.Symbol)
+	}
+	if req.Price != o.Price || req.StopLimit != o.StopLim {
+		t.Fatalf("what was not changing did: price %v, stoplimit %v", req.Price, req.StopLimit)
+	}
+	if req.SL != 3825.00 {
+		t.Fatalf("the new stop is %v, want 3825", req.SL)
+	}
+	if req.TP != 0 {
+		t.Fatalf("the target was not cleared: %v", req.TP)
+	}
+	if req.Type != gomt5.OrderTypeSellLimit {
+		t.Fatalf("type %v, want the order's own", req.Type)
+	}
+	// A stop-limit's limit price is the order's own: it is not the price.
+	sl := Order{Ticket: 2, Symbol: "XAUUSD", Side: Buy, Kind: StopLim, Price: 3900, StopLim: 3895}
+	req, err = modifyRequest(sl, 3910, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Price != 3910 || req.StopLimit != 3895 || req.Type != gomt5.OrderTypeBuyStopLimit {
+		t.Fatalf("price %v, stoplimit %v, type %v", req.Price, req.StopLimit, req.Type)
+	}
+	for _, bad := range []Order{
+		{Symbol: "XAUUSD", Side: Buy, Kind: Limit, Price: 1},
+		{Ticket: 1, Side: Buy, Kind: Limit, Price: 1},
+		{Ticket: 1, Symbol: "XAUUSD", Side: Buy, Kind: Market, Price: 1},
+	} {
+		if _, err := modifyRequest(bad, 0, 0, 0); err == nil {
+			t.Fatalf("an order without what a modify needs was modified: %+v", bad)
+		}
+	}
+}

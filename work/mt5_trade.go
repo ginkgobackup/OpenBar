@@ -31,14 +31,17 @@ type mt5TradeState struct {
 	Account   mt5trade.Account
 	Spec      mt5trade.Spec
 	Positions []mt5trade.Position
+	// Orders is what this market has waiting, read with the positions: the
+	// chart draws them, so an order placed in the terminal itself is drawn
+	// here too.
+	Orders []mt5trade.Order
 
 	// What the trader is typing.
-	Side      mt5trade.Side
-	Kind      mt5trade.Kind
-	Volume    string
-	Price     string
-	SL, TP    string
-	Deviation string // points, "" for the terminal's own spread
+	Side   mt5trade.Side
+	Kind   mt5trade.Kind
+	Volume string
+	Price  string
+	SL, TP string
 
 	// How the next order's size is decided, and what it is decided from. An
 	// empty Size is the lots typed, as it always was.
@@ -49,6 +52,10 @@ type mt5TradeState struct {
 	Writing  bool
 	Querying bool
 	Message  string
+	// Notice is a message too long for the bar's one line: a refusal with a
+	// figure in it, an outcome nobody knows. It is drawn above the bar, in as
+	// many lines as it takes, until the trader puts it away.
+	Notice string
 	// readErr is the message the last read of the terminal put up, kept so
 	// that a read which now finds nothing wrong can take its own words back
 	// without taking a write's answer with them: the answer to an order is
@@ -80,6 +87,9 @@ type mt5TradeState struct {
 	// Levels is where each open position's line sits on the chart, as the
 	// last frame drew it: the tags are laid out over them.
 	Levels []mt5Level
+
+	// OrderLevels is the same for the pending orders drawn on this chart.
+	OrderLevels []mt5OrderLevel
 
 	// StopLevels is where each position's protective prices sat on the chart
 	// as the last frame drew them, and StopCarry is the one the pointer has
@@ -122,10 +132,21 @@ type mt5TradeState struct {
 	// order, and they go when it is sent.
 	Line *mt5LineOrder
 
+	// PendLine is a line a pending order would be placed at: the draft of a
+	// real order, not one yet. It is sent to the server as a limit or a stop
+	// order at that price, and from then on it is the terminal's, not this
+	// panel's: the 挂单 panel lists it and the chart draws it.
+	PendLine *mt5PendLine
+
 	// Reduce is the 持仓管理 panel's own state: the size its manual closes
 	// go out with, which positions it may act on, and the lines it holds.
 	Reduce mt5ReduceState
 
+	// OrderCarry is a waiting order's protective price in the pointer's hand,
+	// and OrderArm the order whose ✕ is waiting for its second press.
+	OrderCarry *mt5OrderStopCarry
+	OrderArm   int64
+	OrderArmAt time.Time
 	// The follow is the panel reading the terminal on its own, so that a gain
 	// moves as the market does rather than when a button is pressed. It is
 	// kept apart from Querying on purpose: a read nobody asked for must not
@@ -213,7 +234,7 @@ func (a *application) repaint() { a.post(func() {}) }
 // an account the server does not call a demo one is ever asked about.
 func (a *application) mt5Client() *mt5trade.Client {
 	s := a.mt5View()
-	return mt5trade.ForLogin(s.Terminal, s.Login).AllowLive(a.mt5Live())
+	return mt5trade.ForLogin(s.Terminal, s.Login).AllowLive(a.mt5Live()).WithAudit(mt5LogWrite)
 }
 
 // mt5Live is the unlocked real accounts as the client wants them: keyed by
@@ -390,6 +411,8 @@ func (a *application) mt5SwapMarket(changed bool) {
 	s := a.mt5View()
 	s.Spec = mt5trade.Spec{}
 	s.Pending = nil
+	s.Orders = nil
+	// The panel names a market's book: another market has another one.
 	if s.On && s.Terminal != "" {
 		a.refreshMT5(true)
 	}
@@ -479,6 +502,7 @@ func (a *application) mt5PickTerminal(title string, byHand bool) {
 	s := a.mt5View()
 	s.Terminal, s.Login = title, mt5LoginOf(title)
 	s.Account, s.Positions, s.Spec = mt5trade.Account{}, nil, mt5trade.Spec{}
+	s.Orders = nil
 	s.Pending = nil
 	s.Message, s.readErr = "", ""
 	// The account panel was showing the account that is no longer bound.
@@ -628,11 +652,6 @@ func (a *application) mt5Request(side mt5trade.Side) (mt5trade.Request, error) {
 			return mt5trade.Request{}, errors.New(lang.T("限价单需要填写有效价格"))
 		}
 		req.Price = px
-	}
-	if s.Deviation != "" {
-		if d, err := strconv.Atoi(strings.TrimSpace(s.Deviation)); err == nil && d >= 0 {
-			req.Deviation = d
-		}
 	}
 	sl, err := mt5PriceField(s.SL)
 	if err != nil {
@@ -985,9 +1004,10 @@ func (a *application) mt5PendingAboutThisMarket(pend mt5Pending) string {
 // still the right way round and far enough from the price.
 //
 // What is not asked again is the money behind it: a size worked out from the
-// balance is not recomputed, because OrderCheck is another round trip on a
-// button press. An order that cannot be margined is refused by the server
-// with a code of its own (10019), which is the same answer, later.
+// balance is not recomputed, because the balance moving is not a reason to
+// change the order the trader confirmed. The server prices it instead, once,
+// as the order goes out: sendMT5 asks with OrderCheck before it sends, and a
+// request the server would refuse for margin never becomes an order.
 func (a *application) mt5PendingStillFits(req mt5trade.Request) string {
 	s := a.mt5View()
 	if req.Volume <= 0 {
@@ -997,6 +1017,23 @@ func (a *application) mt5PendingStillFits(req mt5trade.Request) string {
 		if _, ok := mt5trade.RoundVolume(req.Volume, s.Spec.VolumeStep, s.Spec.MinVolume, s.Spec.MaxVolume); !ok {
 			return lang.F("手数 %s 已经不在 %s 现在允许的范围里，请重新定手数",
 				mt5trade.Num(req.Volume), req.Symbol)
+		}
+	}
+	// A pending order stands on its price, and the market moves under it: a
+	// buy limit that the price has fallen through is a market order now, and
+	// the server refuses it with a code the trader has to decode. The kind
+	// the order was drawn as is the thing that has to still hold.
+	if req.Kind != mt5trade.Market && req.Price > 0 {
+		kind, ok := mt5PendLineKind(s.Spec, req.Side, req.Price)
+		if !ok || kind != req.Kind {
+			return lang.T("挂单价已经不在现价之外了：这张单不再成立，请重新画线")
+		}
+		ref := s.Spec.Ask
+		if req.Side == mt5trade.Sell {
+			ref = s.Spec.Bid
+		}
+		if gap := s.Spec.Points(s.Spec.StopsLevel); gap > 0 && ref > 0 && math.Abs(req.Price-ref) < gap {
+			return lang.F("挂单价离现价太近：本品种要求至少 %d 点", s.Spec.StopsLevel)
 		}
 	}
 	if req.SL <= 0 && req.TP <= 0 {
@@ -1021,6 +1058,43 @@ func (a *application) mt5PendingStillFits(req mt5trade.Request) string {
 	return ""
 }
 
+// mt5Precheck asks the trade server to price req without trading it: the same
+// request, checked for margin and for the form the server wants it in, and
+// nothing on the account touched.
+//
+// It answers a zero CheckResult when it could not ask at all — a terminal
+// that went away, a check that ran out of time. That is not a refusal:
+// OrderCheck is a courtesy that saves a rejection, and the send after it is
+// the one whose answer counts.
+func mt5Precheck(c *mt5trade.Client, req mt5trade.Request) *mt5trade.CheckResult {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	chk, err := c.Check(ctx, req)
+	if err != nil || chk == nil {
+		return &mt5trade.CheckResult{}
+	}
+	return chk
+}
+
+// mt5PrecheckText is a check's answer as the reason not to send, "" when it
+// found nothing to refuse or when its code is one this panel cannot explain.
+// An unexplained code is not a refusal: a check that answers something new is
+// a check the send can still answer properly, and blocking on it would be a
+// panel that refuses orders for a reason it cannot name.
+func mt5PrecheckText(chk *mt5trade.CheckResult, currency string) string {
+	if chk == nil || chk.OK() {
+		return ""
+	}
+	switch chk.Retcode {
+	case 10019:
+		return lang.F("预检：保证金不够（要 %s，可用 %s），没有发单",
+			mt5Money(chk.Margin, currency), mt5Money(chk.MarginFree, currency))
+	case 10014, 10015, 10016, 10018, 10027, 10029, 10030:
+		return lang.F("预检不通过：%s，没有发单", mt5RetcodeText(chk.Retcode))
+	}
+	return ""
+}
+
 // sendMT5 places req and, once it is answered, reads the positions back: a
 // trade's real proof is the position, not the retcode that says it was taken.
 func (a *application) sendMT5(req mt5trade.Request) {
@@ -1029,8 +1103,15 @@ func (a *application) sendMT5(req mt5trade.Request) {
 	// Read here rather than in the goroutine: the digits belong to the panel's
 	// state, and reading it where the main thread is writing it is a race the
 	// race detector reports and nobody can debug from a crash log.
-	digits := s.Spec.Digits
+	digits, currency := s.Spec.Digits, s.Account.Currency
+	login, server, demo := s.Account.Login, s.Account.Server, s.Account.Demo
+	// Whatever the last refusal said is about the order that was refused:
+	// this is another one, and it answers for itself.
+	s.Notice = ""
 	a.spawn(func() {
+		// The client is this goroutine's alone, and the check below dials
+		// before the send does: closing it has to cover both.
+		defer c.Disconnect()
 		// A panic here would take the window down with it and leave no
 		// trace: the order's outcome is unknown, so say that, and put the
 		// panel back in a state that can be used.
@@ -1045,19 +1126,53 @@ func (a *application) sendMT5(req mt5trade.Request) {
 				})
 			}
 		}()
+		// Ask the trade server to price it before it is sent. The dialog
+		// already checked everything that can be checked without it — the
+		// lot step, the stops, the side of the quote — and could not check
+		// the one thing money answers: whether the balance covers it. On a
+		// real account that is the difference between reading the reason
+		// before the order leaves and decoding 10019 after it does.
+		chk := mt5Precheck(c, req)
+		if why := mt5PrecheckText(chk, currency); why != "" {
+			appendTradeLog(tradeLogPath(), mt5trade.Write{
+				At: time.Now(), Terminal: c.Terminal,
+				Login: login, Server: server, Demo: demo,
+				Op: "precheck", Symbol: req.Symbol, Volume: req.Volume,
+				Price: req.Price, SL: req.SL, TP: req.TP, Comment: req.Comment,
+				Retcode: chk.Retcode, Err: why,
+			})
+			a.post(func() {
+				mt5.mu.Lock()
+				s.Writing = false
+				s.Message, s.Notice = lang.T("预检未通过"), why
+				mt5.mu.Unlock()
+			})
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		defer c.Disconnect()
 		res, err := c.Send(ctx, req)
 		msg := ""
+		unknown := false
 		if err != nil {
 			msg = mt5ErrorText(err)
+			var e *mt5trade.Error
+			unknown = errors.As(err, &e) && e.Code == mt5trade.CodeSendUnknown
 		} else {
-			msg = mt5FillText(req.Side, req.Symbol, req.Volume, res, digits)
+			msg = mt5FillText(req, res, digits)
 		}
 		a.post(func() {
 			mt5.mu.Lock()
 			s.Writing = false
+			// An outcome nobody knows is the one message that must not be
+			// read as a fragment: "下单结果未知（…" cut off at the bracket
+			// is a trader who presses the button again, which is the second
+			// order beside the first.
+			if unknown {
+				s.Message, s.Notice = lang.T("结果未知…"), msg
+			} else {
+				s.Message = msg
+			}
 			s.Message = msg
 			// The lines stood for this one order: once it is filled they are
 			// spent, and leaving them would offer to send it a second time.
@@ -1065,6 +1180,7 @@ func (a *application) sendMT5(req mt5trade.Request) {
 			// anywhere, so a line left behind would send the whole size again.
 			if err == nil {
 				s.Line = nil
+				s.PendLine = nil
 			}
 			mt5.mu.Unlock()
 		})
@@ -1076,14 +1192,22 @@ func (a *application) sendMT5(req mt5trade.Request) {
 // whole of it, or the part it took and the part it did not. A part fill said
 // as a plain fill leaves a trader holding a size they did not ask for and
 // believing they hold the one they did.
-func mt5FillText(side mt5trade.Side, symbol string, asked float64, res mt5trade.Result, digits int) string {
-	if got, part := res.Filled(asked); part {
+func mt5FillText(req mt5trade.Request, res mt5trade.Result, digits int) string {
+	// An order that waits is placed, not filled: the retcode is the same one
+	// a market order answers with, and the price the server echoes is nought,
+	// since no deal was made. Saying "filled at 0.00" over it is two lies in
+	// one sentence.
+	if req.Kind != mt5trade.Market {
+		return lang.F("已挂单：%s %s %s 手，委托价 %s",
+			mt5SideText(req.Side), req.Symbol, mt5Num(req.Volume), mt5PriceText(req.Price, digits))
+	}
+	if got, part := res.Filled(req.Volume); part {
 		return lang.F("部分成交：%s %s %s 手，成交价 %s，还有 %s 手没成交",
-			mt5SideText(side), symbol, mt5Num(got),
-			mt5PriceText(res.Price, digits), mt5Num(asked-got))
+			mt5SideText(req.Side), req.Symbol, mt5Num(got),
+			mt5PriceText(res.Price, digits), mt5Num(req.Volume-got))
 	}
 	return lang.F("已成交：%s %s %s 手，成交价 %s",
-		mt5SideText(side), symbol, mt5Num(asked), mt5PriceText(res.Price, digits))
+		mt5SideText(req.Side), req.Symbol, mt5Num(req.Volume), mt5PriceText(res.Price, digits))
 }
 
 // closeMT5Position shuts one position at market, the one named by its ticket:
@@ -1127,7 +1251,7 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		defer c.Disconnect()
-		res, err := c.Close(ctx, p, 50)
+		res, err := c.Close(ctx, p, 0)
 		var msg string
 		got, part := res.Filled(p.Volume)
 		switch {
@@ -1140,6 +1264,57 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 				mt5Num(got), mt5Num(p.Volume-got))
 		default:
 			msg = lang.F("已平仓 #%d，成交价 %s", p.Ticket, mt5PriceText(res.Price, digits))
+		}
+		a.post(func() {
+			mt5.mu.Lock()
+			s.Writing = false
+			s.Message = msg
+			mt5.mu.Unlock()
+		})
+		a.refreshMT5(true)
+	})
+}
+
+// mt5CancelOrder takes a pending order off the book. Nothing is closed and no
+// money moves: an order that has not filled is a request, and this withdraws
+// it. One that filled meanwhile comes back as a refusal, which is the answer
+// the trader then reads — and the next read puts the position it became on the
+// chart.
+func (a *application) mt5CancelOrder(o mt5trade.Order) {
+	s := a.mt5View()
+	if blocked := a.mt5WriteBlocked(); blocked != "" {
+		s.Message = blocked
+		return
+	}
+	if o.Ticket == 0 {
+		return
+	}
+	c := a.mt5Client()
+	target := o
+	s.Writing = true
+	s.Message = lang.F("正在撤单 #%d…", o.Ticket)
+	a.repaint()
+	a.spawn(func() {
+		// As in sendMT5: a panic must not be the end of the window, and
+		// Writing must come back or the panel stays shut for good.
+		defer func() {
+			if r := recover(); r != nil {
+				logCrash("mt5 cancel", r)
+				a.post(func() {
+					mt5.mu.Lock()
+					s.Writing = false
+					s.Message = lang.T("撤单时出错，详见 crash.log")
+					mt5.mu.Unlock()
+				})
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		defer c.Disconnect()
+		_, err := c.DeleteOrder(ctx, target)
+		msg := lang.F("已撤单 #%d", target.Ticket)
+		if err != nil {
+			msg = mt5ErrorText(err)
 		}
 		a.post(func() {
 			mt5.mu.Lock()
@@ -1255,6 +1430,8 @@ func mt5ErrorText(err error) string {
 		return lang.T("没有持仓的 ticket，无法平仓")
 	case mt5trade.CodeNoStopsTicket:
 		return lang.T("没有持仓的 ticket，无法设置止损止盈")
+	case mt5trade.CodeNoOrderTicket:
+		return lang.T("没有挂单的 ticket，无法撤单")
 	case mt5trade.CodeWatch:
 		return lang.F("%s 无法加入终端的市场报价：%v", argAt(a, 0), e.Cause)
 	case mt5trade.CodeSpec:
@@ -1299,6 +1476,10 @@ func mt5ErrorText(err error) string {
 		return lang.F("%s 只允许平仓（服务器限制）", argAt(a, 0))
 	case mt5trade.CodeNoQuote:
 		return lang.F("%s 没有报价：市场可能已关闭", argAt(a, 0))
+	case mt5trade.CodeFrozen:
+		// Args: the market's freeze distance, then the distance found.
+		return lang.F("价格离现价只有 %s 点，本品种在 %s 点内冻结一切改单和撤单：往远处放",
+			argAt(a, 1), argAt(a, 0))
 	}
 	return err.Error()
 }
@@ -1335,9 +1516,9 @@ func mt5RetcodeText(code uint32) string {
 	case 10013:
 		return lang.T("请求无效")
 	case 10014:
-		return lang.T("请求中的价格无效")
-	case 10015:
 		return lang.T("手数无效：不在最小手数与步长之内")
+	case 10015:
+		return lang.T("请求中的价格无效")
 	case 10016:
 		return lang.T("止损或止盈价格无效")
 	case 10017:
@@ -1358,6 +1539,12 @@ func mt5RetcodeText(code uint32) string {
 		return lang.T("服务器已禁用自动交易")
 	case 10027:
 		return lang.T("终端已禁用自动交易：打开 MetaTrader 5 的「自动交易」按钮")
+	case 10028:
+		return lang.T("这笔请求正被服务器处理：等几秒再看持仓，不要重复提交")
+	case 10029:
+		// The freeze distance: the order or the position is inside the band
+		// around the price where the market takes no changes at all.
+		return lang.T("订单或持仓被冻结：价格离现价太近，本品种在这个距离内不接受改单")
 	case 10030:
 		return lang.T("不支持的成交方式（filling）：终端与服务器不一致")
 	case 10031:

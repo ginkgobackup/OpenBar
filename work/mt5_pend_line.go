@@ -1,0 +1,623 @@
+package main
+
+import (
+	"errors"
+	"math"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/mt5trade"
+)
+
+// 画线挂单: one line on the chart, and a real pending order at its price.
+//
+// A line drawn here is not watched by this app. It is sent to the terminal as
+// a limit or a stop order — whichever the price, the side and the quote make
+// it — and from then on the server holds it: it fills with OpenBar shut, it
+// stands in MetaTrader's own book, and it is read back by the 挂单 panel like
+// any other order.
+//
+// That is the difference from the reduce lines, which are watched here: an
+// order is a thing the server can keep, and a line that the server keeps is a
+// line that does not need this window open.
+//
+// The draft carries its own stop and target, drawn as lines of their own and
+// sent with the order: an order that fills in a spike without one is a trade
+// nobody planned. Sizing by risk is measured from that stop, so the stop is
+// what the risk mode asks for first.
+
+// mt5PendLine is the draft: the price the pointer last put the entry at, the
+// two protective prices, and the side the trader chose. It is not an order
+// yet — nothing is sent until the tag's button is pressed.
+type mt5PendLine struct {
+	Price  float64
+	SL, TP float64
+	Symbol string
+	Side   mt5trade.Side
+
+	// Held is the entry line in the pointer's hand: it follows the pointer
+	// with no button down until the next press puts it down, as a reduce
+	// line does. A line just drawn arrives held; a press stands it, and a
+	// press on a stood line takes it up again.
+	Held bool
+
+	// Carry is the protective line in the pointer's hand — mt5StopSL or
+	// mt5StopTP. At most one of Held and Carry is ever set.
+	Carry int
+
+	Y float32
+}
+
+// holding is whether one of the three lines is in the pointer's hand. Nothing
+// is sent while one is: a line under the pointer is not yet the price meant.
+func (l *mt5PendLine) holding() bool { return l.Held || l.Carry != mt5StopNone }
+
+// mt5PendLineKind is the order a line at price becomes on one side: a buy
+// beyond the ask waits for the price to come up to it (a stop), one short of
+// the ask waits for the price to come down to it (a limit), and the mirror
+// for a sell. False where the price is at the quote, inside the spread: an
+// order there would fill at once, which is the market buttons' job.
+func mt5PendLineKind(sp mt5trade.Spec, side mt5trade.Side, price float64) (mt5trade.Kind, bool) {
+	if price <= 0 || (side != mt5trade.Buy && side != mt5trade.Sell) {
+		return "", false
+	}
+	ref := sp.Ask
+	if side == mt5trade.Sell {
+		ref = sp.Bid
+	}
+	if ref <= 0 || sp.Point <= 0 {
+		return "", false
+	}
+	band := sp.Points(sp.SpreadPoints)
+	if band <= 0 {
+		band = sp.Point
+	}
+	d := (price - ref) * direction(side)
+	if math.Abs(d) <= band {
+		return "", false
+	}
+	if d > 0 {
+		return mt5trade.Stop, true
+	}
+	return mt5trade.Limit, true
+}
+
+// mt5PendLineStale says the draft is not there to be used, and drops one that
+// stands for nothing: the panel is shut, or the chart is on another market.
+func (a *application) mt5PendLineStale() bool {
+	s := a.mt5View()
+	if s.PendLine == nil {
+		return true
+	}
+	code, ok := mt5SymbolOf(a.symbol)
+	if !ok || code != s.PendLine.Symbol || !s.On {
+		s.PendLine = nil
+		return true
+	}
+	return false
+}
+
+// toggleMT5PendLine puts the draft on the chart or takes it away. It arrives
+// already where a stop order is usually wanted — above the quote, on the buy
+// side — and the tag beside it says the side, the kind and the size, so that
+// what it would send is read before it is sent.
+func (a *application) toggleMT5PendLine() {
+	s := a.mt5View()
+	if s.PendLine != nil {
+		s.PendLine = nil
+		return
+	}
+	if !a.mt5ChartVisible() {
+		s.Message = lang.T("MT5 下单只能在 MetaTrader 5 的品种图上")
+		return
+	}
+	sp := s.Spec
+	if sp.Bid <= 0 || sp.Ask <= 0 {
+		s.Message = lang.T("还没有行情报价，无法画线")
+		return
+	}
+	dist := a.mt5LineSpan(sp.Bid) * mt5LineStartSpan
+	if least := sp.Points(sp.StopsLevel) * 2; least > dist {
+		dist = least
+	}
+	if dist <= 0 {
+		s.Message = lang.T("还没有行情报价，无法画线")
+		return
+	}
+	price := mt5LinePrice(sp, sp.Ask+dist)
+	if price <= 0 {
+		s.Message = lang.T("还没有行情报价，无法画线")
+		return
+	}
+	code, _ := mt5SymbolOf(a.symbol)
+	s.PendLine = &mt5PendLine{Price: price, Symbol: code, Side: mt5trade.Buy, Held: true}
+	s.Message = ""
+}
+
+// mt5PendLineSetSide chooses which way the order will go. The price stays
+// where it is: the same line over the market is a buy stop or a sell limit,
+// and the tag says which one it is now.
+func (a *application) mt5PendLineSetSide(side mt5trade.Side) {
+	s := a.mt5View()
+	if s.PendLine == nil || s.PendLine.Side == side {
+		return
+	}
+	s.PendLine.Side = side
+}
+
+// mt5PendLineStopPrice is where a protective line first appears: a share of
+// what the chart shows away from the entry, on the side it belongs, and never
+// nearer than the market's own minimum. The target is twice as far, so that
+// the pair reads as a trade before anything is dragged.
+func (a *application) mt5PendLineStopPrice(l *mt5PendLine, which int) float64 {
+	sp := a.mt5View().Spec
+	dist := a.mt5LineSpan(sp.Bid) * mt5LineStartSpan
+	if least := sp.Points(sp.StopsLevel) * 2; least > dist {
+		dist = least
+	}
+	if dist <= 0 || l.Price <= 0 {
+		return 0
+	}
+	dir := direction(l.Side)
+	if which == mt5StopSL {
+		return mt5LinePrice(sp, l.Price-dir*dist)
+	}
+	return mt5LinePrice(sp, l.Price+dir*dist*mt5LineStartRR)
+}
+
+// mt5PendLineSetStop takes one of the two protective lines in the pointer's
+// hand: one not drawn yet arrives at a price the chart can show, and one
+// already drawn is taken where it stands. A second press on the same chip
+// puts it down again, so the chip is the line's own switch.
+func (a *application) mt5PendLineSetStop(which int) {
+	s := a.mt5View()
+	l := s.PendLine
+	if l == nil {
+		return
+	}
+	l.Held = false
+	if l.Carry == which {
+		l.Carry = mt5StopNone
+		return
+	}
+	price := l.SL
+	if which == mt5StopTP {
+		price = l.TP
+	}
+	if price <= 0 {
+		price = a.mt5PendLineStopPrice(l, which)
+	}
+	if price <= 0 {
+		return
+	}
+	if which == mt5StopSL {
+		l.SL = price
+	} else {
+		l.TP = price
+	}
+	l.Carry = which
+}
+
+// mt5PendLineClearStop takes a protective price away: the order goes without
+// it, which is what an empty line means.
+func (a *application) mt5PendLineClearStop(which int) {
+	s := a.mt5View()
+	l := s.PendLine
+	if l == nil {
+		return
+	}
+	if which == mt5StopSL {
+		l.SL = 0
+	} else {
+		l.TP = 0
+	}
+	if l.Carry == which {
+		l.Carry = mt5StopNone
+	}
+}
+
+// mt5PendLineRequest is the order the draft stands for, built and checked. It
+// reads the panel and very little else and sends nothing: the tag asks it on
+// every frame, so that a button that cannot be pressed says why.
+func (a *application) mt5PendLineRequest() (mt5trade.Request, error) {
+	s := a.mt5View()
+	if s.PendLine == nil {
+		return mt5trade.Request{}, errors.New(lang.T("还没有挂单线：先点「画线挂单」"))
+	}
+	symbol, ok := mt5SymbolOf(a.symbol)
+	if !ok {
+		return mt5trade.Request{}, errors.New(lang.T("MT5 下单只能在 MetaTrader 5 的品种图上"))
+	}
+	sp := s.Spec
+	l := s.PendLine
+	price := mt5LinePrice(sp, l.Price)
+	if price <= 0 {
+		return mt5trade.Request{}, errors.New(lang.T("还没有行情报价，无法画线"))
+	}
+	side := l.Side
+	if err := mt5LineMarketRefused(sp, side); err != nil {
+		return mt5trade.Request{}, err
+	}
+	kind, ok := mt5PendLineKind(sp, side, price)
+	if !ok {
+		return mt5trade.Request{}, errors.New(lang.T("挂单价要拖到现价之外：太近了会立刻成交"))
+	}
+	ref := sp.Ask
+	if side == mt5trade.Sell {
+		ref = sp.Bid
+	}
+	if ref > 0 {
+		if gap := sp.Points(sp.StopsLevel); gap > 0 && math.Abs(price-ref) < gap {
+			return mt5trade.Request{}, errors.New(lang.F("挂单价离现价太近：本品种要求至少 %d 点", sp.StopsLevel))
+		}
+	}
+	// A risk is measured from the stop, so the risk mode cannot size an order
+	// that has none — and an order that fills in a spike without a stop is a
+	// trade nobody planned. Every other mode is free to go bare.
+	if sl := l.SL; sl <= 0 && s.Size == mt5ByRisk {
+		return mt5trade.Request{}, errors.New(lang.T("风控模式必须先设止损：没有止损就不知道这一单能亏多少"))
+	}
+	if err := mt5StopsSide(side, price, l.SL, l.TP); err != nil {
+		return mt5trade.Request{}, err
+	}
+	if err := mt5CheckStops(sp, side, price, l.SL, l.TP); err != nil {
+		return mt5trade.Request{}, err
+	}
+	req := mt5trade.Request{
+		Symbol: symbol, Side: side, Kind: kind, Price: price,
+		SL: l.SL, TP: l.TP, Comment: "openbar-pending", Magic: mt5Magic,
+	}
+	vol, err := a.mt5SizeFor(side, price, l.SL)
+	if err != nil {
+		return mt5trade.Request{}, err
+	}
+	req.Volume = vol
+	return req, nil
+}
+
+// reviewMT5PendLine opens the confirmation for the order the line stands for.
+// With Confirm off it goes straight out, through the same checks.
+func (a *application) reviewMT5PendLine() {
+	s := a.mt5View()
+	if a.mt5PendLineStale() || !a.mt5CanWrite() {
+		return
+	}
+	if s.PendLine.holding() {
+		// A line still following the pointer stands at whatever it last
+		// crossed: it is not yet the price the trader means.
+		s.Message = lang.T("先在图表上点击一下，把线落定")
+		return
+	}
+	req, err := a.mt5PendLineRequest()
+	if err != nil {
+		s.Message = mt5ErrorText(err)
+		return
+	}
+	s.Pending = &mt5Pending{
+		Request: req, Account: s.Account, Spec: s.Spec,
+		Note: mt5PendLineNote(s.Spec, req.Side, req.Price),
+	}
+	if !s.Confirm {
+		a.confirmMT5Trade()
+	}
+}
+
+// mt5PendLineInput takes the pointer for the draft, before the lines of a
+// position and the pair drawn for the next order: a press within reach of one
+// of its three lines takes it, and the next press puts it down. It reports
+// whether it took the event.
+func (a *application) mt5PendLineInput(ev ui.InputEvent, inPlot bool) bool {
+	s := a.mt5View()
+	if !a.mt5ChartVisible() || !a.mapReady() || a.mt5PendLineStale() {
+		return false
+	}
+	l := s.PendLine
+	m := a.mapper()
+	near := func(price float64, at float32) bool {
+		yy := max(float32(0), min(m.y(price), a.plotH))
+		return math.Abs(float64(yy-at)) <= hitTolerance
+	}
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		if ev.Button != 0 || !inPlot {
+			return false
+		}
+		if l.Held || l.Carry != mt5StopNone {
+			// The press that stands the line in hand: from here it stays
+			// where it was put until another press takes it up.
+			l.Held, l.Carry = false, mt5StopNone
+			return true
+		}
+		// One line in one hand: the stops and the pair of the next order are
+		// not taken while another line is being placed.
+		if s.StopCarry != nil || s.Reduce.Carry != nil ||
+			(s.Line != nil && (s.Line.Placing || s.Line.Dragging)) {
+			return false
+		}
+		switch {
+		case near(l.Price, ev.Y):
+			l.Held = true
+			return true
+		case l.SL > 0 && near(l.SL, ev.Y):
+			l.Carry = mt5StopSL
+			return true
+		case l.TP > 0 && near(l.TP, ev.Y):
+			l.Carry = mt5StopTP
+			return true
+		}
+		return false
+	case ui.InputPointerMove:
+		if !inPlot || !l.holding() {
+			return false
+		}
+		// The pointer is held inside the pane so a line can never be carried
+		// off the chart and lost. The move is not taken: the crosshair keeps
+		// following the pointer, which is what says where the line is about
+		// to be put.
+		yy := max(float32(0), min(ev.Y, a.plotH))
+		price := mt5LinePrice(s.Spec, m.sc.at(yy, m.ax))
+		if price <= 0 {
+			return false
+		}
+		switch {
+		case l.Held:
+			l.Price = price
+		case l.Carry == mt5StopSL:
+			l.SL = price
+		case l.Carry == mt5StopTP:
+			l.TP = price
+		}
+		return false
+	case ui.InputPointerUp:
+		return l.holding()
+	}
+	return false
+}
+
+// drawMT5PendLine paints the draft across the plot. The entry is solid, unlike
+// the dashed lines of the orders it stands among: it is the one line that is
+// being edited rather than resting. The stop and target are dashed in their
+// own colours, as a position's are. A price the pane does not show is pinned
+// to the edge it left by, so it can still be found and carried back.
+func (a *application) drawMT5PendLine(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
+	s := a.mt5View()
+	if a.mt5PendLineStale() || !a.mt5ChartVisible() {
+		return
+	}
+	l := s.PendLine
+	paint := func(price float64, col ui.Color, pattern string) bool {
+		yy := y(price)
+		if math.IsNaN(float64(yy)) || math.IsInf(float64(yy), 0) {
+			return false
+		}
+		switch {
+		case yy < plot.Y:
+			yy = plot.Y + 2
+		case yy > plot.Y+plot.H:
+			yy = plot.Y + plot.H - 2
+		}
+		dash(p, plot.X, yy, plot.X+plot.W, yy, 1, col, pattern)
+		return true
+	}
+	if !paint(l.Price, k.accent, "solid") {
+		return
+	}
+	// The tag sits on the entry line; the protective lines are read by its
+	// second row, so they carry no tag of their own.
+	l.Y = a.mt5TagTop(y(l.Price) - a.bounds.Y - 10)
+	if l.SL > 0 {
+		paint(l.SL, k.down, "dashed")
+	}
+	if l.TP > 0 {
+		paint(l.TP, k.up, "dashed")
+	}
+}
+
+// mt5PendLineOverlay is the draft's tag: the side it will go, the price, the
+// kind that price makes it, the size, and the two protective lines — the same
+// pair a position's pill offers — with the button that sends it.
+func (a *application) mt5PendLineOverlay(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	if !a.mt5ChartVisible() || a.mt5PendLineStale() {
+		return
+	}
+	l := s.PendLine
+	used := append([]float32{}, s.TagYs...)
+	place := func(y float32) float32 {
+		for _, previous := range used {
+			if math.Abs(float64(y-previous)) < 25 {
+				y = previous + 26
+			}
+		}
+		used = append(used, y)
+		return y
+	}
+	// Two rows: the order, and the protection it carries. The second row is
+	// what makes the tag 51 tall, so what is laid out after it steps aside
+	// from both.
+	y := min(place(l.Y), max(a.plotH-52, 0))
+	s.TagYs = append(s.TagYs, y, y+26)
+
+	req, err := a.mt5PendLineRequest()
+	blocked := a.mt5WriteBlocked()
+	held := l.holding()
+	kind, kindOK := mt5PendLineKind(s.Spec, l.Side, l.Price)
+	kindText := "—"
+	if kindOK {
+		kindText = mt5KindText(kind)
+	}
+	tip := lang.T("移动鼠标定位，点一下图表落定；落下后点线还能再移动，方向在买/卖上切换，止损止盈在下面两行")
+	if held {
+		tip = lang.T("移动鼠标定位，点一下图表落定")
+	}
+	tag := ui.Column(c.Key("mt5-pend-line")).Absolute().Right(axisW+8).Top(y).Padding(4, 6).Gap(3).Radius(4).
+		Background(k.field).Border(1, k.accent.Alpha(0.8)).
+		Label(lang.F("%s 挂单 %s @ %s", mt5SideText(l.Side), kindText,
+			mt5PriceText(l.Price, s.Spec.Digits))).
+		Tooltip(tip)
+	tag.Children(func() {
+		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			for _, o := range []struct {
+				side  mt5trade.Side
+				text  string
+				color ui.Color
+			}{
+				{mt5trade.Buy, lang.T("买"), k.up},
+				{mt5trade.Sell, lang.T("卖"), k.down},
+			} {
+				o := o
+				on := l.Side == o.side
+				col, ink := k.line, t.TextMuted
+				if on {
+					col, ink = o.color, mt5FillInk(k, o.color, o.color)
+				}
+				b := ui.ButtonBase(c.Key("mt5-pend-side-"+string(o.side))).Height(18).PaddingX(6).
+					Shrink(0).Center().Radius(3).Cursor(ui.CursorPointer).
+					Label(lang.F("按这个方向挂单：%s", mt5SideText(o.side))).Border(1, col)
+				if on {
+					b.Background(o.color)
+				} else if b.Hovered() {
+					b.Background(k.hover)
+				}
+				if b.Children(func() {
+					fixedText(c, ui.Span{Text: o.text, Size: 11, Weight: 600, Color: ink})
+				}).Clicked() {
+					side := o.side
+					a.afterBuild(func() { a.mt5PendLineSetSide(side) })
+				}
+			}
+			fixedText(c, span(mt5PriceText(l.Price, s.Spec.Digits), 11.5, t.Text, 500))
+			fixedText(c, span(kindText, 10.5, k.accent, 600))
+			label := lang.T("挂单")
+			if err == nil {
+				label = lang.F("挂单 %s", mt5Num(req.Volume))
+			}
+			tip := ""
+			switch {
+			case held:
+				tip = lang.T("先在图表上点击一下，把线落定")
+			case blocked != "":
+				tip = blocked
+			case err != nil:
+				tip = mt5ErrorText(err)
+			}
+			ready := !held && blocked == "" && err == nil
+			send := ui.ButtonBase(c.Key("mt5-pend-send")).Height(18).PaddingX(7).Shrink(0).Center().Radius(3).
+				Cursor(ui.CursorPointer).Label(label).Border(1, k.accent.Alpha(0.5)).
+				Disabled(!ready)
+			if tip != "" {
+				send.Tooltip(tip)
+			}
+			if send.Hovered() && ready {
+				send.Background(k.accent)
+			} else {
+				send.Background(k.accent.Alpha(0.16))
+			}
+			if send.Children(func() {
+				ink := k.accent
+				if !ready {
+					ink = t.TextMuted
+				} else if send.Hovered() {
+					ink = mt5FillInk(k, k.accent, ink)
+				}
+				fixedText(c, ui.Span{Text: label, Size: 11, Weight: 600, Color: ink, Features: "tnum"})
+			}).Clicked() {
+				a.afterBuild(a.reviewMT5PendLine)
+			}
+			if b := mt5PillButton(c, k, "mt5-pend-cancel", lang.T("放弃挂单"),
+				clearIcon, k.down, false, false); b.Clicked() {
+				a.afterBuild(func() { s.PendLine = nil })
+			}
+		})
+		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			a.mt5PendStopChip(c, t, k, l, mt5StopSL)
+			a.mt5PendStopChip(c, t, k, l, mt5StopTP)
+		})
+	})
+}
+
+// mt5PendStopChip is one of the draft's protective prices: a switch that
+// takes its line in the pointer's hand (or puts it down), the price it stands
+// at, and the ✕ that takes it away. It is the pair a position's pill offers,
+// written out, because a tag on a line being drawn has room a pill does not.
+func (a *application) mt5PendStopChip(c *ui.Context, t *ui.Theme, k palette, l *mt5PendLine, which int) {
+	s := a.mt5View()
+	name, price, col := lang.T("止损"), l.SL, k.down
+	if which == mt5StopTP {
+		name, price, col = lang.T("止盈"), l.TP, k.up
+	}
+	text := name + " +"
+	if price > 0 {
+		text = lang.F("%s %s", name, mt5PriceText(price, s.Spec.Digits))
+	}
+	carrying := l.Carry == which
+	tip := lang.F("画一条%s线：点一下图表放下", name)
+	if price > 0 {
+		tip = lang.F("重新拿起%s线；点一下图表放下，✕ 清掉", name)
+	}
+	b := ui.ButtonBase(c.Key("mt5-pend-stop-"+mt5StopName(which))).Height(18).PaddingX(5).
+		Shrink(0).Center().Radius(3).Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).Border(1, col.Alpha(0.45))
+	ink := col
+	switch {
+	case price <= 0:
+		ink = t.TextMuted
+		b.Border(1, k.line)
+		b.Background(k.bg.Alpha(0.4))
+	case carrying:
+		b.Background(col.Alpha(0.3))
+		b.Border(1, col)
+	case b.Hovered():
+		b.Background(k.hover)
+	}
+	if b.Children(func() {
+		fixedText(c, ui.Span{Text: text, Size: 10.5, Weight: 600, Color: ink, Features: "tnum"})
+	}).Clicked() {
+		a.afterBuild(func() { a.mt5PendLineSetStop(which) })
+	}
+	if price > 0 {
+		if x := mt5PillButton(c, k, "mt5-pend-stop-off-"+mt5StopName(which),
+			lang.F("清掉%s", name), clearIcon, k.down, false, false); x.Clicked() {
+			a.afterBuild(func() { a.mt5PendLineClearStop(which) })
+		}
+	}
+}
+
+// mt5PendLineButton is the bar's way into the draft: one press puts a line
+// where a stop order is usually wanted, another takes it away.
+func (a *application) mt5PendLineButton(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	on := s.PendLine != nil
+	label := lang.T("画线挂单")
+	if on {
+		label = lang.T("取消挂单")
+	}
+	col := t.Text
+	b := ui.ButtonBase(c.Key("mt5-pend-line-toggle")).Height(28).PaddingX(9).Shrink(0).Center().Radius(6).
+		Cursor(ui.CursorPointer).Label(label).
+		Tooltip(mt5KeyTip(lang.T("在现价之外画一条线：线跟随鼠标，点一下图表落定；落下后点线还能再拖，买/卖在标签上切换，价格越过现价是止损单、不到是限价单；发出后由服务器持有，程序关着也会成交"), "P"))
+	switch {
+	case on:
+		b.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
+		col = k.accent
+	case b.Hovered():
+		b.Background(k.hover).Border(1, k.line)
+	default:
+		b.Background(k.bg.Alpha(0.5)).Border(1, k.line)
+	}
+	if b.Children(func() {
+		fixedText(c, ui.Span{Text: label, Size: 12.5, Weight: 600, Color: col})
+	}).Clicked() {
+		a.afterBuild(a.toggleMT5PendLine)
+	}
+}
+
+// mt5PendLineNote is what the confirmation says the line stands for, in
+// words: the kind, and the price it waits for.
+func mt5PendLineNote(sp mt5trade.Spec, side mt5trade.Side, price float64) string {
+	kind, ok := mt5PendLineKind(sp, side, price)
+	if !ok {
+		return ""
+	}
+	return lang.F("这是%s：价格到 %s 前不会成交", mt5KindText(kind), mt5PriceText(price, sp.Digits))
+}

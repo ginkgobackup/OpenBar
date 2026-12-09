@@ -38,6 +38,16 @@ type Client struct {
 	// account's own number, and the set is what that answer wrote down.
 	Live map[string]bool
 
+	// Audit, when set, is told about every write this client makes. The
+	// application sets it once per client, so that no write path can be
+	// added later and quietly left out of the record.
+	Audit AuditFunc
+
+	// acct is the login the last guard read. It is what the record of a
+	// write names: the account the order actually went to, not the one the
+	// caller believed it was talking to.
+	acct Account
+
 	mu   sync.Mutex
 	conn *gomt5.Client
 	sel  map[string]bool // symbols already put in the terminal's Market Watch
@@ -62,6 +72,13 @@ func ForLogin(title string, login int64) *Client {
 // caller can say it in one line.
 func (c *Client) AllowLive(live map[string]bool) *Client {
 	c.Live = live
+	return c
+}
+
+// WithAudit names the function that is told about every write this client
+// makes. It returns the client so a caller can say it in one line.
+func (c *Client) WithAudit(f AuditFunc) *Client {
+	c.Audit = f
 	return c
 }
 
@@ -233,6 +250,9 @@ func (c *Client) guard(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Kept for the record: a write is logged against the account the
+	// terminal was serving, which is the only account it could have reached.
+	c.acct = acct
 	if c.Login != 0 && acct.Login != c.Login {
 		return Errf(CodeLoginMismatch, nil,
 			strconv.FormatInt(acct.Login, 10), acct.Server, strconv.FormatInt(c.Login, 10))
@@ -403,7 +423,7 @@ func build(sp Spec, r Request) (gomt5.TradeRequest, error) {
 	switch r.Kind {
 	case Market, "":
 		req.Action = gomt5.TradeActionDeal
-		req.Deviation = defaultDeviation(r.Deviation)
+		req.Deviation = defaultDeviation(r.Deviation, sp)
 		req.Type = gomt5.OrderTypeSell
 		if buy {
 			req.Type = gomt5.OrderTypeBuy
@@ -465,7 +485,9 @@ func (c *Client) Send(ctx context.Context, r Request) (Result, error) {
 
 // Close shuts a position with an opposite market order. The price is left to
 // the server: a closing order that named one would be a limit order, which
-// is the opposite of what a trader asking to close wants.
+// is the opposite of what a trader asking to close wants. A deviation of 0 is
+// the market's own default, three spreads, so that a close on an index is not
+// the twenty points of a pip market.
 func (c *Client) Close(ctx context.Context, p Position, deviation int) (Result, error) {
 	if err := c.guard(ctx); err != nil {
 		return Result{}, err
@@ -524,8 +546,11 @@ func closePartRequest(p Position, sp Spec, deviation int, volume float64) (gomt5
 		Position: p.Ticket,
 		// The terminal asks for buy when selling and sell when buying, the
 		// way a closing deal offsets the one it closes.
-		Type:        gomt5.OrderTypeSell,
-		Deviation:   max(deviation, 0),
+		Type: gomt5.OrderTypeSell,
+		// The same tolerance a market order carries, from the same market:
+		// a close that named the twenty points of a pip market is a close
+		// that gets rejected on anything measured in hundredths.
+		Deviation:   defaultDeviation(deviation, sp),
 		TypeFilling: fillingType(sp.FillingMode, false),
 		Comment:     clipComment("ob-close"),
 	}
@@ -579,6 +604,109 @@ func (c *Client) ClosePart(ctx context.Context, p Position, volume float64, devi
 	return c.submit(ctx, conn, req)
 }
 
+// removeRequest is the terminal's request for taking o off the book: the
+// action, and the order named by its ticket. It is the whole of a cancel, so
+// a new kind of order needs no new request — only a ticket and a market.
+func removeRequest(o Order) (gomt5.TradeRequest, error) {
+	if o.Ticket == 0 {
+		return gomt5.TradeRequest{}, Errf(CodeNoOrderTicket, nil)
+	}
+	if o.Symbol == "" {
+		return gomt5.TradeRequest{}, ErrNoSymbol
+	}
+	return gomt5.TradeRequest{
+		Action:  gomt5.TradeActionRemove,
+		Order:   o.Ticket,
+		Symbol:  o.Symbol,
+		Comment: clipComment("ob-cancel"),
+	}, nil
+}
+
+// DeleteOrder takes a pending order off the book before it fills. The server
+// names it by ticket, so the market is sent with it: an order placed on one
+// market is not to be looked for on another.
+func (c *Client) DeleteOrder(ctx context.Context, o Order) (Result, error) {
+	if err := c.guard(ctx); err != nil {
+		return Result{}, err
+	}
+	req, err := removeRequest(o)
+	if err != nil {
+		return Result{}, err
+	}
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	return c.submit(ctx, conn, req)
+}
+
+// modifyRequest is the terminal's request for moving o's price or stops. The
+// server takes a modify as the whole order, so everything the caller does not
+// change is sent back as the order already carries it; the two protective
+// prices are sent exactly as given, nought included, since nought is how one
+// is taken away.
+func modifyRequest(o Order, price, sl, tp float64) (gomt5.TradeRequest, error) {
+	if o.Ticket == 0 {
+		return gomt5.TradeRequest{}, Errf(CodeNoOrderTicket, nil)
+	}
+	if o.Symbol == "" {
+		return gomt5.TradeRequest{}, ErrNoSymbol
+	}
+	t, ok := pendingType(o.Side == Buy, o.Kind)
+	if !ok {
+		return gomt5.TradeRequest{}, Errf(CodeBadKind, nil, string(o.Kind))
+	}
+	if price <= 0 {
+		price = o.Price
+	}
+	return gomt5.TradeRequest{
+		Action:    gomt5.TradeActionModify,
+		Order:     o.Ticket,
+		Symbol:    o.Symbol,
+		Price:     price,
+		StopLimit: o.StopLim,
+		SL:        sl,
+		TP:        tp,
+		Type:      t,
+		TypeTime:  gomt5.OrderTimeGTC,
+		Comment:   clipComment("ob-modify"),
+	}, nil
+}
+
+// ModifyOrder moves a pending order that is waiting: its stops, and its price
+// where one is given. The order is named by ticket. It is the only way to
+// give a pending order protective prices before it fills, since it has no
+// position to set them on.
+func (c *Client) ModifyOrder(ctx context.Context, o Order, price, sl, tp float64) (Result, error) {
+	if err := c.guard(ctx); err != nil {
+		return Result{}, err
+	}
+	req, err := modifyRequest(o, price, sl, tp)
+	if err != nil {
+		return Result{}, err
+	}
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	// A pending order that has come within the market's freeze distance of
+	// the price is one the server will not let move: the price it is being
+	// moved to is the price the order is about to fill at. Asked here, the
+	// answer names the distance; asked there, it is a bare code.
+	sp, err := c.Spec(ctx, o.Symbol)
+	if err != nil {
+		return Result{}, err
+	}
+	ref := sp.Ask
+	if o.Side == Sell {
+		ref = sp.Bid
+	}
+	if err := sp.Frozen(ref, req.Price); err != nil {
+		return Result{}, err
+	}
+	return c.submit(ctx, conn, req)
+}
+
 // SetStops moves the protective prices of a position that is already open. A
 // zero takes one away: the server reads 0 as none, so clearing a stop is the
 // same request as setting one.
@@ -595,6 +723,24 @@ func (c *Client) SetStops(ctx context.Context, p Position, sl, tp float64) (Resu
 	}
 	if p.Symbol == "" {
 		return Result{}, ErrNoSymbol
+	}
+	sp, err := c.Spec(ctx, p.Symbol)
+	if err != nil {
+		return Result{}, err
+	}
+	// The freeze distance covers an open position's stops as well as a
+	// pending order's price: a stop this close to the quote is a stop the
+	// server has already frozen, whatever the terminal draws. Measuring is
+	// against the price that would close the position, which is the "other"
+	// side of the quote for its direction.
+	ref := sp.Bid
+	if p.Side == Sell {
+		ref = sp.Ask
+	}
+	for _, level := range []float64{sl, tp} {
+		if err := sp.Frozen(ref, level); err != nil {
+			return Result{}, err
+		}
 	}
 	conn, err := c.dial(ctx)
 	if err != nil {
@@ -645,6 +791,7 @@ func (c *Client) Check(ctx context.Context, r Request) (*CheckResult, error) {
 
 // submit is one round trip to the trade server.
 func (c *Client) submit(ctx context.Context, conn *gomt5.Client, req gomt5.TradeRequest) (Result, error) {
+	start := time.Now()
 	res, err := conn.OrderSend(ctx, req)
 	if err != nil {
 		// A send that ran out of time is not a send that failed. The terminal
@@ -655,9 +802,12 @@ func (c *Client) submit(ctx context.Context, conn *gomt5.Client, req gomt5.Trade
 		// that nobody knows: the positions and the orders are where the answer
 		// will show, and saying so is the whole of the honest answer.
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return Result{}, Errf(CodeSendUnknown, err)
+			err = Errf(CodeSendUnknown, err)
+		} else {
+			err = Errf(CodeSend, err)
 		}
-		return Result{}, Errf(CodeSend, err)
+		c.record(req, Result{}, err, start)
+		return Result{}, err
 	}
 	out := result(res)
 	// A part-filled order is not a refused one: a deal went through and the
@@ -665,20 +815,66 @@ func (c *Client) submit(ctx context.Context, conn *gomt5.Client, req gomt5.Trade
 	// have every caller report a trade that did not happen, and the one that
 	// matters — a close — would be retried against a position that is now
 	// smaller than the size asked for.
+	var outErr error
 	if !out.OK() && !out.Partial() {
-		return out, &ErrRejected{Retcode: out.Retcode, Comment: out.Comment, Result: out}
+		outErr = &ErrRejected{Retcode: out.Retcode, Comment: out.Comment, Result: out}
 	}
-	return out, nil
+	c.record(req, out, outErr, start)
+	return out, outErr
+}
+
+// record hands one answered write to the application's log. Every write this
+// client makes goes through submit, which is the whole reason the record is
+// taken here: a log written at the call sites is a log that grows a hole the
+// first time somebody adds a sixth one.
+func (c *Client) record(req gomt5.TradeRequest, out Result, err error, start time.Time) {
+	if c.Audit == nil {
+		return
+	}
+	w := Write{
+		At: start, Terminal: c.Terminal,
+		Login: c.acct.Login, Server: c.acct.Server, Demo: c.acct.Demo,
+		Op:     writeOp(req),
+		Symbol: req.Symbol, Volume: req.Volume, Price: req.Price,
+		SL: req.SL, TP: req.TP, Deviation: req.Deviation,
+		Position: req.Position, Order: req.Order, Comment: req.Comment,
+		Retcode: out.Retcode, Deal: out.Deal, Ticket: out.Order,
+		Filled: out.Volume, Fill: out.Price,
+		Took: time.Since(start).Round(time.Millisecond),
+	}
+	if err != nil {
+		w.Err = err.Error()
+	}
+	c.Audit(w)
+}
+
+// writeOp names a write the way the log reads it: what it did to the account,
+// not which action code carried it.
+func writeOp(req gomt5.TradeRequest) string {
+	switch req.Action {
+	case gomt5.TradeActionPending:
+		return "pending"
+	case gomt5.TradeActionSLTP:
+		return "stops"
+	case gomt5.TradeActionModify:
+		return "modify"
+	case gomt5.TradeActionRemove:
+		return "cancel"
+	}
+	if req.Position != 0 {
+		return "close"
+	}
+	return "open"
 }
 
 // defaultDeviation is the slippage a market order carries: what was asked
-// for, or DefaultDeviation where nothing was. A negative number is nothing
-// asked for, not a negative slippage.
-func defaultDeviation(want int) int {
+// for, or what the market's own spread says is sane where nothing was. A
+// negative number is nothing asked for, not a negative slippage.
+func defaultDeviation(want int, sp Spec) int {
 	if want > 0 {
 		return want
 	}
-	return DefaultDeviation
+	return DeviationFor(sp)
 }
 
 // result is the library's answer as this package's.

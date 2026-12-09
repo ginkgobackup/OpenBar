@@ -602,7 +602,7 @@ func (a *application) closeMT5Part(p mt5trade.Position, vol float64) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		defer c.Disconnect()
-		res, err := c.ClosePart(ctx, target, vol, 50)
+		res, err := c.ClosePart(ctx, target, vol, 0)
 		var msg string
 		got, part := res.Filled(vol)
 		switch {
@@ -683,7 +683,7 @@ func (a *application) mt5ReversePosition(p mt5trade.Position) {
 		defer cancel()
 		defer c.Disconnect()
 		var msg string
-		closed, err := c.Close(ctx, target, 50)
+		closed, err := c.Close(ctx, target, 0)
 		got, _ := closed.Filled(target.Volume)
 		switch {
 		case err != nil:

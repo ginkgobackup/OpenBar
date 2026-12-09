@@ -112,6 +112,40 @@ func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 			}
 		})
 	})
+	a.mt5Notice(c, t, k, x, y, width)
+}
+
+// mt5Notice is what the bar could not say in its one line. The bar already
+// holds an account, a size, a kind, two buttons and a panel opener before the
+// message gets a turn, and what is left of a nine hundred point row fits three
+// characters: a refusal cut down to "预检…" is a refusal nobody read. So the
+// messages that carry a figure or an unknown outcome are drawn above the bar
+// instead, in as many lines as they take, until they are put away.
+func (a *application) mt5Notice(c *ui.Context, t *ui.Theme, k palette, x, y, width float32) {
+	s := a.mt5View()
+	if s.Notice == "" {
+		return
+	}
+	// The bar is anchored from the top of the plot and the notice from the
+	// bottom, which is a time axis lower down: the axis height is the
+	// difference between the two, and the test that draws the notice checks
+	// that its edge lands six points above the bar's.
+	ui.Column(c.Key("mt5-notice")).Absolute().Left(x).Width(width).
+		Bottom(a.plotH-y+float32(timeH)+6).
+		Padding(10, 8).Gap(6).Radius(8).Background(k.field).Label(lang.T("下单消息")).
+		Border(1, k.down.Alpha(0.55)).Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.35)).
+		Children(func() {
+			ui.Text(c, s.Notice).FontSize(11.5).TextColor(t.Text).MaxWidth(width - 20)
+			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+				a.mt5ReduceButton(c, t, k, "mt5-notice-ok", lang.T("知道了"), lang.T("收起这条消息"),
+					k.line, t.Text, 24, true, false, func() {
+						// The bar's stub is the same message: putting the
+						// notice away has to put its fragment away too, or a
+						// line reading "预检…" outlives what it stood for.
+						s.Notice, s.Message = "", ""
+					})
+			})
+		})
 }
 
 // mt5AccountPill names the account an order goes to and opens the account
@@ -230,6 +264,7 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 	// stop under the price says "long" and one over it says "short", which a
 	// pair of boxes never could.
 	a.mt5LineButton(c, t, k)
+	a.mt5PendLineButton(c, t, k)
 	padX := float32(9)
 	if compact {
 		padX = 6

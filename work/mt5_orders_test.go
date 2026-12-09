@@ -1,0 +1,188 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"candle/lang"
+	"candle/mt5trade"
+)
+
+// mt5TestOrders puts two waiting orders on the chart's market: a buy limit
+// under the price with both stops, and a sell stop over it with none.
+func mt5TestOrders(t *testing.T) (*application, *ui.Tester) {
+	t.Helper()
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	s.OrderLevels = nil
+	s.Orders = []mt5trade.Order{
+		{Ticket: 776300001, Symbol: "XAUUSD", Side: mt5trade.Buy, Kind: mt5trade.Limit,
+			Volume: 0.20, Price: mid - 2.00, SL: mid - 100.00, TP: mid + 100.00,
+			SetupTime: 1_765_000_000_000},
+		{Ticket: 776300002, Symbol: "XAUUSD", Side: mt5trade.Sell, Kind: mt5trade.Stop,
+			Volume: 0.10, Price: mid + 3.00, SetupTime: 1_765_000_100_000},
+	}
+	tt.Frame()
+	tt.Frame()
+	return a, tt
+}
+
+// Each waiting order is a line with a tag on it: its side, kind, size, price
+// and ticket, the ✕ that cancels it, and the stop and target the server holds
+// for it.
+func TestMT5OrdersAreDrawnWithTheirStops(t *testing.T) {
+	a, tt := mt5TestOrders(t)
+	s := a.mt5View()
+	if len(s.OrderLevels) != 2 {
+		t.Fatalf("%d order lines were drawn, want 2", len(s.OrderLevels))
+	}
+	for _, want := range []string{
+		lang.T("限价"), lang.T("止损单"),
+		"#776300001", "#776300002",
+		mt5PriceText(s.Spec.Bid-2.00, s.Spec.Digits),
+		lang.F("%s %s", lang.T("止损"), mt5PriceText(s.Spec.Bid-100.00, s.Spec.Digits)),
+		lang.F("%s %s", lang.T("止盈"), mt5PriceText(s.Spec.Bid+100.00, s.Spec.Digits)),
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("%q is not on the chart: %v", want, tt.Texts())
+		}
+	}
+	shot(t, tt, "mt5-order-tags")
+}
+
+// The ✕ asks twice, on the tag where the order is drawn: the first press
+// arms it, the second takes the order off the book.
+func TestMT5OrderCancelAsksTwice(t *testing.T) {
+	a, tt := mt5TestOrders(t)
+	s := a.mt5View()
+	first, ok := tt.Find(lang.F("撤单 #%d（点两次）", 776300001))
+	if !ok {
+		t.Fatalf("no cancel on the first order: %v", tt.Texts())
+	}
+	clickAt(tt, first)
+	if s.OrderArm != 776300001 {
+		t.Fatalf("the first press did not arm the cancel: %d", s.OrderArm)
+	}
+	if s.Writing {
+		t.Fatal("one press cancelled the order")
+	}
+	second, ok := tt.Find(lang.F("再点一次：撤单 #%d", 776300001))
+	if !ok {
+		t.Fatalf("the armed cancel does not say so: %v", tt.Texts())
+	}
+	clickAt(tt, second)
+	if !s.Writing {
+		t.Fatal("the second press did not cancel the order")
+	}
+	if want := lang.F("正在撤单 #%d…", 776300001); s.Message != want {
+		t.Fatalf("the tag says %q, want %q", s.Message, want)
+	}
+}
+
+// A waiting order's stop is a line on the chart: press it, carry it, put it
+// down, and the modify goes out. What it was put back at sends nothing.
+func TestMT5OrderStopsAreDragged(t *testing.T) {
+	a, tt := mt5TestOrders(t)
+	s := a.mt5View()
+	o := s.Orders[0]
+	y := a.mapper().y(o.SL) + a.bounds.Y
+	tt.Move(400, y)
+	tt.Press(400, y)
+	if s.OrderCarry == nil || s.OrderCarry.Ticket != o.Ticket || s.OrderCarry.Which != mt5StopSL {
+		t.Fatalf("the stop was not taken: %+v", s.OrderCarry)
+	}
+	// A buy's stop lives under its price: dragged further down it stays on
+	// the side it belongs.
+	tt.Move(400, y+60)
+	tt.Release(400, y+60)
+	if s.OrderCarry != nil {
+		t.Fatal("letting go did not put the stop down")
+	}
+	if !s.Writing {
+		t.Fatalf("dropping the stop sent nothing: %v", s.Message)
+	}
+	if !strings.Contains(s.Message, "正在改") {
+		t.Fatalf("the tag says %q", s.Message)
+	}
+}
+
+// Taking a stop off an order is one modify with nought on that side, and a
+// chip with no line starts one that is drawn and then sent.
+func TestMT5OrderStopsAreClearedAndStarted(t *testing.T) {
+	a, tt := mt5TestOrders(t)
+	s := a.mt5View()
+	if x, ok := tt.Find(lang.F("清掉%s", lang.T("止损"))); !ok {
+		t.Fatalf("no clear on the stop: %v", tt.Texts())
+	} else {
+		clickAt(tt, x)
+	}
+	if !s.Writing {
+		t.Fatal("clearing the stop sent nothing")
+	}
+	if want := lang.F("正在改 #%d 的止损止盈…", 776300001); s.Message != want {
+		t.Fatalf("the tag says %q, want %q", s.Message, want)
+	}
+	s.Writing = false
+
+	// The second order carries no stops: its chip draws one from nothing.
+	if x, ok := tt.Find(lang.F("画一条%s线：点一下图表放下", lang.T("止盈"))); !ok {
+		t.Fatalf("no empty target chip: %v", tt.Texts())
+	} else {
+		clickAt(tt, x)
+	}
+	if s.OrderCarry == nil || !s.OrderCarry.Fresh || s.OrderCarry.Ticket != 776300002 {
+		t.Fatalf("the chip did not put a fresh line in hand: %+v", s.OrderCarry)
+	}
+	y := a.mapper().y(s.OrderCarry.Price) + a.bounds.Y
+	tt.Press(400, y)
+	tt.Release(400, y)
+	if !s.Writing {
+		t.Fatal("standing the fresh line sent nothing")
+	}
+}
+
+// The book is read with every follow; the tag is on the chart without any
+// panel being opened.
+func TestMT5TheBookIsReadAndDrawn(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	r := mt5TestReader()
+	r.ords = []mt5trade.Order{{Ticket: 776300009, Symbol: "XAUUSD", Side: mt5trade.Buy,
+		Kind: mt5trade.Limit, Volume: 0.10, Price: mid - 2, SetupTime: 1_765_000_000_000}}
+
+	mt5FollowRead(a, r, context.Background())
+	if r.ordAsked != 1 {
+		t.Fatalf("the book was not read: asked %d", r.ordAsked)
+	}
+	if len(s.Orders) != 1 || s.Orders[0].Ticket != 776300009 {
+		t.Fatalf("the book did not land: %+v", s.Orders)
+	}
+	tt.Frame()
+	tt.Frame()
+	if len(s.OrderLevels) != 1 || s.OrderLevels[0].Off != 0 {
+		t.Fatalf("the order is not drawn: %+v", s.OrderLevels)
+	}
+	if !tt.HasText(lang.T("限价")) || !tt.HasText(mt5Num(0.10)) {
+		t.Fatalf("the order's tag is not on the chart: %v", tt.Texts())
+	}
+}
+
+// The tags and chips speak English with no Chinese left in them.
+func TestMT5OrdersSpeakEnglish(t *testing.T) {
+	lang.Set("en")
+	t.Cleanup(func() { lang.Set("") })
+	_, tt := mt5TestOrders(t)
+	tt.Frame()
+	for _, text := range tt.Texts() {
+		if han(text) {
+			t.Errorf("English order tags showed Chinese: %q", text)
+		}
+	}
+}
