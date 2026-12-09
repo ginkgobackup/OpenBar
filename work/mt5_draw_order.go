@@ -512,9 +512,9 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 		if s.Line.NoTP {
 			return false // a target switched off is not drawn and not grabbed
 		}
-		// A line whose price has left the pane is drawn pinned to the edge
-		// it left by, and it is grabbed where it is drawn.
-		if yy := max(float32(0), min(m.y(s.Line.TP), a.plotH)); math.Abs(float64(yy-ev.Y)) <= hitTolerance {
+		// A target the pane does not show is not drawn and not taken: a
+		// handle on the edge would grab a price that is not on the chart.
+		if yy := m.y(s.Line.TP); yy >= 0 && yy <= a.plotH && math.Abs(float64(yy-ev.Y)) <= hitTolerance {
 			s.Line.Dragging = true
 			return true
 		}
@@ -562,8 +562,7 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 // drawMT5LineOrder paints the two lines across the plot, in the very frame
 // and with the very price->pixel map the candles are drawn with, so zooming
 // or panning can never pull a line off its price. A line whose price has left
-// the pane is pinned to the edge it left by, so that it can still be found
-// and dragged back.
+// the pane is not drawn: it would stand for a price the chart is not showing.
 func (a *application) drawMT5LineOrder(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
 	s := a.mt5View()
 	if a.mt5LineStale() || !a.mt5ChartVisible() {
@@ -586,18 +585,22 @@ func (a *application) drawMT5LineOrder(p *ui.Painter, plot ui.Rect, y func(float
 		if math.IsNaN(float64(yy)) || math.IsInf(float64(yy), 0) {
 			continue
 		}
+		// A price the pane does not show is not drawn: a line held at the
+		// edge would stand for a price that is nowhere on the chart. `off`
+		// still says which edge it left by, so its tag is not drawn either.
 		off := 0
 		switch {
 		case yy < plot.Y:
-			off, yy = -1, plot.Y+2
+			off = -1
 		case yy > plot.Y+plot.H:
-			off, yy = 1, plot.Y+plot.H-2
+			off = 1
+		default:
+			pattern := "dashed"
+			if l.price == s.Spec.Bid {
+				pattern = "dotted" // the price the order fills at is not a line to drag
+			}
+			dash(p, plot.X, yy, plot.X+plot.W, yy, 1, l.col, pattern)
 		}
-		pattern := "dashed"
-		if l.price == s.Spec.Bid {
-			pattern = "dotted" // the price the order fills at is not a line to drag
-		}
-		dash(p, plot.X, yy, plot.X+plot.W, yy, 1, l.col, pattern)
 		*l.yy = a.mt5TagTop(yy - a.bounds.Y - 11)
 		*l.off = off
 	}
@@ -693,7 +696,7 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 	}
 	// A line the pane does not show has no tag: the tag is the line's reading,
 	// and one held at the edge of the chart would name a price that is not on
-	// it. The pinned dash at the edge still says the line is there.
+	// it. Nothing is drawn at the edge in its place.
 	if s.Line.SLOff == 0 {
 		tag("mt5-line-sl", s.Line.SLY, k.down, slTip, slNotes, slText, riskText)
 	}

@@ -103,44 +103,30 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 	// The lines the switch puts away. Where each of them sits is still worked
 	// out, since the pill is laid out over it; only the paint is skipped.
 	hide := s.HideLines
-	above, below := 0, 0
 	for i := range levels {
 		lv := &levels[i]
 		yy := y(lv.Price)
 		if math.IsNaN(float64(yy)) || math.IsInf(float64(yy), 0) {
 			continue
 		}
-		col := k.move(lv.Pos.Profit)
+		// A price the pane does not show is not drawn at all: no line held
+		// at the edge of the chart, no price written against the axis. Such
+		// a line names a price that is nowhere on the chart, and a row of
+		// them says the chart is showing something it is not.
 		switch {
 		case yy < plot.Y:
-			// The entry price is above the chart: the line is pinned to the
-			// top edge, so that every position has one, and its price is
-			// written against the axis there. Several of them stack.
 			lv.Off = -1
-			edge := plot.Y + 2 + float32(above)*4
-			above++
-			if !hide {
-				dash(p, plot.X, edge, plot.X+plot.W, edge, 1, col, "dotted")
-				mt5EdgeTag(p, plot, edge, mt5PriceText(lv.Price, s.Spec.Digits), col, k)
-			}
 		case yy > plot.Y+plot.H:
 			lv.Off = 1
-			edge := plot.Y + plot.H - 2 - float32(below)*4
-			below++
-			if !hide {
-				dash(p, plot.X, edge, plot.X+plot.W, edge, 1, col, "dotted")
-				mt5EdgeTag(p, plot, edge, mt5PriceText(lv.Price, s.Spec.Digits), col, k)
-			}
 		default:
 			lv.Off = 0
 			if !hide {
-				dash(p, plot.X, yy, plot.X+plot.W, yy, 1, col, "dotted")
+				dash(p, plot.X, yy, plot.X+plot.W, yy, 1, k.move(lv.Pos.Profit), "dotted")
 			}
 		}
 		// The tag is an overlay, laid out against the window rather than the
-		// plot: it sits on its line, and a line the pane does not show has no
-		// tag at all — a row held at the edge of the chart would name a price
-		// that is nowhere on it.
+		// plot, and it is drawn only for a line the pane shows: it sits on
+		// its line.
 		lv.Y = a.mt5TagTop(yy - a.bounds.Y - 11)
 	}
 	s.Levels = levels
@@ -159,20 +145,6 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 // pane does not show has no tag at all.
 func (a *application) mt5TagTop(y float32) float32 {
 	return max(0, min(y, max(a.plotH-22, 0)))
-}
-
-// mt5EdgeTag paints the price of a line pinned to the chart's edge, right
-// against the price axis, in the same frame and with the same mapping as the
-// line: a number with no line under it would be a number to distrust.
-func mt5EdgeTag(p *ui.Painter, plot ui.Rect, yy float32, text string, col ui.Color, k palette) {
-	sp := span(text, 11.5, col, 600)
-	tw, _ := p.MeasureText(0, sp)
-	const padX, tagH = float32(7), float32(20)
-	w := tw + 2*padX
-	x := plot.X + plot.W - axisW - 8 - w
-	p.Fill(ui.Rect{X: x - 1, Y: yy - tagH/2 - 1, W: w + 2, H: tagH + 2}, k.accent.Alpha(0.7), 5)
-	p.Fill(ui.Rect{X: x, Y: yy - tagH/2, W: w, H: tagH}, k.field, 4)
-	label(p, x+padX, yy, sp, alignStart)
 }
 
 // mt5SteadyText is a figure that changes with every tick, in a box that does

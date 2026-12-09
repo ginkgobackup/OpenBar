@@ -223,9 +223,9 @@ func (a *application) mt5StopRefusal(p mt5trade.Position, which int, price float
 
 // drawMT5PosStops paints each position's stops across the plot, in the frame
 // and with the price->pixel map the candles are drawn with, so zooming or
-// panning can never pull a line off its price. A stop whose price has left
-// the pane is pinned to the edge it left by, so that it can still be found and
-// carried back.
+// panning can never pull a line off its price. A stop whose price has left the
+// pane is not drawn: the line is the price, and one pinned to the edge would
+// stand for a price the chart is not showing.
 func (a *application) drawMT5PosStops(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() {
@@ -247,7 +247,6 @@ func (a *application) drawMT5PosStops(p *ui.Painter, plot ui.Rect, y func(float6
 	// build wrote. Its own lines keep their colour; another position's step
 	// back, since they are still on the chart but are not being read.
 	named := mt5Named(s)
-	above, below := 0, 0
 	for i := range levels {
 		lv := &levels[i]
 		yy := y(lv.Price)
@@ -266,19 +265,14 @@ func (a *application) drawMT5PosStops(p *ui.Painter, plot ui.Rect, y func(float6
 		if carried {
 			pattern = "solid" // the line in hand is not one of the lines at rest
 		}
+		// A price the pane does not show is not drawn at all, and it is not
+		// taken either: a line pinned to the edge would be a price that is
+		// nowhere on the chart, and a handle on it would grab nothing.
 		switch {
 		case yy < plot.Y:
 			lv.Off = -1
-			edge := plot.Y + 2 + float32(above)*4
-			above++
-			dash(p, plot.X, edge, plot.X+plot.W, edge, 1, col, pattern)
-			mt5EdgeTag(p, plot, edge, mt5PriceText(lv.Price, s.Spec.Digits), col, k)
 		case yy > plot.Y+plot.H:
 			lv.Off = 1
-			edge := plot.Y + plot.H - 2 - float32(below)*4
-			below++
-			dash(p, plot.X, edge, plot.X+plot.W, edge, 1, col, pattern)
-			mt5EdgeTag(p, plot, edge, mt5PriceText(lv.Price, s.Spec.Digits), col, k)
 		default:
 			lv.Off = 0
 			dash(p, plot.X, yy, plot.X+plot.W, yy, 1, col, pattern)
@@ -548,9 +542,13 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 			return true
 		}
 		for _, lv := range s.StopLevels {
-			// A stop whose price has left the pane is drawn pinned to the
-			// edge it left by, and it is taken where it is drawn.
-			yy := max(float32(0), min(m.y(lv.Price), a.plotH))
+			// A stop the pane does not show is not drawn, and it is not
+			// taken either: a handle on the edge would grab a price that is
+			// not on the chart.
+			yy := m.y(lv.Price)
+			if yy < 0 || yy > a.plotH {
+				continue
+			}
 			if math.Abs(float64(yy-ev.Y)) <= hitTolerance {
 				s.StopCarry = &mt5StopCarry{
 					Ticket: lv.Ticket, Which: lv.Which, Price: lv.Price,

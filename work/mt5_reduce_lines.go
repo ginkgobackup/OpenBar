@@ -890,9 +890,13 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 			if l.Symbol != code {
 				continue
 			}
-			// A line whose price has left the pane is drawn pinned to the
-			// edge it left by, and it is taken where it is drawn.
-			yy := max(float32(0), min(m.y(l.Price), a.plotH))
+			// A line the pane does not show is not drawn, and it is not
+			// taken either: a handle on the edge would grab a price that is
+			// not on the chart.
+			yy := m.y(l.Price)
+			if yy < 0 || yy > a.plotH {
+				continue
+			}
 			if math.Abs(float64(yy-ev.Y)) <= hitTolerance {
 				r.Carry = &mt5ReduceCarry{
 					Key: l.Key, Ticket: l.Ticket, Symbol: l.Symbol, Price: l.Price,
@@ -922,9 +926,10 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 
 // drawMT5ReduceLines paints the lines across the plot, in the frame and with
 // the price->pixel map the candles are drawn with, so zooming or panning can
-// never pull a line off its price. A line whose price has left the pane is
-// pinned to the edge it left by, so that it can still be found and carried
-// back.
+// never pull a line off its price. A line whose price has left the pane is not
+// drawn: the line is the price, and one pinned to the edge would stand for a
+// price the chart is not showing. The panel still lists it, which is where it
+// is read and cancelled.
 func (a *application) drawMT5ReduceLines(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
 	s := a.mt5View()
 	r := &s.Reduce
@@ -932,33 +937,26 @@ func (a *application) drawMT5ReduceLines(p *ui.Painter, plot ui.Rect, y func(flo
 		return
 	}
 	code, _ := mt5SymbolOf(a.symbol)
-	above, below := 0, 0
 	paint := func(price float64, col ui.Color, carried bool, yy *float32, off *int) {
 		v := y(price)
 		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
 			return
 		}
-		pattern := "dashed"
-		if carried {
-			pattern = "solid" // the line in hand is not one of the lines at rest
-		}
+		// A price the pane does not show is not drawn at all: the line is the
+		// price, and one held at the edge would stand for a price that is
+		// nowhere on the chart. `off` still says which edge it left by, so
+		// nothing else draws it and nothing on the edge can take it.
 		switch {
 		case v < plot.Y:
 			*off = -1
-			edge := plot.Y + 2 + float32(above)*4
-			above++
-			dash(p, plot.X, edge, plot.X+plot.W, edge, 1, col, pattern)
-			mt5EdgeTag(p, plot, edge, mt5PriceText(price, s.Spec.Digits), col, k)
-			v = edge
 		case v > plot.Y+plot.H:
 			*off = 1
-			edge := plot.Y + plot.H - 2 - float32(below)*4
-			below++
-			dash(p, plot.X, edge, plot.X+plot.W, edge, 1, col, pattern)
-			mt5EdgeTag(p, plot, edge, mt5PriceText(price, s.Spec.Digits), col, k)
-			v = edge
 		default:
 			*off = 0
+			pattern := "dashed"
+			if carried {
+				pattern = "solid" // the line in hand is not one of the lines at rest
+			}
 			dash(p, plot.X, v, plot.X+plot.W, v, 1, col, pattern)
 		}
 		*yy = a.mt5TagTop(v - a.bounds.Y - 11)
@@ -1090,8 +1088,9 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 		carried := r.Carry != nil && r.Carry.Key == l.Key
 		// A line the pane does not show has no tag: the row is the line's
 		// reading and its buttons, and one held at the edge of the chart would
-		// name a price that is nowhere on it. The pinned dash at the edge
-		// still says the line is there, and can still be taken.
+		// name a price that is nowhere on it. Nothing is drawn or taken at the
+		// edge in its place; the panel's list is where such a line is read and
+		// cancelled.
 		if l.Off != 0 && !carried {
 			continue
 		}

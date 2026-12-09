@@ -539,3 +539,47 @@ func TestMT5ReducePanelOffersTheLines(t *testing.T) {
 		t.Fatal("the panel still says the lines come with the next stage")
 	}
 }
+
+// A line priced off the pane is not on the chart: no dash held at the edge, no
+// price written against the axis, no tag — and nothing on the edge that would
+// take it. The line is the price, so a handle where no line is drawn would
+// take a price the chart is not showing. The panel's list still has it, and
+// that is where it is read and cancelled.
+func TestMT5AReduceLineOffTheChartIsNotDrawnOrTaken(t *testing.T) {
+	a, tt, p := mt5TestLines(t)
+	s := a.mt5View()
+	line := mt5ReduceLine{
+		Key: "off", Ticket: p.Ticket, Symbol: p.Symbol, Price: a.shown.hi * 1.05,
+		Volume: 50, IsPercent: true,
+	}
+	s.Reduce.Lines = []mt5ReduceLine{line}
+	tt.Frame()
+	tt.Frame()
+
+	if got := s.Reduce.Lines[0].Off; got != -1 {
+		t.Fatalf("a line above the pane is marked %d, want -1", got)
+	}
+	if text := lang.F("%s #%d %s", mt5ReduceLineName(line), line.Ticket,
+		mt5PriceText(line.Price, s.Spec.Digits)); tt.HasText(text) {
+		t.Fatalf("a line the chart does not show still has a tag: %q", text)
+	}
+
+	// The top edge of the pane is where the line used to be pinned, and a
+	// press there used to take it.
+	m := a.mapper()
+	x, y := m.w*0.3+a.bounds.X, a.bounds.Y+2
+	tt.Press(x, y)
+	if s.Reduce.Carry != nil {
+		t.Fatalf("a press at the top edge took %+v, a line the chart does not show", s.Reduce.Carry)
+	}
+	tt.Release(x, y)
+
+	// And the panel still lists it: the list is where such a line is read.
+	a.mt5ReduceOpen(true)
+	tt.Frame()
+	tt.Frame()
+	if want := lang.F("%s %s @ %s", lang.T("减仓"), mt5Num2(50)+"%",
+		mt5PriceText(line.Price, s.Spec.Digits)); !tt.HasText(want) {
+		t.Fatalf("the panel does not list the line the chart cannot show: %v", tt.Texts())
+	}
+}

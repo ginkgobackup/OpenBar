@@ -772,3 +772,45 @@ func TestMT5HoverNamesTheSamePositionOnBothHalves(t *testing.T) {
 	}
 	shot(t, tt, "mt5-tag-linked")
 }
+
+// A stop priced off the pane is not on the chart: no line held at the edge, no
+// price written against the axis, no tag — and no handle on the edge either.
+// The line is the price, so a handle where no line is drawn would take a price
+// the chart is not showing.
+func TestMT5AStopOffTheChartIsNotDrawnOrTaken(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	// Far above anything the pane shows, which is where a stop ends up after
+	// a rally rather than by anything the trader did.
+	p.SL, p.TP = a.shown.hi*1.05, 0
+	s.Positions = []mt5trade.Position{p}
+	tt.Frame()
+	tt.Frame()
+
+	off, price, found := 0, 0.0, false
+	for _, l := range s.StopLevels {
+		if l.Ticket == p.Ticket && l.Which == mt5StopSL {
+			off, price, found = l.Off, l.Price, true
+		}
+	}
+	if !found {
+		t.Fatalf("the stop is not a level at all: %+v", s.StopLevels)
+	}
+	if off != -1 {
+		t.Fatalf("a stop above the pane is marked %d, want -1", off)
+	}
+	shot(t, tt, "mt5-stop-off-chart")
+	if text := lang.F("%s #%d %s", lang.T("止损"), p.Ticket, mt5PriceText(price, s.Spec.Digits)); tt.HasText(text) {
+		t.Fatalf("a stop the chart does not show still has a tag: %q", text)
+	}
+
+	// The top edge of the pane is where the line used to be pinned, and a
+	// press there used to take it.
+	m := a.mapper()
+	x, y := m.w*0.3+a.bounds.X, a.bounds.Y+2
+	tt.Press(x, y)
+	if s.StopCarry != nil {
+		t.Fatalf("a press at the top edge took %+v, a stop the chart does not show", s.StopCarry)
+	}
+	tt.Release(x, y)
+}
