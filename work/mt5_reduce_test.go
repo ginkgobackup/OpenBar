@@ -251,6 +251,58 @@ func TestMT5ReduceRowShowsTheStopsAndClearsOne(t *testing.T) {
 	}
 }
 
+// The two groups of buttons are named once, in the header, over the buttons
+// they name: a list of positions does not say 画线 again on every line. The
+// names come to the width of their buttons, so they sit on the group in any
+// language, and the last button stays inside the panel.
+func TestMT5ReduceGroupNamesHeadTheirButtons(t *testing.T) {
+	_, tt, _, _ := mt5TestReduce(t)
+	if n := countText(tt.Texts(), lang.T("画线")); n != 1 {
+		t.Fatalf("画线 is written %d times, want once in the header: %v", n, tt.Texts())
+	}
+	for _, pair := range [][2]string{
+		{lang.T("画线"), lang.T("减仓")},
+		{lang.T("手动"), lang.T("手减")},
+	} {
+		name, ok := tt.Find(pair[0])
+		if !ok {
+			t.Fatalf("no heading %q: %v", pair[0], tt.Texts())
+		}
+		button, ok := tt.Find(pair[1])
+		if !ok {
+			t.Fatalf("no button %q under %q: %v", pair[1], pair[0], tt.Texts())
+		}
+		if d := name.X - button.X; d < -2 || d > 4 {
+			t.Fatalf("%q starts %.1f from %q, want it over the group", pair[0], d, pair[1])
+		}
+	}
+	// The panel's ✕ is at its right edge, so its right side is where the
+	// panel's own padding begins: nothing of a row may pass it. (The word
+	// 持仓管理 is also the toolbar's, so it cannot be looked up here.)
+	shut, ok := tt.Find(lang.T("关闭持仓管理"))
+	if !ok {
+		t.Fatalf("no way out of the panel: %v", tt.Texts())
+	}
+	last, ok := tt.Find(lang.T("平仓"))
+	if !ok {
+		t.Fatalf("no 平仓: %v", tt.Texts())
+	}
+	if inner := shut.X + shut.W; last.X+last.W > inner-4 {
+		t.Fatalf("平仓 ends at %.1f, past the panel's %.1f", last.X+last.W, inner)
+	}
+}
+
+// countText is how many of texts are the same word.
+func countText(texts []string, want string) int {
+	n := 0
+	for _, text := range texts {
+		if text == want {
+			n++
+		}
+	}
+	return n
+}
+
 // 平仓 is the whole of the position whatever the size above says, and it asks
 // twice like the other two: the first press arms, the second sends.
 func TestMT5ReduceCloseAsksTwice(t *testing.T) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -108,8 +109,8 @@ func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
 }
 
 // mt5ReducePanelWidth is the room the panel takes: the figures, the two
-// protective prices and the five buttons of a row, side by side.
-const mt5ReducePanelWidth float32 = 744
+// protective prices and the two groups of buttons of a row, side by side.
+const mt5ReducePanelWidth float32 = 708
 
 // mt5ReducePanelHeight is what the panel comes to, near enough for the
 // bounds that keep it inside the plot: its fixed parts, a row for each
@@ -235,7 +236,7 @@ func (a *application) mt5ReduceSpread(c *ui.Context, t *ui.Theme, k palette) {
 // mt5ReduceGridHeader names the columns of a row's figures: what the position
 // is, what it is worth, and the two protective prices the server holds for it.
 func (a *application) mt5ReduceGridHeader(c *ui.Context, t *ui.Theme, k palette) {
-	ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Padding(0, 4).Children(func() {
 		for _, h := range []struct {
 			text string
 			w    float32
@@ -248,8 +249,36 @@ func (a *application) mt5ReduceGridHeader(c *ui.Context, t *ui.Theme, k palette)
 		ui.Box(c).Width(8).Shrink(0)
 		mt5ReduceCell(c, lang.T("止损"), mt5ReduceStopWidth, 10.5, 400, t.TextMuted)
 		mt5ReduceCell(c, lang.T("止盈"), mt5ReduceStopWidth, 10.5, 400, t.TextMuted)
+		ui.Box(c).Width(8).Shrink(0)
+		// The two groups of buttons are named once, here, over the buttons
+		// they name: the heading is given the width those buttons come to,
+		// so it sits on its group in any language.
+		mt5ReduceCell(c, lang.T("画线"), mt5ReduceGroupWidth(c, lang.T("减仓"), lang.T("全平")), 10.5, 400, t.TextMuted)
+		ui.Box(c).Width(4).Shrink(0)
+		mt5ReduceCell(c, lang.T("手动"),
+			mt5ReduceGroupWidth(c, lang.T("手减"), lang.T("反手"), lang.T("平仓")), 10.5, 400, t.TextMuted)
 		ui.Box(c).Grow(1)
 	})
+}
+
+// mt5ReducePressWidth is what one of a row's buttons comes to: its label at
+// the size it is drawn, the padding on both sides and the border. The border
+// is two, one each side, on top of the 12 the padding takes.
+func mt5ReducePressWidth(c *ui.Context, label string) float32 {
+	w, _ := c.MeasureText(0, ui.Span{Text: label, Size: 11, Weight: 600})
+	return float32(math.Ceil(float64(w))) + 15
+}
+
+// mt5ReduceGroupWidth is what a group of them comes to, its gaps and all.
+func mt5ReduceGroupWidth(c *ui.Context, labels ...string) float32 {
+	w := float32(0)
+	for i, label := range labels {
+		if i > 0 {
+			w += 4
+		}
+		w += mt5ReducePressWidth(c, label)
+	}
+	return w
 }
 
 // mt5ReduceStopWidth is the room one protective price keeps: the widest price
@@ -342,10 +371,8 @@ func (a *application) mt5ReduceRows(c *ui.Context, t *ui.Theme, k palette, pos [
 			a.mt5ReduceStopCell(c, t, k, p, mt5StopSL)
 			a.mt5ReduceStopCell(c, t, k, p, mt5StopTP)
 			ui.Box(c).Width(8).Shrink(0)
-			fixedText(c, ui.Span{Text: lang.T("画线"), Size: 10, Color: t.TextMuted})
 			a.mt5ReduceLineButtons(c, t, k, p)
 			ui.Box(c).Width(4).Shrink(0)
-			fixedText(c, ui.Span{Text: lang.T("手动"), Size: 10, Color: t.TextMuted})
 			a.mt5ReduceManualButtons(c, t, k, p)
 			ui.Box(c).Grow(1)
 		})
