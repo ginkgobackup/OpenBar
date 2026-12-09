@@ -167,13 +167,18 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 	if !lines {
 		a.paperMenuButton(c, t, k, "mt5-kind", mt5KindText(s.Kind), lang.T("订单类型"), &s.Kinds, nil, func() {
 			ui.Column(c).Width(160).Padding(4).Gap(2).Children(func() {
+				// Only what a price box can say is offered here. A stop
+				// entry is a pending order whose price has to sit beyond
+				// the quote, and the box neither says that nor stops the
+				// side being typed backwards; the server is what finds out.
+				// A breakout is drawn instead — a box on the chart whose
+				// entry stands outside the price is a stop order already.
 				for _, kind := range []struct {
 					id    mt5trade.Kind
 					label string
 				}{
 					{mt5trade.Market, "市价"},
 					{mt5trade.Limit, "限价"},
-					{mt5trade.Stop, "止损单"},
 				} {
 					if paperChoice(c, t, k, "mt5-kind-"+string(kind.id), lang.T(kind.label), s.Kind == kind.id, s.Writing) {
 						s.Kind, s.Kinds = kind.id, false

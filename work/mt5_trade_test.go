@@ -78,6 +78,24 @@ func TestMT5BarActsOnNoPosition(t *testing.T) {
 	}
 }
 
+// The kind menu asks only what a price box can answer: a stop entry has to
+// stand beyond the quote, and a box neither says so nor stops the side being
+// typed backwards. A breakout is drawn on the chart instead, where the entry's
+// own position decides the kind.
+func TestMT5KindMenuOffersNoStopOrder(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	a.mt5View().Kinds = true
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find(lang.T("止损单")); ok {
+		t.Fatalf("the kind menu still offers a stop order: %v", tt.Texts())
+	}
+	if _, ok := tt.Find(lang.T("限价")); !ok {
+		t.Fatalf("no limit order in the menu: %v", tt.Texts())
+	}
+	shot(t, tt, "mt5-kind-menu")
+}
+
 // The account panel is the account and its settings: positions are not
 // listed there — they are what the 持仓管理 panel is for, opened from the
 // toolbar — so a trader who looks there for a position finds the account
