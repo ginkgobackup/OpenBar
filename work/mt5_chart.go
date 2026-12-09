@@ -230,12 +230,10 @@ func mt5PillButton(c *ui.Context, k palette, key, tip string, icon *ui.SVG, ink 
 
 // mt5PillArmed is whether one of the pill's two-press actions is armed for p.
 func mt5PillArmed(s *mt5TradeState, p mt5trade.Position) bool {
-	if s.Reduce.ArmedTicket != p.Ticket {
-		return false
-	}
-	switch s.Reduce.Armed {
-	case "close", "reverse", "half":
-		return true
+	for _, kind := range []string{"close", "reverse", "half"} {
+		if s.Reduce.armed(kind, p.Ticket, armFromPill) {
+			return true
+		}
 	}
 	return false
 }
@@ -349,9 +347,9 @@ func (a *application) mt5PillActions(c *ui.Context, t *ui.Theme, k palette, p mt
 	s := a.mt5View()
 	blocked := a.mt5WriteBlocked()
 	off := blocked != ""
-	armClose := s.Reduce.Armed == "close" && s.Reduce.ArmedTicket == p.Ticket
-	armRev := s.Reduce.Armed == "reverse" && s.Reduce.ArmedTicket == p.Ticket
-	armHalf := s.Reduce.Armed == "half" && s.Reduce.ArmedTicket == p.Ticket
+	armClose := s.Reduce.armed("close", p.Ticket, armFromPill)
+	armRev := s.Reduce.armed("reverse", p.Ticket, armFromPill)
+	armHalf := s.Reduce.armed("half", p.Ticket, armFromPill)
 
 	closeTip := lang.F("平仓 #%d", p.Ticket)
 	if armClose {

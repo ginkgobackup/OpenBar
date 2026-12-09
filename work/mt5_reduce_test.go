@@ -304,6 +304,38 @@ func countText(texts []string, want string) int {
 	return n
 }
 
+// Every surface asks its own two presses. A close armed in the list must not
+// make the pill's ✕ a one-press close: the pill sits on the candles, where a
+// press is also a press on the chart, and that is the whole reason it asks
+// twice.
+func TestMT5ReduceArmStaysOnTheSurfaceThatGaveIt(t *testing.T) {
+	a, _, own, _ := mt5TestReduce(t)
+	s := a.mt5View()
+	a.mt5ReduceArm("close", own, armFromPanel)
+	if !s.Reduce.armed("close", own.Ticket, armFromPanel) {
+		t.Fatalf("the list did not arm its own close: %q %d", s.Reduce.Armed, s.Reduce.ArmedTicket)
+	}
+	if s.Reduce.armed("close", own.Ticket, armFromPill) {
+		t.Fatal("the list's arm shows on the pill as well, one press from a close")
+	}
+	// One press on the pill arms the pill; it does not spend the list's arm.
+	a.mt5ReduceArm("close", own, armFromPill)
+	if s.Writing {
+		t.Fatal("one press on the pill closed what the list had armed")
+	}
+	if !s.Reduce.armed("close", own.Ticket, armFromPill) {
+		t.Fatalf("the pill's own press did not arm it: %q", s.Reduce.ArmedFrom)
+	}
+	if s.Reduce.armed("close", own.Ticket, armFromPanel) {
+		t.Fatal("the pill's arm still shows in the list")
+	}
+	// Its second press is the one that goes.
+	a.mt5ReduceArm("close", own, armFromPill)
+	if !s.Writing {
+		t.Fatal("the second press on the pill sent nothing")
+	}
+}
+
 // 平仓 is the whole of the position whatever the size above says, and it asks
 // twice like the other two: the first press arms, the second sends.
 func TestMT5ReduceCloseAsksTwice(t *testing.T) {

@@ -403,6 +403,13 @@ const (
 	armFromPill
 )
 
+// armed is whether this kind of press, on this position, is waiting for its
+// second press from the surface that gave it. A button shows 确认? only for
+// the arm it gave itself, so that arming one place never lights up another.
+func (r *mt5ReduceState) armed(kind string, ticket int64, from mt5ArmFrom) bool {
+	return r.Armed == kind && r.ArmedTicket == ticket && r.ArmedFrom == from
+}
+
 // mt5ReduceArm is the first press of a manual button: it arms, and the second
 // sends. Every position of the market may be armed — this app is the only
 // thing talking to the terminal, so there is no position here that belongs to
@@ -411,7 +418,12 @@ func (a *application) mt5ReduceArm(kind string, p mt5trade.Position, from mt5Arm
 	s := a.mt5View()
 	r := &s.Reduce
 	a.mt5ReduceTouch()
-	if r.Armed == kind && r.ArmedTicket == p.Ticket {
+	// Only the surface that armed it fires it: a press here is the second
+	// press of a press made here. A pill armed on the chart and the same
+	// position's row in the list are two different places to press, and
+	// the pill sits on the candles where one press is easy to make by
+	// accident — it must not be spent by a press made in the list.
+	if r.Armed == kind && r.ArmedTicket == p.Ticket && r.ArmedFrom == from {
 		r.Armed, r.ArmedTicket, r.ArmedFrom = "", 0, armFromPanel
 		switch kind {
 		case "close":

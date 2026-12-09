@@ -449,7 +449,7 @@ func (a *application) mt5ReduceLineButtons(c *ui.Context, t *ui.Theme, k palette
 // other way, 平仓 as the whole of it whatever the size says.
 func (a *application) mt5ReduceManualButtons(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position) {
 	r := &a.mt5View().Reduce
-	reduceArmed := r.Armed == "reduce" && r.ArmedTicket == p.Ticket
+	reduceArmed := r.armed("reduce", p.Ticket, armFromPanel)
 	reduceLabel := lang.T("手减")
 	if reduceArmed {
 		reduceLabel = lang.T("确认?")
@@ -464,7 +464,7 @@ func (a *application) mt5ReduceManualButtons(c *ui.Context, t *ui.Theme, k palet
 		// walking away is how a trader says "not that one".
 		a.afterBuild(a.mt5ReduceDisarm)
 	}
-	revArmed := r.Armed == "reverse" && r.ArmedTicket == p.Ticket
+	revArmed := r.armed("reverse", p.Ticket, armFromPanel)
 	revLabel := lang.T("反手")
 	if revArmed {
 		revLabel = lang.T("确认?")
@@ -480,7 +480,7 @@ func (a *application) mt5ReduceManualButtons(c *ui.Context, t *ui.Theme, k palet
 	// 平仓 asks in the same way as 反手: two presses on the row that names
 	// the ticket, and the size above is not consulted — a whole close is
 	// the whole of it.
-	closeArmed := r.Armed == "close" && r.ArmedTicket == p.Ticket
+	closeArmed := r.armed("close", p.Ticket, armFromPanel)
 	closeLabel := lang.T("平仓")
 	if closeArmed {
 		closeLabel = lang.T("确认?")
