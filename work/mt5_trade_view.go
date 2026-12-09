@@ -423,7 +423,7 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 				})
 			})
 			if row.Clicked() {
-				a.afterBuild(func() { a.mt5PickTerminal(title) })
+				a.afterBuild(func() { a.mt5PickTerminal(title, true) })
 			}
 		}
 		replayDivider(c, k, false)

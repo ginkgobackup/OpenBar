@@ -20,7 +20,7 @@ func TestMT5ChangingTerminalDropsTheOrderInTheDialog(t *testing.T) {
 	}
 	// The empty title is unbinding: it is the same change of account, and it
 	// is the one that reaches no terminal, so a test can make it.
-	a.mt5PickTerminal("")
+	a.mt5PickTerminal("", true)
 	if s.Pending != nil {
 		t.Fatal("the order waiting on a confirmation outlived the terminal it was made for")
 	}

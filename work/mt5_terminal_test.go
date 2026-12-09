@@ -114,3 +114,26 @@ func TestMT5NothingIsKeptForNoTerminal(t *testing.T) {
 		t.Fatalf("an empty title replaced the choice with %q", a.set.MT5TradeTerminal)
 	}
 }
+
+// The bind nobody chose writes nothing. The chosen terminal is away for the
+// afternoon and another demo one is bound in its place; the choice must still
+// be there, or the account orders go to changes by itself the first time a
+// terminal is closed.
+func TestMT5AnAutomaticBindLeavesTheChoiceAlone(t *testing.T) {
+	a := testApp()
+	withMT5Terminals(t, mt5TestTerminals()[:2])
+	s := a.mt5View()
+	// The panel is one state for the whole process: what a test left in it
+	// reaches the next one.
+	*s = mt5TradeState{On: true}
+	t.Cleanup(func() { *a.mt5View() = mt5TradeState{} })
+	gone := "99999999 - BrokerB-Demo: 模拟账户 - Hedge - Broker B - [EURUSD,M5]"
+	a.set.MT5TradeTerminal = gone
+	a.mt5BindAuto()
+	if s.Terminal == "" {
+		t.Fatal("no terminal was bound where two demo ones are running")
+	}
+	if a.set.MT5TradeTerminal != gone {
+		t.Fatalf("an automatic bind replaced the choice %q with %q", gone, a.set.MT5TradeTerminal)
+	}
+}

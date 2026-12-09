@@ -345,7 +345,9 @@ func (a *application) mt5BindAuto() {
 	}
 	s.bindTried = true
 	if title := autoMT5Terminal(a); title != "" {
-		a.mt5PickTerminal(title)
+		// Nobody chose this one, so it is not the choice: the terminal that
+		// was picked by hand is still the one to bind when it comes back.
+		a.mt5PickTerminal(title, false)
 	}
 }
 
@@ -390,10 +392,14 @@ func (a *application) mt5RememberTerminal(title string) {
 // the title, and the client refuses any other account: a terminal logged into
 // a live account is turned away by the client, not only by this panel.
 //
+// byHand is whether somebody picked this one. Only then is it remembered: an
+// automatic bind that wrote the preference would forget a choice made by hand
+// the first afternoon the chosen terminal was closed.
+//
 // This is the only way the terminal changes, which is why what was read for
 // the last one and the order waiting on a confirmation are dropped here: an
 // order made for one account would otherwise be sent to the next.
-func (a *application) mt5PickTerminal(title string) {
+func (a *application) mt5PickTerminal(title string, byHand bool) {
 	s := a.mt5View()
 	s.Terminal, s.Login = title, mt5LoginOf(title)
 	s.Account, s.Positions, s.Spec = mt5trade.Account{}, nil, mt5trade.Spec{}
@@ -401,7 +407,9 @@ func (a *application) mt5PickTerminal(title string) {
 	s.Message, s.readErr = "", ""
 	// The account panel was showing the account that is no longer bound.
 	s.Open = false
-	a.mt5RememberTerminal(title)
+	if byHand {
+		a.mt5RememberTerminal(title)
+	}
 	a.stopMT5Follow()
 	if title != "" {
 		a.refreshMT5(true)
