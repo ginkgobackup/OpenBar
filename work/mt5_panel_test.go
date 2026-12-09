@@ -1,6 +1,8 @@
 package main
 
 import (
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -53,96 +55,90 @@ func TestMT5BarComesUpWithTheMarket(t *testing.T) {
 	}
 }
 
-// The numbers the account panel offers are one line of text and a button for
-// each number in it: a trader types the line once, presses what it makes, and
-// the line is kept in the settings rather than thrown away with the panel. The
-// line follows the way the order is being sized — the same number is lots in
-// one way and a share of the balance in another.
-func TestMT5PanelKeepsTheSizesItOffers(t *testing.T) {
+// The sizes the bar is set to come back beside the field: the caret opens the
+// numbers last used, newest first, and one press puts one back in the field.
+// Nothing is typed into a list — the bar writes it as it is used.
+func TestMT5BarRecallsTheNumbersItWasSetTo(t *testing.T) {
 	a, tt := mt5TestOpen(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
 	s := a.mt5View()
-	s.Open = true
-	s.Size, s.Volume = mt5FixedLots, "0.01"
-	s.Leverage, s.RiskPct = "2", "1"
-	a.set.MT5Lots = "0.01 0.05 0.1"
-	tt.Frame()
-	tt.Frame()
+	s.Size = mt5FixedLots
+	for _, v := range []string{"0.07", "0.13"} {
+		s.Volume = v
+		a.mt5RememberSize()
+	}
+	if got := a.set.MT5LotSizes; len(got) < 2 || got[0] != 0.13 || got[1] != 0.07 {
+		t.Fatalf("the sizes were kept as %v, want 0.13 then 0.07", got)
+	}
+	// Sending the same size again moves it to the front rather than adding a
+	// second of it; the defaults it was set over trail it.
+	s.Volume = "0.07"
+	a.mt5RememberSize()
+	if got := a.set.MT5LotSizes; got[0] != 0.07 || got[1] != 0.13 || slices.Index(got[1:], 0.07) >= 0 {
+		t.Fatalf("a size used twice is kept as %v", got)
+	}
+	// And the list stops at what a menu can be read at.
+	for i := 1; i <= mt5MaxRecall+3; i++ {
+		a.mt5Remember(mt5Presets[0], float64(i)/10+0.01)
+	}
+	if got := len(a.set.MT5LotSizes); got != mt5MaxRecall {
+		t.Fatalf("the list grew to %d, want %d", got, mt5MaxRecall)
+	}
 
-	chip, ok := tt.Find(lang.F("%s %s", "0.05", lang.T("手")))
+	// The menu is that list, and a row sets the field.
+	s.Size, s.Volume = mt5FixedLots, "0.5"
+	tt.Frame()
+	tt.Frame()
+	caret, ok := tt.Find(lang.F("最近用过的%s", lang.T("固定手数")))
 	if !ok {
-		t.Fatalf("no 0.05 chip in the panel: %v", tt.Texts())
+		t.Fatalf("no caret beside the lot field: %v", tt.Texts())
 	}
-	clickAt(tt, chip)
-	if s.Volume != "0.05" || s.Size != mt5FixedLots {
-		t.Fatalf("the chip left the order at %q in mode %q", s.Volume, s.Size)
+	clickAt(tt, caret)
+	if !s.Recall {
+		t.Fatal("the caret did not open the numbers")
 	}
-	// The box is the line: what is typed is what the buttons are, and a
-	// number taken out of the line is not a button any more.
-	a.set.MT5Lots = "2 4 6"
-	tt.Frame()
-	tt.Frame()
-	if _, still := tt.Find(lang.F("%s %s", "0.05", lang.T("手"))); still {
-		t.Fatalf("a number no longer in the box is still a button: %v", tt.Texts())
+	newest := mt5PresetText(a.set.MT5LotSizes[0])
+	row, ok := tt.Find(lang.F("%s %s", newest, lang.T("手")))
+	if !ok {
+		t.Fatalf("no %s in the menu: %v", newest, tt.Texts())
 	}
-	if _, ok := tt.Find(lang.F("%s %s", "6", lang.T("手"))); !ok {
-		t.Fatalf("a number typed into the box made no button: %v", tt.Texts())
+	shot(t, tt, "mt5-size-recall")
+	clickAt(tt, row)
+	if s.Size != mt5FixedLots || s.Volume != newest {
+		t.Fatalf("the row left the order at %q in mode %q", s.Volume, s.Size)
 	}
-	shot(t, tt, "mt5-account-panel")
+	if s.Recall {
+		t.Fatal("the menu stayed open after a number was taken from it")
+	}
 
-	// Sized by the multiple, the panel shows the multiples: a number is the
-	// mode and the figure together.
-	s.Size, s.Leverage = mt5ByLev, "2"
-	tt.Frame()
-	tt.Frame()
-	if _, ok := tt.Find(lang.F("%s %s", "0.05", lang.T("手"))); ok {
-		t.Fatal("the lot row is still shown while the order is sized by the multiple")
+	// The other two ways of sizing have their own numbers: the same figure
+	// means a multiple in one and a share of the balance in another.
+	s.Size, s.Leverage = mt5ByLev, "7"
+	a.mt5RememberSize()
+	if len(a.set.MT5LevSizes) == 0 || a.set.MT5LevSizes[0] != 7 {
+		t.Fatalf("the multiple was kept as %v", a.set.MT5LevSizes)
 	}
-	multiples, ok := tt.Find(lang.F("%s %s", "5", lang.T("倍")))
-	if !ok {
-		t.Fatalf("no 5x chip in the panel: %v", tt.Texts())
-	}
-	clickAt(tt, multiples)
-	if s.Size != mt5ByLev || s.Leverage != "5" {
-		t.Fatalf("the multiple chip left %q at %q", s.Size, s.Leverage)
-	}
-	s.Size, s.RiskPct = mt5ByRisk, "1"
-	tt.Frame()
-	tt.Frame()
-	risks, ok := tt.Find(lang.F("%s %s", "2", lang.T("%")))
-	if !ok {
-		t.Fatalf("no 2%% chip in the panel: %v", tt.Texts())
-	}
-	clickAt(tt, risks)
-	if s.Size != mt5ByRisk || s.RiskPct != "2" {
-		t.Fatalf("the risk chip left %q at %q", s.Size, s.RiskPct)
+	if got := a.set.MT5LotSizes; len(got) != mt5MaxRecall || slices.Contains(got, 7) {
+		t.Fatalf("a multiple went into the lots: %v", got)
 	}
 }
 
-// A line nobody has typed reads as the numbers the panel offers, so that the
-// box and the buttons under it say the same thing the first time it is opened.
-func TestMT5PanelFillsTheBoxFirst(t *testing.T) {
-	a, tt := mt5TestOpen(t)
+// A bar opened again starts at the numbers last set in it: the memory is the
+// field's own, not a list kept elsewhere.
+func TestMT5BarOpensAtTheSizeLastSent(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
 	s := a.mt5View()
-	s.Open = false
-	tt.Frame()
-	tt.Frame()
-	pill, ok := tt.Find(lang.T("MT5 账户"))
-	if !ok {
-		t.Fatalf("no account pill on the bar: %v", tt.Texts())
+	s.Size, s.Volume = mt5FixedLots, "0.42"
+	a.mt5RememberSize()
+	s.Volume, s.Leverage, s.RiskPct = "", "", ""
+	a.mt5Show()
+	if s.Volume != "0.42" {
+		t.Fatalf("the bar opened at %q lots, want 0.42", s.Volume)
 	}
-	clickAt(tt, pill)
-	if !s.Open {
-		t.Fatal("the pill did not open the panel")
+	if s.Leverage != mt5PresetText(mt5Presets[1].def[0]) || s.RiskPct != mt5PresetText(mt5Presets[2].def[0]) {
+		t.Fatalf("the other fields opened at %q and %q", s.Leverage, s.RiskPct)
 	}
-	if a.set.MT5Lots != mt5Presets[0].def {
-		t.Fatalf("the box reads %q, want %q", a.set.MT5Lots, mt5Presets[0].def)
-	}
-	for _, w := range []string{"0.05", "1"} {
-		if _, ok := tt.Find(lang.F("%s %s", w, lang.T("手"))); !ok {
-			t.Fatalf("no %s chip by the box: %v", w, tt.Texts())
-		}
-	}
-	shot(t, tt, "mt5-account-panel-default")
 }
 
 // The switch the panel keeps is kept: closing the bar and opening it again
@@ -157,6 +153,7 @@ func TestMT5ConfirmSwitchIsKept(t *testing.T) {
 	if !ok {
 		t.Fatalf("no switch in the panel: %v", tt.Texts())
 	}
+	shot(t, tt, "mt5-account-panel")
 	clickAt(tt, row)
 	if s.Confirm {
 		t.Fatal("the switch did not turn the confirmation off")

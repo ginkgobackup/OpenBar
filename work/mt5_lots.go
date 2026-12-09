@@ -3,88 +3,63 @@ package main
 import (
 	"math"
 	"strconv"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
 )
 
-// The account panel keeps what a trader sets there: the numbers it offers for
-// the order's size, the terminal an order goes to, and whether it asks before
-// sending. Everything in it is a choice, and a choice that is thrown away when
-// the panel is closed is not one.
+// The bar's size field remembers the numbers it is set to, and the menu beside
+// the field is those numbers: newest first, one press away, so that the size
+// sent a hundred times is not typed a hundred times.
 //
-// The numbers are a line of text in one box, not a control per number: a
-// trader types "0.01 0.05 0.1 0.5" once, and the buttons under the box are
-// those numbers to press. What is typed is what is kept, so the box reads the
-// same on the next run.
+// Nothing here is edited. There is no list to keep up and no box to fill in: the
+// bar writes the list as it is used — a figure put in the field and sent, or a
+// figure typed and submitted — and a number that stops being used falls off the
+// end. What is kept in the settings is what the trader did, not what the trader
+// had to remember to write down.
+//
+// One list per way of sizing an order, since a number only means something as
+// one of the three: a fifth of the balance is not five lots.
+
+// mt5MaxRecall is how many numbers a list holds before the oldest drops off.
+// A menu does not scroll: it is read at a glance or it is the wrong menu.
+const mt5MaxRecall = 8
 
 // mt5Preset is one way of sizing an order: the mode it belongs to, and the
-// line of numbers the panel keeps for it.
+// numbers the field has been set to in that mode.
 type mt5Preset struct {
 	mode  mt5SizeMode
 	label string // 固定手数, 杠杆, 风控
 	unit  string // 手, 倍, %
-	def   string // what the box offers before anything is typed
-	text  func(*settings) *string
+	// def is where the list starts: the smallest lots a market usually
+	// trades and the round sizes above them, the multiples an account is
+	// usually run at, and the share of the balance a stop is usually put at.
+	// It is offered, not written down: the first number the trader sets
+	// becomes the list's newest, and the defaults trail it.
+	def   []float64
+	seen  func(*settings) *[]float64
 	field func(*mt5TradeState) *string
 }
 
-// mt5Presets are the lines the panel can show — one per way of sizing an
-// order, the same numbers pressed in three different meanings. The defaults
-// are what a trader reaches for: the smallest lots a market usually trades and
-// the round sizes above them, the multiples an account is usually run at, and
-// the share of the balance a stop is usually put at.
+// mt5Presets are the three ways of sizing an order, in the order the mode menu
+// offers them.
 var mt5Presets = []mt5Preset{
 	{
-		mode: mt5FixedLots, label: "固定手数", unit: "手", def: "0.01 0.05 0.1 0.5 1",
-		text:  func(st *settings) *string { return &st.MT5Lots },
+		mode: mt5FixedLots, label: "固定手数", unit: "手", def: []float64{0.01, 0.05, 0.1, 0.5, 1},
+		seen:  func(st *settings) *[]float64 { return &st.MT5LotSizes },
 		field: func(s *mt5TradeState) *string { return &s.Volume },
 	},
 	{
-		mode: mt5ByLev, label: "杠杆", unit: "倍", def: "1 2 5 10 20",
-		text:  func(st *settings) *string { return &st.MT5Levs },
+		mode: mt5ByLev, label: "杠杆", unit: "倍", def: []float64{1, 2, 5, 10, 20},
+		seen:  func(st *settings) *[]float64 { return &st.MT5LevSizes },
 		field: func(s *mt5TradeState) *string { return &s.Leverage },
 	},
 	{
-		mode: mt5ByRisk, label: "风控", unit: "%", def: "0.5 1 2 5",
-		text:  func(st *settings) *string { return &st.MT5Risks },
+		mode: mt5ByRisk, label: "风控", unit: "%", def: []float64{0.5, 1, 2, 5},
+		seen:  func(st *settings) *[]float64 { return &st.MT5RiskSizes },
 		field: func(s *mt5TradeState) *string { return &s.RiskPct },
 	},
-}
-
-// mt5PresetNumbers reads a line of numbers: spaces, commas and the punctuation
-// a Chinese keyboard writes, in the order they were typed. What cannot be a
-// size is dropped rather than refused — a line half typed is still a line.
-func mt5PresetNumbers(text string) []float64 {
-	out := []float64{}
-	for _, f := range strings.FieldsFunc(text, func(r rune) bool {
-		switch r {
-		case ' ', '\t', ',', '，', '、', ';', '；':
-			return true
-		}
-		return false
-	}) {
-		v, err := strconv.ParseFloat(f, 64)
-		if err != nil || v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
-			continue
-		}
-		if !mt5HasPreset(out, v) {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
-// mt5HasPreset is whether v is one of the numbers a line holds.
-func mt5HasPreset(vs []float64, v float64) bool {
-	for _, l := range vs {
-		if math.Abs(l-v) < 1e-9 {
-			return true
-		}
-	}
-	return false
 }
 
 // mt5PresetText is a number as it is typed and kept: 0.1, not 0.100000000001.
@@ -92,7 +67,8 @@ func mt5PresetText(v float64) string {
 	return strconv.FormatFloat(math.Round(v*1e8)/1e8, 'f', -1, 64)
 }
 
-// mt5PresetOf is the line the panel shows for a way of sizing an order.
+// mt5PresetOf is the way an order is sized: the lot one where the bar has not
+// chosen yet, as the bar itself reads it.
 func mt5PresetOf(mode mt5SizeMode) mt5Preset {
 	for _, p := range mt5Presets {
 		if p.mode == mode {
@@ -102,28 +78,73 @@ func mt5PresetOf(mode mt5SizeMode) mt5Preset {
 	return mt5Presets[0]
 }
 
-// mt5PresetValues are the numbers a line offers: what is typed, or the line's
-// own where nothing has been typed yet.
-func (a *application) mt5PresetValues(p mt5Preset) []float64 {
-	if vs := mt5PresetNumbers(*p.text(&a.set)); len(vs) > 0 {
+// mt5Remembered are the numbers the menu offers: what the bar has been set to,
+// or the defaults where it has never been set.
+func (a *application) mt5Remembered(p mt5Preset) []float64 {
+	if vs := *p.seen(&a.set); len(vs) > 0 {
 		return vs
 	}
-	return mt5PresetNumbers(p.def)
+	return p.def
 }
 
-// mt5Lots are the fixed sizes the panel offers: where the bar's lot field
-// starts, and what the picker steps through.
-func (a *application) mt5Lots() []float64 {
-	return a.mt5PresetValues(mt5Presets[0])
+// mt5Remember puts a number at the front of its list: what was just used is
+// what is reached for next. A number already in the list moves rather than
+// repeats, and the oldest falls off at the end.
+func (a *application) mt5Remember(p mt5Preset, v float64) {
+	if v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return
+	}
+	old := a.mt5Remembered(p)
+	next := []float64{v}
+	for _, o := range old {
+		if math.Abs(o-v) < 1e-9 {
+			continue
+		}
+		if len(next) == mt5MaxRecall {
+			break
+		}
+		next = append(next, o)
+	}
+	if len(next) == len(old) {
+		same := true
+		for i := range next {
+			if math.Abs(next[i]-old[i]) > 1e-9 {
+				same = false
+				break
+			}
+		}
+		if same {
+			return
+		}
+	}
+	*p.seen(&a.set) = next
+	a.save()
 }
 
-// mt5PickPreset sizes the next order the way the line does, with the number it
-// names: a size is the mode and the figure together, and taking one without
-// the other would size the order by something else.
-func (a *application) mt5PickPreset(p mt5Preset, v float64) {
+// mt5RememberSize writes down the figure the bar is set to, for the way it is
+// sizing the order: the lots, the multiple, or the share of the balance. It is
+// called where an order is made, which is when the figure has been decided.
+func (a *application) mt5RememberSize() {
+	s := a.mt5View()
+	p := mt5PresetOf(s.Size)
+	if v := mt5SizeNumber(*p.field(s)); v > 0 {
+		a.mt5Remember(p, v)
+	}
+}
+
+// mt5UseRemembered sizes the order with a number the menu offered, and moves it
+// to the front: it was reached for, so it is the nearest one next time.
+func (a *application) mt5UseRemembered(p mt5Preset, v float64) {
 	s := a.mt5View()
 	s.Size, *p.field(s) = p.mode, mt5PresetText(v)
-	a.save() // the numbers the box holds are the trader's, as far as the file goes
+	s.Recall = false
+	a.mt5Remember(p, v)
+}
+
+// mt5Lots are the fixed sizes the bar knows: the newest first, so that a bar
+// opened again starts at the size last sent.
+func (a *application) mt5Lots() []float64 {
+	return a.mt5Remembered(mt5Presets[0])
 }
 
 // mt5SetConfirm keeps the panel's 二次确认 switch. It is kept as the
@@ -137,63 +158,58 @@ func (a *application) mt5SetConfirm(on bool) {
 	a.save()
 }
 
-// mt5PresetsInit fills a line that has never been typed, so that the box and
-// the buttons under it agree the first time the panel is opened. A line the
-// trader emptied stays empty: an empty row is a choice too.
-func (a *application) mt5PresetsInit() {
-	changed := false
-	for _, p := range mt5Presets {
-		if t := p.text(&a.set); *t == "" {
-			*t, changed = p.def, true
-		}
-	}
-	if changed {
-		a.save()
-	}
-}
+// mt5RecallIcon is the caret the size field carries: the field holds a number,
+// this says there are more of them behind it.
+var mt5RecallIcon = svg("<path d='M4.4 6.3 8 9.9l3.6-3.6'/>")
 
-// mt5PresetsSection is the panel's numbers: the way the order is being sized,
-// the box that line is typed in, and the buttons those numbers make. The box
-// follows the bar's mode, since the numbers only mean something as one: a
-// fifth of the balance is not five lots.
-func (a *application) mt5PresetsSection(c *ui.Context, t *ui.Theme, k palette) {
+// mt5Recall is the caret beside the size field and the numbers behind it. It
+// is the whole of the preset: nothing is typed here, and the menu is what the
+// field has been set to, in the order it was last used.
+func (a *application) mt5Recall(c *ui.Context, t *ui.Theme, k palette, p mt5Preset, width float32) {
 	s := a.mt5View()
-	mode := s.Size
-	if mode == "" {
-		mode = mt5FixedLots
+	b := ui.ButtonBase(c.Key("mt5-recall")).Width(width).Height(28).Shrink(0).Center().Radius(6).
+		Cursor(ui.CursorPointer).Label(lang.F("最近用过的%s", lang.T(p.label))).
+		Tooltip(lang.F("最近用过的%s：点一下就用这个数下单", lang.T(p.label)))
+	switch {
+	case s.Recall:
+		b.Background(k.chosen)
+	case b.Hovered():
+		b.Background(k.hover)
 	}
-	p := mt5PresetOf(mode)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.Text(c, lang.T("预设")).FontSize(12).FontWeight(600).TextColor(t.Text)
-		fixedText(c, ui.Span{Text: lang.F("%s（用空格隔开）", lang.T(p.label)), Size: 11, Color: t.TextMuted})
-	})
-	ui.TextInput(c.Key("mt5-presets"), p.text(&a.set)).FillWidth().Height(28).FontSize(12).
-		FontFeatures("tnum").Background(k.bg).Placeholder(p.def).
-		Label(lang.F("%s预设", lang.T(p.label))).
-		Tooltip(lang.F("%s的预设数字：按顺序出现成下面的按钮，点一下就用它下单", lang.T(p.label)))
-	ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-		for _, v := range a.mt5PresetValues(p) {
-			text := mt5PresetText(v)
-			on := math.Abs(mt5SizeNumber(*p.field(s))-v) < 1e-9 && mode == p.mode
-			b := ui.ButtonBase(c.Key("mt5-preset-" + text)).Height(26).PaddingX(9).Shrink(0).Center().Radius(5).
-				Cursor(ui.CursorPointer).Label(lang.F("%s %s", text, lang.T(p.unit))).
-				Tooltip(lang.F("把%s设成 %s", lang.T(p.label), text))
-			ink := t.Text
-			switch {
-			case on:
-				b.Background(k.chosen).Border(1, k.accent.Alpha(0.5))
-				ink = k.accent
-			case b.Hovered():
-				b.Background(k.hover).Border(1, k.line)
-			default:
-				b.Background(k.bg.Alpha(0.6)).Border(1, k.line)
-			}
-			if b.Children(func() {
-				fixedText(c, span(text, 12, ink, 600))
-			}).Clicked() {
-				picked := v
-				a.afterBuild(func() { a.mt5PickPreset(p, picked) })
-			}
+	b.Children(func() {
+		ink := t.TextMuted
+		if s.Recall || b.Hovered() {
+			ink = t.Text
 		}
+		ui.Icon(c, mt5RecallIcon).Size(11, 11).TextColor(ink)
+	})
+	if b.Clicked() {
+		s.Recall = !s.Recall
+	}
+	ui.Popover(c, b, &s.Recall, func() {
+		ui.Column(c).Width(94).Padding(4).Gap(2).Children(func() {
+			now := mt5SizeNumber(*p.field(s))
+			for _, v := range a.mt5Remembered(p) {
+				text := mt5PresetText(v)
+				label := lang.F("%s %s", text, lang.T(p.unit))
+				row := ui.Row(c.Key("mt5-recall-"+text)).FillWidth().Height(26).Padding(0, 8).
+					AlignItems(ui.Center).Radius(4).Cursor(ui.CursorPointer).Label(label)
+				ink := t.Text
+				switch {
+				case math.Abs(now-v) < 1e-9 && mt5PresetOf(s.Size).mode == p.mode:
+					row.Background(k.chosen)
+					ink = k.accent
+				case row.Hovered():
+					row.Background(k.hover)
+				}
+				row.Children(func() {
+					fixedText(c, span(label, 12.5, ink, 600))
+				})
+				if row.Clicked() {
+					picked := v
+					a.afterBuild(func() { a.mt5UseRemembered(p, picked) })
+				}
+			}
+		})
 	})
 }

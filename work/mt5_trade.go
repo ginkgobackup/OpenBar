@@ -56,6 +56,9 @@ type mt5TradeState struct {
 	Kinds bool
 	Stops bool
 	Sizes bool
+	// Recall is the menu of numbers the size field has been set to, beside
+	// the field: the bar's own memory, open or not.
+	Recall bool
 
 	// Pending is the order waiting for its confirmation, if any: a trade
 	// that spends money is not sent on a single click by default.
@@ -248,6 +251,7 @@ func (a *application) toggleMT5Trade() {
 	if s.On {
 		s.On = false
 		s.Pending = nil
+		s.Recall = false
 		s.closedOn = a.symbol
 		a.stopMT5Follow()
 		return
@@ -273,8 +277,12 @@ func (a *application) mt5Show() {
 	s.On = true
 	s.closedOn = ""
 	s.Kind, s.Side = mt5trade.Market, mt5trade.Buy
-	if s.Volume == "" {
-		s.Volume = mt5PresetText(a.mt5Lots()[0])
+	// The fields start at the numbers last used in them: the bar remembers
+	// what it was set to, so a size sent yesterday is the size it opens with.
+	for _, p := range mt5Presets {
+		if f := p.field(s); *f == "" {
+			*f = mt5PresetText(a.mt5Remembered(p)[0])
+		}
 	}
 	s.Confirm = !a.set.MT5SkipConfirm
 	s.bindTried = s.Terminal != ""
@@ -709,6 +717,9 @@ func (a *application) reviewMT5Entry(side mt5trade.Side) {
 		s.Message = mt5ErrorText(err)
 		return
 	}
+	// The figure that made this order is the figure to offer next: the bar
+	// writes it down now, while it is known to be the one used.
+	a.mt5RememberSize()
 	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec}
 	if !s.Confirm {
 		a.confirmMT5Trade()

@@ -152,7 +152,6 @@ func (a *application) mt5AccountPill(c *ui.Context, t *ui.Theme, k palette, comp
 	}).Clicked() {
 		s.Open = !s.Open
 		if s.Open {
-			a.afterBuild(func() { a.mt5PresetsInit() })
 			a.afterBuild(func() { a.refreshMT5(true) })
 		}
 	}
@@ -197,25 +196,31 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, co
 			for _, o := range mt5SizeModes {
 				if paperChoice(c, t, k, "mt5-size-"+string(o.mode), lang.T(o.label), s.Size == o.mode, s.Writing) {
 					s.Size, s.Sizes = o.mode, false
+					// The menu beside the field is that mode's numbers: left
+					// open across the change it would offer another mode's.
+					s.Recall = false
 				}
 			}
 		})
 	})
 	switch s.Size {
 	case mt5ByRisk:
-		ui.TextInput(c.Key("mt5-risk"), &s.RiskPct).Width(56).Height(28).FontSize(12.5).FontFeatures("tnum").
+		ui.TextInput(c.Key("mt5-risk"), &s.RiskPct).Width(38).Height(28).FontSize(12.5).FontFeatures("tnum").
 			Background(k.bg).Placeholder(lang.T("风险")).Label(lang.T("风险占余额的百分比")).ReadOnly(s.Writing).
 			Tooltip(lang.T("打到止损时亏掉余额的百分之几；止损由画线下单的两条线决定"))
 		ui.Text(c, lang.T("%")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+		a.mt5Recall(c, t, k, mt5PresetOf(s.Size), 16)
 	case mt5ByLev:
-		ui.TextInput(c.Key("mt5-leverage"), &s.Leverage).Width(56).Height(28).FontSize(12.5).FontFeatures("tnum").
+		ui.TextInput(c.Key("mt5-leverage"), &s.Leverage).Width(38).Height(28).FontSize(12.5).FontFeatures("tnum").
 			Background(k.bg).Placeholder(lang.T("杠杆")).Label(lang.T("杠杆倍数")).ReadOnly(s.Writing).
 			Tooltip(lang.T("这一单的市值是净值的多少倍；手数向下取整，不会超过这个倍数"))
 		ui.Text(c, lang.T("倍")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+		a.mt5Recall(c, t, k, mt5PresetOf(s.Size), 16)
 	default:
-		ui.TextInput(c.Key("mt5-volume"), &s.Volume).Width(66).Height(28).FontSize(12.5).FontFeatures("tnum").
+		ui.TextInput(c.Key("mt5-volume"), &s.Volume).Width(50).Height(28).FontSize(12.5).FontFeatures("tnum").
 			Background(k.bg).Placeholder(lang.T("MT5 手数")).Label(lang.T("MT5 下单手数")).ReadOnly(s.Writing)
 		ui.Text(c, lang.T("手")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+		a.mt5Recall(c, t, k, mt5PresetOf(s.Size), 16)
 	}
 	// The stops of the next order are drawn on the chart, not typed here: a
 	// stop under the price says "long" and one over it says "short", which a
@@ -444,13 +449,6 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 				a.afterBuild(func() { a.pickMT5Terminal(title) })
 			}
 		}
-		replayDivider(c, k, false)
-		// The numbers a trader sends over and over, one press away: the lot
-		// field is in the bar, but a figure typed by hand each time is a
-		// figure that is wrong once. What is set here is kept — the panel is
-		// where choices are made, and a choice kept only until the panel
-		// closes is not one.
-		a.mt5PresetsSection(c, t, k)
 		replayDivider(c, k, false)
 		ui.Text(c, lang.T("下单前二次确认")).FontSize(12).TextColor(t.Text)
 		if paperChoice(c, t, k, "mt5-confirm-toggle", lang.T("开启二次确认"), s.Confirm, false) {

@@ -220,13 +220,9 @@ func init() {
 		"固定手数":  "Fixed lots",
 		"风控":    "Risk",
 		"手数怎么定": "How the size is decided",
-		// The numbers the account panel offers: one box of numbers for the way
-		// the order is being sized, and a button for each of them.
-		"预设":                    "Sizes",
-		"%s（用空格隔开）":             "%s (separated by spaces)",
-		"%s预设":                   "%s sizes",
-		"%s的预设数字：按顺序出现成下面的按钮，点一下就用它下单": "%s numbers: they become the buttons below, in order, and one press sizes the order",
-		"把%s设成 %s":               "Set the %s to %s",
+		// The numbers the bar's size field has been set to, beside the field.
+		"最近用过的%s": "Recent %s",
+		"最近用过的%s：点一下就用这个数下单": "Recent %s: one press sizes the order with it",
 		// The multiple the drawn order runs at, read beside its button.
 		"杠杆": "Leverage",
 		"按现在的线和账户净值算：这一单的市值是净值的多少倍": "On the lines as they stand and the account's equity: how many times the equity this order's worth is",
