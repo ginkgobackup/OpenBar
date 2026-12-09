@@ -69,7 +69,7 @@ type mt5ReduceLine struct {
 	Price     float64 `json:"price"`
 	Volume    float64 `json:"volume"` // lots, or a percentage of the position
 	IsPercent bool    `json:"isPercent"`
-	IsStop    bool    `json:"isStop"`  // a full close, and a stop sent to the server with it
+	IsStop    bool    `json:"isStop"`  // a full close of the position
 	OnClose   bool    `json:"onClose"` // waits for a bar to close beyond it
 
 	// Terminal and Login are the terminal the line was drawn on, so that the
@@ -179,6 +179,13 @@ type mt5ReduceState struct {
 	PanelAt ui.Point
 
 	loadedLines bool
+
+	// legacyStops is how many lines the file says had a stop left on the
+	// server by the version before this one. Those stops are still held
+	// there — a line is watched here now and sends nothing — and the panel
+	// says so once, with a count, because a stop nobody knows about fires
+	// on a price a line has since been moved away from.
+	legacyStops int
 }
 
 // mt5ReduceNew is the panel as it starts: a percentage, as the old toolbar's

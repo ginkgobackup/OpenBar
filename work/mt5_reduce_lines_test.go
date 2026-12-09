@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -465,6 +466,50 @@ func TestMT5ReduceLinesAreKeptBetweenRuns(t *testing.T) {
 	got := s.Reduce.Lines[0]
 	if got.Key != "a" || got.Price != 2000.55 || !got.OnClose || got.Volume != 50 {
 		t.Fatalf("the line came back as %+v", got)
+	}
+}
+
+// A file from before the lines were watched here says which of them left a
+// stop on the server. Those stops are still held there and this version does
+// not take them back, so the panel says how many: a stop nobody knows about
+// fires at a price the line has since been moved away from.
+func TestMT5ALinesFileFromBeforeSaysWhatItLeftOnTheServer(t *testing.T) {
+	a, tt, p := mt5TestLines(t)
+	s := a.mt5View()
+	file := filepath.Join(t.TempDir(), "lines.json")
+	mt5ReduceLinesPathOf = func() string { return file }
+	old := fmt.Sprintf(`[
+  {"key":"a","ticket":%d,"symbol":%q,"price":2000.5,"volume":50,"isStop":true,"sent":true,"sentSL":2000.5},
+  {"key":"b","ticket":%d,"symbol":%q,"price":1990.5,"volume":50,"isStop":true,"sent":true,"sentSL":1990.5},
+  {"key":"c","ticket":%d,"symbol":%q,"price":1980.5,"volume":50,"isStop":false}
+]`, p.Ticket, p.Symbol, p.Ticket, p.Symbol, p.Ticket, p.Symbol)
+	if err := os.WriteFile(file, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.Reduce.Lines, s.Reduce.loadedLines = nil, false
+	a.mt5ReduceLinesLoad()
+	if len(s.Reduce.Lines) != 3 {
+		t.Fatalf("%d lines came back, want the three in the file", len(s.Reduce.Lines))
+	}
+	if s.Reduce.legacyStops != 2 {
+		t.Fatalf("the file left %d stops on the server, want 2", s.Reduce.legacyStops)
+	}
+	a.mt5ReduceOpen(true)
+	tt.Frame()
+	tt.Frame()
+	note := lang.F("旧版有 %d 条全平线给服务器留过止损，本版不再管理：请到终端里核对这些持仓的止损", 2)
+	if !tt.HasText(note) {
+		t.Fatalf("the panel does not say what the old file left: %v", tt.Texts())
+	}
+	shot(t, tt, "mt5-reduce-legacy-stops")
+	// Writing the lines again is what dismissing the note does, and it is
+	// what keeps the note from coming back: the flag is not in what this
+	// version writes, so the next load has nought to say.
+	a.mt5ReduceLinesSave()
+	s.Reduce.Lines, s.Reduce.loadedLines = nil, false
+	a.mt5ReduceLinesLoad()
+	if s.Reduce.legacyStops != 0 {
+		t.Fatalf("the note came back with %d stops after the lines were written again", s.Reduce.legacyStops)
 	}
 }
 

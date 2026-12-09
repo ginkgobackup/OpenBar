@@ -107,7 +107,7 @@ func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
 	// The panel sits over the chart, so the pointer moves it: it follows a
 	// press anywhere on it that is not a button or a field, and stays
 	// within the plot, so that its title can always be reached again.
-	h := mt5ReducePanelHeight(len(pos), len(r.Lines))
+	h := mt5ReducePanelHeight(len(pos), len(r.Lines), r.legacyStops > 0)
 	loX, hiX := 8-x, max(a.plotW-8-w-x, 0)
 	loY, hiY := 8-top, max(a.plotH-8-h-top, 0)
 	r.PanelAt.X = min(max(r.PanelAt.X, loX), hiX)
@@ -127,6 +127,9 @@ func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	panel.Children(func() {
 		a.mt5ReduceHeader(c, t, k, pos)
+		if r.legacyStops > 0 {
+			a.mt5ReduceLegacyStops(c, t, k)
+		}
 		a.mt5ReduceControls(c, t, k)
 		a.mt5ReduceSpread(c, t, k)
 		replayDivider(c, k, false)
@@ -143,10 +146,42 @@ const mt5ReducePanelWidth float32 = 708
 
 // mt5ReducePanelHeight is what the panel comes to, near enough for the
 // bounds that keep it inside the plot: its fixed parts, a row for each
-// position shown and a band for the lines under each.
-func mt5ReducePanelHeight(positions, lines int) float32 {
+// position shown, a band for the lines under each, and the note an older
+// lines file earns.
+func mt5ReducePanelHeight(positions, lines int, notice bool) float32 {
 	rows := min(positions, mt5ReduceRowsPerPage)
-	return 210 + float32(rows)*36 + float32(lines)*24
+	h := 210 + float32(rows)*36 + float32(lines)*24
+	if notice {
+		h += 26
+	}
+	return h
+}
+
+// mt5ReduceLegacyStops is the one thing this version cannot undo: before it,
+// a full-close line also left a stop with the server at its own price, and
+// those stops are still held there. A line is watched here now and sends
+// nothing, so the panel says how many there are and where to look rather than
+// letting one fire at a price the trader has since moved the line away from.
+//
+// It is said once. The count lives in the panel's state and dismissing the
+// note writes the lines file again without the flags it was read from, so a
+// trader who has read it is not told again at the next launch.
+func (a *application) mt5ReduceLegacyStops(c *ui.Context, t *ui.Theme, k palette) {
+	s := a.mt5View()
+	r := &s.Reduce
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, lang.F("旧版有 %d 条全平线给服务器留过止损，本版不再管理：请到终端里核对这些持仓的止损", r.legacyStops)).
+			FontSize(10.5).TextColor(k.down).Grow(1).SingleLine().
+			Tooltip(lang.T("旧版放线时会把线价发给服务器当止损；现在全平线只在软件里监控，那些止损不会被撤销"))
+		a.mt5ReduceButton(c, t, k, "mt5-reduce-legacy", lang.T("知道了"), lang.T("收起这条提示"),
+			k.line, t.Text, 22, true, false, func() {
+				a.afterBuild(func() {
+					a.mt5ReduceTouch()
+					r.legacyStops = 0
+					a.mt5ReduceLinesSave()
+				})
+			})
+	})
 }
 
 // mt5ReduceHeader is the title, what the market's positions come to, and the

@@ -39,8 +39,8 @@ import (
 const mt5ReduceRetryWait = 5 * time.Second
 
 // mt5ReduceLinesPath is where the lines are kept between runs, beside the
-// settings. A line outlives the window: a stop drawn and left running is
-// still a stop when the app is opened again.
+// settings. A line outlives the window: one drawn and left running is still
+// watched when the app is opened again.
 func mt5ReduceLinesPath() string {
 	p := settingsPath()
 	if p == "" {
@@ -65,6 +65,7 @@ func (a *application) mt5ReduceLinesLoad() {
 	if file == "" {
 		return
 	}
+	r.legacyStops = 0
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return
@@ -73,21 +74,45 @@ func (a *application) mt5ReduceLinesLoad() {
 	if json.Unmarshal(data, &lines) != nil {
 		// A file that does not parse is one a crash cut in half before the
 		// write that replaced it was put in place: the copy beside it is the
-		// last whole one, and losing the lines loses the stops they carry.
+		// last whole one, and losing the lines loses the prices somebody set.
 		if bak, err := os.ReadFile(file + ".bak"); err == nil && json.Unmarshal(bak, &lines) == nil {
 			r.Lines = lines
+			r.legacyStops = mt5ReduceLegacyStops(bak)
 			a.mt5ReduceLinesSave() // and put the whole one back in place
 		}
 		return
 	}
 	r.Lines = lines
+	r.legacyStops = mt5ReduceLegacyStops(data)
+}
+
+// mt5ReduceLegacyStops counts the lines an older file says had a stop on the
+// server. A full-close line used to hand the server a stop at its own price,
+// and the file recorded the two prices it replaced; the fields are gone from
+// the line this version writes, so they are read out of the raw file rather
+// than kept in a struct nothing else uses. A file of this version always
+// answers nought.
+func mt5ReduceLegacyStops(data []byte) int {
+	var rows []struct {
+		Sent bool `json:"sent"`
+	}
+	if json.Unmarshal(data, &rows) != nil {
+		return 0
+	}
+	n := 0
+	for _, row := range rows {
+		if row.Sent {
+			n++
+		}
+	}
+	return n
 }
 
 // mt5ReduceLinesSave writes the lines where a crash cannot leave half a file:
 // the whole of it goes beside them first and is put in place in one step, and
 // what it replaces is kept as a copy. A file cut off mid-write loads as no
-// lines at all — and the stops those lines sent are still held by the server,
-// so a trader whose file is gone has lost the way to take them back.
+// lines at all, so a trader whose file is gone has lost every line they drew
+// and the positions are watched by nothing but what stands on the server.
 func (a *application) mt5ReduceLinesSave() {
 	r := &a.mt5View().Reduce
 	file := mt5ReduceLinesPathOf()
@@ -184,7 +209,7 @@ func (a *application) mt5ReduceStartPrice(p mt5trade.Position) float64 {
 
 // mt5ReduceLineStart puts a line in the pointer's hand for a position: a
 // reduce line closes the panel's size when it is reached, a full-close line
-// closes the whole position and hands the server a stop at the same price.
+// closes the whole position.
 func (a *application) mt5ReduceLineStart(ticket int64, isStop bool) {
 	s := a.mt5View()
 	r := &s.Reduce

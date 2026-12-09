@@ -400,6 +400,12 @@ func init() {
 		"后台监控中：%d 条线": "Watched in the background: %d lines",
 		"后台监控中断：%s":   "The background watch is stopped: %s",
 		"线在后台监控：面板关着、图表切到别的品种时也照常触发": "The lines are watched in the background: they still fire with this panel closed and the chart on another market",
+		// What an older lines file left behind: stops on the server that this
+		// version does not watch, take back, or know the prices of.
+		"旧版有 %d 条全平线给服务器留过止损，本版不再管理：请到终端里核对这些持仓的止损": "An earlier version left %d full-close lines' stops on the server and this one does not manage them: check those positions' stops in the terminal",
+		"旧版放线时会把线价发给服务器当止损；现在全平线只在软件里监控，那些止损不会被撤销":  "An earlier version sent a line's price to the server as a stop; a full-close line is watched here only now, and those stops are not withdrawn",
+		"知道了":    "Got it",
+		"收起这条提示": "Dismiss this note",
 	} {
 		if _, taken := en[zh]; taken {
 			continue
