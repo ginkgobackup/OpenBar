@@ -1066,8 +1066,13 @@ func (a *application) mt5PendingStillFits(req mt5trade.Request) string {
 // that went away, a check that ran out of time. That is not a refusal:
 // OrderCheck is a courtesy that saves a rejection, and the send after it is
 // the one whose answer counts.
+//
+// Two seconds is the whole budget: one check costs one round trip through the
+// terminal's pipe, two milliseconds measured here, so a check still running
+// after two seconds is a terminal that is wedged. Waiting longer would hold
+// the order back on account of a courtesy.
 func mt5Precheck(c *mt5trade.Client, req mt5trade.Request) *mt5trade.CheckResult {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	chk, err := c.Check(ctx, req)
 	if err != nil || chk == nil {
@@ -1173,7 +1178,6 @@ func (a *application) sendMT5(req mt5trade.Request) {
 			} else {
 				s.Message = msg
 			}
-			s.Message = msg
 			// The lines stood for this one order: once it is filled they are
 			// spent, and leaving them would offer to send it a second time.
 			// A part fill counts here too: what did not fill is not resting
