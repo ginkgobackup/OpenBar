@@ -52,9 +52,9 @@ type mt5PosStop struct {
 }
 
 // mt5StopCarry is the protective price the pointer has taken. It follows the
-// pointer with no button held until the next press puts it down, and putting
-// it down is what sends it: nothing goes to the server while a line is still
-// being carried, since a line under the pointer is not yet the price meant.
+// pointer for as long as the button is held, and letting go puts it down: the
+// drag is the whole gesture, and nothing goes to the server while the line is
+// still in hand, since a line under the pointer is not yet the price meant.
 type mt5StopCarry struct {
 	Ticket int64
 	Which  int
@@ -208,13 +208,15 @@ func (a *application) drawMT5PosStops(p *ui.Painter, plot ui.Rect, y func(float6
 		// the line has scrolled out of sight.
 		lv.Y = max(float32(48), min(yy-a.bounds.Y-11, a.plotH-230))
 	}
-	// The stops a position does not carry: while its pill is hovered, where
-	// each would start is drawn as a faint line, so that the press that begins
-	// one lands on a price rather than on the chart.
+	// The stops a position does not carry: where each would start is drawn as
+	// a faint line, so that the press that begins one lands on a price rather
+	// than on the chart. They are drawn at rest, not while a pill is hovered:
+	// a handle that only appears under a pointer that is somewhere else is a
+	// handle nobody can reach.
 	ghosts := make([]mt5PosStop, 0, 2)
-	if code, ok := mt5SymbolOf(a.symbol); ok && s.PillHover != 0 {
+	if code, ok := mt5SymbolOf(a.symbol); ok {
 		for _, pos := range a.mt5Positions() {
-			if pos.Ticket != s.PillHover || pos.Symbol != code {
+			if pos.Symbol != code {
 				continue
 			}
 			for _, w := range [...]struct {
@@ -285,13 +287,13 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 			col = k.up
 		}
 		carried := s.StopCarry != nil && s.StopCarry.Ticket == lv.Ticket && s.StopCarry.Which == lv.Which
-		tip := lang.T("点一下，这条线就跟着鼠标走；再点一下图表放下并提交给服务器")
+		tip := lang.T("按住标签拖动这条线，松开落定")
 		hint, ink := "", col
 		if carried {
-			// A line in hand says what the next press does, and says so in
-			// red where the server would refuse the price it is at: the
-			// refusal is read before the press, not after it.
-			hint = lang.T("再点一下放下，Esc 放弃")
+			// A line in hand says what letting go does, and says so in red
+			// where the server would refuse the price it is at: the refusal
+			// is read before the release, not after it.
+			hint = lang.T("松开落定，Esc 放弃")
 			if why := a.mt5StopRefusal(lv.Pos, lv.Which, lv.Price); why != "" {
 				hint, tip, ink = lang.T("这里不能放"), why, k.down
 			}
@@ -310,8 +312,10 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		if hover {
 			row.Background(k.chip)
 		}
-		// A press on the ✕ must not also take the line: one press, one thing.
-		taken := false
+		// The tag is the handle: a press takes the line, and the pointer's
+		// letting go puts it down. A press on the ✕ is not a press on the
+		// tag — the stop is taken off the server, not moved.
+		take := row.Pressed() && !carried
 		row.Children(func() {
 			ui.Icon(c, gripIcon).Size(9, 9).TextColor(col.Alpha(0.5))
 			fixedText(c, span(mt5StopShort(lv.Which), 10.5, col, 650))
@@ -320,23 +324,28 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 				fixedText(c, span(hint, 10.5, ink, 600))
 			}
 			if hover && !carried {
-				if b := mt5PillButton(c, k, lv.Key+"-off",
+				b := mt5PillButton(c, k, lv.Key+"-off",
 					lang.F("把 #%d 的%s从服务器上删掉", lv.Ticket, mt5StopName(lv.Which)),
-					clearIcon, k.down, false, !a.mt5CanWrite()); b.Clicked() {
-					taken = true
+					clearIcon, k.down, false, !a.mt5CanWrite())
+				if b.Pressed() {
+					take = false
+				}
+				if b.Clicked() {
 					target, which := lv.Pos, lv.Which
 					a.afterBuild(func() { a.mt5StopRemoveAt(target, which) })
 				}
 			}
 		})
-		if !taken && row.Clicked() {
+		if take {
 			target, which := lv.Pos, lv.Which
 			a.afterBuild(func() { a.mt5StopStart(target, which) })
 		}
 	}
 	// The entries for the stops these positions do not carry, at the price
 	// each would start at: a dashed tag on a dashed line, drawn where the
-	// stop will be rather than in a row of buttons somewhere else.
+	// stop will be rather than in a row of buttons somewhere else, and drawn
+	// whether or not the pointer is anywhere near it — this is the handle for
+	// a stop the position does not have, so it has to be on the chart.
 	for i := range s.Ghosts {
 		gv := s.Ghosts[i]
 		if gv.Price <= 0 {
@@ -354,7 +363,7 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 			Padding(0, 6).Gap(5).AlignItems(ui.Center).Radius(4).Background(k.field).
 			Border(1, col.Alpha(0.45)).BorderStyle(ui.BorderDashed).Cursor(ui.CursorPointer).
 			Label(lang.F("+ %s %s", name, mt5PriceText(gv.Price, s.Spec.Digits))).
-			Tooltip(lang.F("点一下，在图上画一条%s线跟着鼠标走；再点一下放下并提交给服务器", name))
+			Tooltip(lang.F("按住拖动，把%s放到想要的价格；松开落定", name))
 		if row.Hovered() {
 			row.Background(k.chip)
 		}
@@ -363,7 +372,7 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 			fixedText(c, span(name, 10.5, col, 600))
 			fixedText(c, span(mt5PriceText(gv.Price, s.Spec.Digits), 10.5, t.TextMuted, 400))
 		})
-		if row.Clicked() {
+		if row.Pressed() {
 			target, which := gv.Pos, gv.Which
 			a.afterBuild(func() { a.mt5StopStart(target, which) })
 		}
@@ -436,9 +445,16 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 		}
 		return true
 	case ui.InputPointerUp:
-		// The press that took the line is over; the line stays with the
-		// pointer until the next press puts it down.
-		return s.StopCarry != nil
+		// Letting go of the button puts the line down: a drag is the whole
+		// gesture, so what is sent is where the pointer left it. A line put
+		// down where it already stands sends nothing — the round trip would
+		// change nothing and could still fail — and a press that never moved
+		// is put back the same way.
+		if s.StopCarry == nil {
+			return false
+		}
+		a.mt5StopCommit()
+		return true
 	}
 	return false
 }
@@ -487,11 +503,10 @@ func (a *application) mt5StopCommit() {
 		mt5PriceText(c.Price, s.Spec.Digits)))
 }
 
-// mt5StopStart puts one of a position's protective prices in the pointer's
-// hand, from the position's own tag: a stop it already carries is taken where
-// it stands, and one it does not carry is drawn from a price the chart can
-// show and the server would accept. Nothing is sent until the next press puts
-// the line down.
+// mt5StopStart takes one of a position's protective prices in the pointer's
+// hand, from the tag drawn for it: a stop it already carries is taken where it
+// stands, and one it does not carry is drawn from a price the chart can show
+// and the server would accept. Nothing is sent until the pointer lets go.
 func (a *application) mt5StopStart(p mt5trade.Position, which int) {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() || !a.mapReady() {

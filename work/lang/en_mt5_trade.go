@@ -248,12 +248,11 @@ func init() {
 		"止盈开关：关掉后只发止损，不设止盈；再打开时止盈回到按盈亏比算的位置": "Target switch: off, only the stop is sent and no target is set; on again, the target comes back where the reward-to-risk ratio puts it",
 		"先点一下图表，把这条线放下": "Click the chart first, to put this line down",
 		"再点一下图表，把这条线放下": "Click the chart again to put this line down",
-		// A position's own stops, drawn on the chart and carried by the pointer.
-		"点一下跟随鼠标，再点一下放下并提交给服务器":            "Click it to have it follow the pointer, click again to put it down and send it to the server",
-		"再点一下放下并提交":                        "Click again to put it down and send",
-		"再点一下放下，Esc 放弃":                    "Click again to put it down, Escape to let it go",
-		"点一下，这条线就跟着鼠标走；再点一下图表放下并提交给服务器":    "Click it to have it follow the pointer; click the chart again to put it down and send it to the server",
-		"点一下，在图上画一条%s线跟着鼠标走；再点一下放下并提交给服务器": "Click it to draw a %s line that follows the pointer; click again to put it down and send it to the server",
+		// A position's own stops: a tag is the handle, the pointer drags the
+		// line, and letting go of the button is what sends it.
+		"按住标签拖动这条线，松开落定":       "Hold the tag and drag this line, let go to put it down",
+		"松开落定，Esc 放弃":          "Let go to put it down, Escape to abandon it",
+		"按住拖动，把%s放到想要的价格；松开落定": "Hold and drag to put the %s where it belongs, then let go",
 		// A position's tag on the chart: what it says at rest, and the three
 		// things it offers while the pointer is on it.
 		"#%d %s %s，浮动 %s":     "#%d %s %s, %s floating",

@@ -300,11 +300,7 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 		Background(k.field).Border(1, tint.Alpha(0.55)).
 		Label(lang.F("#%d %s %s", p.Ticket, tg.side, mt5Num(p.Volume)))
 	hover := row.Hovered()
-	if hover {
-		// The frame paints the entries for the stops this position does not
-		// carry only while its pill is the one the pointer is on.
-		s.PillHover = p.Ticket
-	} else if mt5PillArmed(s, p) {
+	if !hover && mt5PillArmed(s, p) {
 		// The pill is on screen while the pointer is on it: an arm that
 		// outlived the pointer would fire on a pill nobody is looking at.
 		a.afterBuild(a.mt5ReduceDisarm)
@@ -343,7 +339,6 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() {
-		s.PillHover = 0
 		return
 	}
 	var tags []mt5TagText
@@ -389,7 +384,6 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 	// Where the pills were put, for the ones drawn after these: a stop's tag
 	// steps aside from a position's rather than printing over its buttons.
 	s.TagYs = s.TagYs[:0]
-	s.PillHover = 0
 	for _, tg := range tags {
 		y := tg.lv.Y
 		// Pills step aside from one another: several positions of one market

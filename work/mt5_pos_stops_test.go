@@ -88,37 +88,47 @@ func saysExactly(tt *ui.Tester, want string) bool {
 	return false
 }
 
-// A press within reach of a stop takes it; it then follows the pointer with
-// nothing held, and the next press puts it down. Putting it back where it was
-// sends nothing: a round trip that changes nothing can still fail.
-func TestMT5StopLineIsCarriedAndPutDown(t *testing.T) {
+// A press within reach of a stop takes it, the line follows the pointer, and
+// letting go puts it down: the drag is the whole gesture. A press that never
+// moves puts the line back and sends nothing — a round trip that changes
+// nothing can still fail.
+func TestMT5StopLineIsDraggedAndPutDown(t *testing.T) {
 	a, tt, p := mt5TestStopLines(t)
 	s := a.mt5View()
+	s.Spec.StopsLevel = 0
 	m := a.mapper()
 	x, y := m.w*0.3+a.bounds.X, m.y(p.SL)+a.bounds.Y
 	tt.Press(x, y)
 	if s.StopCarry == nil || s.StopCarry.Which != mt5StopSL || s.StopCarry.Ticket != p.Ticket {
 		t.Fatalf("a press on the stop line took %+v", s.StopCarry)
 	}
-	tt.Release(x, y)
-	if s.StopCarry == nil {
-		t.Fatal("letting go of the button put the stop down")
-	}
 	tt.Move(x, y+40)
 	want := mt5LinePrice(s.Spec, m.sc.at(y+40-a.bounds.Y, m.ax))
 	if math.Abs(s.StopCarry.Price-want) > 1e-9 {
 		t.Fatalf("the stop is at %v, want the price under the pointer, %v", s.StopCarry.Price, want)
 	}
-	// A line in hand says what the next press does.
+	// A line in hand says what letting go does.
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(lang.T("再点一下放下，Esc 放弃")) {
-		t.Fatalf("the tag does not say how to put the stop down: %v", tt.Texts())
+	if !tt.HasText(lang.T("松开落定，Esc 放弃")) {
+		t.Fatalf("the tag does not say what letting go does: %v", tt.Texts())
 	}
-	// Put back where it was: nothing is sent.
-	s.Spec.StopsLevel = 0
-	s.StopCarry.Price = s.StopCarry.From
-	a.mt5StopCommit()
+	s.Writing = false
+	tt.Release(x, y+40)
+	if s.StopCarry != nil {
+		t.Fatal("letting go of the button left the stop in hand")
+	}
+	if !s.Writing {
+		t.Fatal("a stop dragged to a new price was not sent")
+	}
+	// A press that never moves changes nothing, and sends nothing.
+	s.Writing, s.Message = false, ""
+	s.StopCarry = nil
+	tt.Press(x, y)
+	tt.Release(x, y)
+	if s.StopCarry != nil {
+		t.Fatal("a press that never moved left the line in hand")
+	}
 	if s.Writing {
 		t.Fatal("a stop put back where it was was sent")
 	}
@@ -259,11 +269,12 @@ func TestMT5StopButtonDrawsALine(t *testing.T) {
 	if math.Abs(s.StopCarry.Price-want) > 1e-9 {
 		t.Fatalf("the stop is at %v, want the price under the pointer, %v", s.StopCarry.Price, want)
 	}
-	// A line in hand says how it is put down, and how it is let go: the press
-	// is what sends it, so there has to be a way out that sends nothing.
+	// A line in hand says how it is put down, and how it is let go: letting go
+	// of the button is what sends it, so there has to be a way out that sends
+	// nothing.
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(lang.T("再点一下放下，Esc 放弃")) {
+	if !tt.HasText(lang.T("松开落定，Esc 放弃")) {
 		t.Fatalf("the tag does not say how a line in hand is put down: %v", tt.Texts())
 	}
 }
@@ -327,6 +338,16 @@ func TestMT5StopTagTakesTheStopOffTheServer(t *testing.T) {
 	if !tt.HasText(off) {
 		t.Fatalf("the tag has no ✕ under the pointer: %v", tt.Texts())
 	}
+	// One press, one thing: the ✕ takes the stop off the server, it does not
+	// also take the line into the pointer's hand.
+	tt.Press(tag.X+tag.W-12, tag.Y+tag.H/2)
+	if s.StopCarry != nil {
+		t.Fatalf("the press on the ✕ also took the line: %+v", s.StopCarry)
+	}
+	tt.Release(tag.X+tag.W-12, tag.Y+tag.H/2)
+	if !s.Writing && s.Message == "" {
+		t.Fatal("the press on the ✕ asked nothing of the server")
+	}
 }
 
 // hoverPill puts the pointer on the pill of the one position the chart shows,
@@ -337,11 +358,14 @@ func hoverPill(t *testing.T, tt *ui.Tester, a *application) {
 	if len(s.TagYs) == 0 {
 		t.Fatal("no pill was drawn")
 	}
+	if len(s.Positions) == 0 {
+		t.Fatal("no position to put the pointer on")
+	}
 	tt.Move(chartLeft(a)+a.plotW-60, a.bounds.Y+s.TagYs[0]+11)
 	tt.Frame()
 	tt.Frame()
-	if s.PillHover == 0 {
-		t.Fatal("the pointer on the pill did not put it under the pointer")
+	if !tt.HasText(lang.F("平仓 #%d", s.Positions[0].Ticket)) {
+		t.Fatal("the pointer on the pill did not offer its actions")
 	}
 }
 
@@ -388,17 +412,15 @@ func TestMT5PillOffersEntriesForTheStopsItLacks(t *testing.T) {
 	s.Positions = []mt5trade.Position{bare}
 	tt.Frame()
 	tt.Frame()
-	if len(s.Ghosts) != 0 {
-		t.Fatalf("entries without the pointer on the pill: %+v", s.Ghosts)
-	}
-	if !tt.HasText(lang.T("未设止损和止盈")) {
-		t.Fatalf("a position with no stops says nothing at rest: %v", tt.Texts())
-	}
-	hoverPill(t, tt, a)
-	tt.Frame()
+	// The entries are the only handle a stop the position does not carry has,
+	// so they are on the chart at rest: one that waited for the pointer on the
+	// pill would vanish the moment the pointer left for it.
 	ghosts := s.Ghosts
 	if len(ghosts) != 2 {
 		t.Fatalf("%d entries, want one for each stop it lacks: %+v", len(ghosts), ghosts)
+	}
+	if !tt.HasText(lang.T("未设止损和止盈")) {
+		t.Fatalf("a position with no stops says nothing at rest: %v", tt.Texts())
 	}
 	for _, g := range ghosts {
 		switch g.Which {
@@ -422,6 +444,19 @@ func TestMT5PillOffersEntriesForTheStopsItLacks(t *testing.T) {
 		t.Fatalf("the entry sits %v from the price, want at least %v", s.Spec.Bid-ghosts[0].Price, least)
 	}
 	shot(t, tt, "mt5-pill-entries")
+
+	// A press on an entry takes that stop: the line comes to the pointer and
+	// the pointer's letting go puts it down.
+	want := ghosts[0]
+	tag, ok := tt.Find(lang.F("+ %s %s", mt5StopName(want.Which), mt5PriceText(want.Price, s.Spec.Digits)))
+	if !ok {
+		t.Fatalf("the entry is drawn but not found: %v", tt.Texts())
+	}
+	tt.Press(tag.X+tag.W/2, tag.Y+tag.H/2)
+	if s.StopCarry == nil || s.StopCarry.Which != want.Which || s.StopCarry.Ticket != bare.Ticket {
+		t.Fatalf("a press on the entry took %+v, want the %s of #%d", s.StopCarry,
+			mt5StopName(want.Which), bare.Ticket)
+	}
 }
 
 // The entries stand where the trade's own geometry puts them, not where a
@@ -435,7 +470,6 @@ func TestMT5ShortPillPutsItsStopOverThePrice(t *testing.T) {
 	s.Positions = []mt5trade.Position{short}
 	tt.Frame()
 	tt.Frame()
-	hoverPill(t, tt, a)
 	ghosts := s.Ghosts
 	if len(ghosts) != 2 {
 		t.Fatalf("%d entries for a short with neither stop: %+v", len(ghosts), ghosts)
