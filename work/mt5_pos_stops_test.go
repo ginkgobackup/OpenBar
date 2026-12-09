@@ -401,10 +401,10 @@ func TestMT5PillOffersItsActionsOnHover(t *testing.T) {
 	shot(t, tt, "mt5-pill-hover")
 }
 
-// A position with neither stop says so at rest, and offers the two entries
-// where the stops would go: a target over the price for a long, a stop under
-// it, each at a price the server would take and clear of the pill itself.
-func TestMT5PillOffersEntriesForTheStopsItLacks(t *testing.T) {
+// A position with neither stop says so at rest and offers one mark to draw a
+// line with: not a handle for each stop it lacks, which is two prices nobody
+// set, and a chart of several positions is what they clutter.
+func TestMT5PillDrawsTheLineItLacks(t *testing.T) {
 	a, tt, p := mt5TestStopLines(t)
 	s := a.mt5View()
 	bare := p
@@ -412,57 +412,72 @@ func TestMT5PillOffersEntriesForTheStopsItLacks(t *testing.T) {
 	s.Positions = []mt5trade.Position{bare}
 	tt.Frame()
 	tt.Frame()
-	// The entries are the only handle a stop the position does not carry has,
-	// so they are on the chart at rest: one that waited for the pointer on the
-	// pill would vanish the moment the pointer left for it.
-	ghosts := s.Ghosts
-	if len(ghosts) != 2 {
-		t.Fatalf("%d entries, want one for each stop it lacks: %+v", len(ghosts), ghosts)
+	if s.Place.Price > 0 {
+		t.Fatalf("a line is drawn with nothing asked for: %+v", s.Place)
 	}
 	if !tt.HasText(lang.T("未设止损和止盈")) {
 		t.Fatalf("a position with no stops says nothing at rest: %v", tt.Texts())
 	}
-	for _, g := range ghosts {
-		switch g.Which {
-		case mt5StopSL:
-			if g.Price >= s.Spec.Bid {
-				t.Fatalf("a long's stop entry at %v, not under the price %v", g.Price, s.Spec.Bid)
-			}
-		case mt5StopTP:
-			if g.Price <= s.Spec.Bid {
-				t.Fatalf("a long's target entry at %v, not over the price %v", g.Price, s.Spec.Bid)
-			}
-		}
-		if !tt.HasText(lang.F("+ %s %s", mt5StopName(g.Which), mt5PriceText(g.Price, s.Spec.Digits))) {
-			t.Fatalf("no entry offers %v: %v", g.Price, tt.Texts())
-		}
-	}
-	// Clear of the pill it belongs to: an entry that opens within a couple of
-	// pills of the price line cannot be told from the pill.
-	span := a.mt5LineSpan(s.Spec.Bid)
-	if least := span * mt5StopEntryRoom / float64(a.mapper().h); s.Spec.Bid-ghosts[0].Price < least {
-		t.Fatalf("the entry sits %v from the price, want at least %v", s.Spec.Bid-ghosts[0].Price, least)
-	}
-	shot(t, tt, "mt5-pill-entries")
-
-	// A press on an entry takes that stop: the line comes to the pointer and
-	// the pointer's letting go puts it down.
-	want := ghosts[0]
-	tag, ok := tt.Find(lang.F("+ %s %s", mt5StopName(want.Which), mt5PriceText(want.Price, s.Spec.Digits)))
+	// The mark is on the pill at rest, so it can be reached: a handle that
+	// only exists while the pointer is on something else is a handle nobody
+	// can press.
+	mark, ok := tt.Find(mt5LineMark(bare))
 	if !ok {
-		t.Fatalf("the entry is drawn but not found: %v", tt.Texts())
+		t.Fatalf("the pill offers no mark to draw a line with: %v", tt.Texts())
 	}
-	tt.Press(tag.X+tag.W/2, tag.Y+tag.H/2)
-	if s.StopCarry == nil || s.StopCarry.Which != want.Which || s.StopCarry.Ticket != bare.Ticket {
-		t.Fatalf("a press on the entry took %+v, want the %s of #%d", s.StopCarry,
-			mt5StopName(want.Which), bare.Ticket)
+	s.Spec.StopsLevel = 0
+	tt.Press(mark.X+mark.W/2, mark.Y+mark.H/2)
+	tt.Release(mark.X+mark.W/2, mark.Y+mark.H/2)
+	if s.StopCarry == nil || !s.StopCarry.Fresh || s.StopCarry.Ticket != bare.Ticket {
+		t.Fatalf("a press on the mark drew %+v", s.StopCarry)
+	}
+	// It arrives on a stop's side, clear of the price: a stop is what a
+	// trader reaches for first, and a line drawn on the price cannot be read.
+	if s.StopCarry.Which != mt5StopSL {
+		t.Fatalf("the line arrives as %s, want the stop", mt5StopName(s.StopCarry.Which))
+	}
+	if s.StopCarry.Price >= s.Spec.Bid {
+		t.Fatalf("the line arrived at %v, not under the price %v", s.StopCarry.Price, s.Spec.Bid)
+	}
+	m := a.mapper()
+	x := chartLeft(a) + a.plotW*0.3
+	over := a.bounds.Y + m.y(bare.PriceOpen) - 40
+	under := a.bounds.Y + m.y(bare.PriceOpen) + 40
+	// Crossing the position's own price changes what the line says, not
+	// which mark was pressed: over it a target, under it a stop.
+	tt.Move(x, over)
+	if s.StopCarry.Which != mt5StopTP {
+		t.Fatalf("a line over the opening price is a %s, want the target", mt5StopName(s.StopCarry.Which))
+	}
+	tt.Move(x, under)
+	if s.StopCarry.Which != mt5StopSL {
+		t.Fatalf("a line under the opening price is a %s, want the stop", mt5StopName(s.StopCarry.Which))
+	}
+	// The tag on it says which it is and where it stands, so the press that
+	// puts it down is made knowing what it sends.
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(lang.F("%s %s", mt5StopName(mt5StopSL), mt5PriceText(s.StopCarry.Price, s.Spec.Digits))) {
+		t.Fatalf("the line says nothing about itself: %v", tt.Texts())
+	}
+	tt.Frame()
+	shot(t, tt, "mt5-line-placing")
+	// A press puts it down, and the server is asked for it.
+	tt.Press(x, under)
+	tt.Release(x, under)
+	if s.StopCarry != nil {
+		t.Fatalf("the line is still in hand after the press: %+v", s.StopCarry)
+	}
+	if !s.Writing && s.Message == "" {
+		t.Fatal("the press on the line asked nothing of the server")
 	}
 }
 
-// The entries stand where the trade's own geometry puts them, not where a
-// fixed layout does: a short's stop is over the price and its target under it,
-// the mirror of a long's, so the two are told apart before either is pressed.
-func TestMT5ShortPillPutsItsStopOverThePrice(t *testing.T) {
+// The side a drawn line is on is the trade's own geometry, not a fixed
+// layout: over a short's opening price is the stop and under it the target,
+// the mirror of a long's, so which one is being set is read while the line
+// moves rather than from a press that already happened.
+func TestMT5PlacedLineIsTheSideItLandsOn(t *testing.T) {
 	a, tt, p := mt5TestStopLines(t)
 	s := a.mt5View()
 	short := p
@@ -470,23 +485,35 @@ func TestMT5ShortPillPutsItsStopOverThePrice(t *testing.T) {
 	s.Positions = []mt5trade.Position{short}
 	tt.Frame()
 	tt.Frame()
-	ghosts := s.Ghosts
-	if len(ghosts) != 2 {
-		t.Fatalf("%d entries for a short with neither stop: %+v", len(ghosts), ghosts)
+	mark, ok := tt.Find(mt5LineMark(short))
+	if !ok {
+		t.Fatalf("the pill of a short offers no mark: %v", tt.Texts())
 	}
-	for _, g := range ghosts {
-		switch g.Which {
-		case mt5StopSL:
-			if g.Price <= s.Spec.Ask {
-				t.Fatalf("a short's stop entry at %v, not over the price %v", g.Price, s.Spec.Ask)
-			}
-		case mt5StopTP:
-			if g.Price >= s.Spec.Bid {
-				t.Fatalf("a short's target entry at %v, not under the price %v", g.Price, s.Spec.Bid)
-			}
-		}
+	tt.Press(mark.X+mark.W/2, mark.Y+mark.H/2)
+	tt.Release(mark.X+mark.W/2, mark.Y+mark.H/2)
+	if s.StopCarry == nil || !s.StopCarry.Fresh {
+		t.Fatalf("a press on the mark drew %+v", s.StopCarry)
 	}
-	shot(t, tt, "mt5-short-pill-entries")
+	// A short's stop is over what it sold at, so that is where the line
+	// arrives.
+	if s.StopCarry.Which != mt5StopSL || s.StopCarry.Price <= s.Spec.Ask {
+		t.Fatalf("the line arrives at %v as %s, want the stop over the price %v",
+			s.StopCarry.Price, mt5StopName(s.StopCarry.Which), s.Spec.Ask)
+	}
+	m := a.mapper()
+	x := chartLeft(a) + a.plotW*0.3
+	tt.Move(x, a.bounds.Y+m.y(short.PriceOpen)-40)
+	if s.StopCarry.Which != mt5StopSL {
+		t.Fatalf("over a short's opening price the line is a %s, want the stop",
+			mt5StopName(s.StopCarry.Which))
+	}
+	tt.Move(x, a.bounds.Y+m.y(short.PriceOpen)+40)
+	if s.StopCarry.Which != mt5StopTP {
+		t.Fatalf("under a short's opening price the line is a %s, want the target",
+			mt5StopName(s.StopCarry.Which))
+	}
+	tt.Frame()
+	shot(t, tt, "mt5-line-placing-short")
 }
 
 // The two-step actions on the pill are armed once and run on the second press:

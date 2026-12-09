@@ -249,10 +249,17 @@ func init() {
 		"先点一下图表，把这条线放下": "Click the chart first, to put this line down",
 		"再点一下图表，把这条线放下": "Click the chart again to put this line down",
 		// A position's own stops: a tag is the handle, the pointer drags the
-		// line, and letting go of the button is what sends it.
-		"按住标签拖动这条线，松开落定":       "Hold the tag and drag this line, let go to put it down",
-		"松开落定，Esc 放弃":          "Let go to put it down, Escape to abandon it",
-		"按住拖动，把%s放到想要的价格；松开落定": "Hold and drag to put the %s where it belongs, then let go",
+		// line, and letting go of the button is what sends it. A stop the
+		// position does not carry is drawn from the pill's mark, and a press
+		// is what puts that one down.
+		"按住标签拖动这条线，松开落定":        "Hold the tag and drag this line, let go to put it down",
+		"松开落定，Esc 放弃":           "Let go to put it down, Escape to abandon it",
+		"按住拖动，把%s放到想要的价格；松开落定":  "Hold and drag to put the %s where it belongs, then let go",
+		"画一条线：落在开仓价上方是%s，下方是%s": "Draws a line: over the entry price it becomes %s, under it %s",
+		"点一下放下": "Click to put it down",
+		"把%s放在这里，点一下图表放下": "Puts the %s here; click the chart to put it down",
+		"放弃这条线，什么都不发":     "Abandon this line, sending nothing",
+		"已给 #%d 设上%s %s":  "Set #%d's %s at %s",
 		// A position's tag on the chart: what it says at rest, and the three
 		// things it offers while the pointer is on it.
 		"#%d %s %s，浮动 %s":     "#%d %s %s, %s floating",

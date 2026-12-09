@@ -195,10 +195,15 @@ func mt5DigitsOf(v float64) int {
 }
 
 // The marks a position's pill and its stop tags draw: the two ways of taking
-// a position off, and the grip that says a tag is held and dragged.
+// a position off, the grip that says a tag is held and dragged, and the mark
+// that draws a line for a stop the position has yet to carry.
 var (
 	reverseIcon = svg("<path d='M3 6.2h7.6M8.4 3.8l2.4 2.4-2.4 2.4'/><path d='M13 9.8H5.4M7.6 7.4 5.2 9.8l2.4 2.4'/>")
 	halfIcon    = svg("<circle cx='8' cy='8' r='5.2'/><path d='M8 2.8a5.2 5.2 0 0 1 0 10.4z' fill='currentColor' stroke='none'/>")
+	// placeStopIcon is a price line with a handle on it: the mark that draws
+	// one for a position, rather than printing a handle for each stop it
+	// might have had.
+	placeStopIcon = svg("<path d='M1.6 8h4.1M10.3 8h4.1'/><circle cx='8' cy='8' r='2.5'/>")
 )
 
 // mt5PillButton is one of a pill's actions: 18px square, an icon, and a tip
@@ -222,6 +227,24 @@ func mt5PillButton(c *ui.Context, k palette, key, tip string, icon *ui.SVG, ink 
 // mt5PillArmed is whether one of the pill's two-step actions is armed for p.
 func mt5PillArmed(s *mt5TradeState, p mt5trade.Position) bool {
 	return s.Reduce.ArmedTicket == p.Ticket && (s.Reduce.Armed == "reverse" || s.Reduce.Armed == "half")
+}
+
+// mt5PillPlacing is whether the line in the pointer's hand is being drawn for
+// p: the mark says so while it is, as an armed action does.
+func mt5PillPlacing(s *mt5TradeState, p mt5trade.Position) bool {
+	return s.StopCarry != nil && s.StopCarry.Fresh && s.StopCarry.Ticket == p.Ticket
+}
+
+// mt5LineMark is what the pill's mark says: which of the two a line becomes is
+// read from the side of the position's own price it is put down on, so the tip
+// names the sides rather than a price. A short gains where a long loses, and
+// the tip says the same thing for both.
+func mt5LineMark(p mt5trade.Position) string {
+	above, below := lang.T("止盈"), lang.T("止损")
+	if p.Side == mt5trade.Sell {
+		above, below = below, above
+	}
+	return lang.F("画一条线：落在开仓价上方是%s，下方是%s", above, below)
 }
 
 // mt5PillActions are the three things a position's pill offers while the
@@ -284,10 +307,10 @@ type mt5TagText struct {
 	why    string
 }
 
-// mt5PosPill is one position's pill: at rest the side, the size and the gain;
-// while the pointer is on it, the three actions before them, and the ticket —
-// which says nothing while there is only one position in the market, and
-// nothing at rest unless there are two that could be mistaken for one another.
+// mt5PosPill is one position's pill: at rest the side, the size and the gain,
+// a mark for a stop it has yet to carry, and — while the pointer is on it —
+// the three actions before them and the ticket, which says nothing while there
+// is only one position in the market.
 func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5TagText, y, gainW float32, many bool) {
 	s := a.mt5View()
 	p := tg.picked
@@ -305,6 +328,9 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 		// outlived the pointer would fire on a pill nobody is looking at.
 		a.afterBuild(a.mt5ReduceDisarm)
 	}
+	// Read once for the mark: a write the server would refuse disables it, and
+	// the tip then says what would refuse it.
+	blocked := a.mt5WriteBlocked()
 	row.Children(func() {
 		if hover {
 			a.mt5PillActions(c, t, k, p)
@@ -319,12 +345,24 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 		if hover || many {
 			fixedText(c, span(lang.F("#%d", p.Ticket), 10, t.TextMuted, 400))
 		}
-		// A position without both protective prices says so at rest: a
-		// mark that only appears under the pointer is a mark nobody looks
-		// for while the price is running.
+		// A position without both protective prices says so at rest: a mark
+		// that only appears under the pointer is a mark nobody looks for
+		// while the price is running.
 		if p.SL <= 0 || p.TP <= 0 {
 			ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(k.amber).
 				Tooltip(lang.T("未设止损和止盈")).Label(lang.T("未设止损和止盈"))
+		}
+		// One mark for a protective price, however many the position is
+		// missing — and it is the last of the pill's blocks, so that it
+		// never moves when the actions arrive on the left of it.
+		lineTip := mt5LineMark(p)
+		if blocked != "" {
+			lineTip = blocked
+		}
+		if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-line-%d", p.Ticket), lineTip,
+			placeStopIcon, t.TextMuted, mt5PillPlacing(s, p), blocked != ""); b.Clicked() {
+			picked := p
+			a.afterBuild(func() { a.mt5StopPlace(picked) })
 		}
 	})
 }

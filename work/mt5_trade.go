@@ -78,11 +78,12 @@ type mt5TradeState struct {
 	// drawn after them can step aside rather than print over their buttons.
 	TagYs []float32
 
-	// Ghosts are the prices a position's missing stops would start at, as the
-	// last frame drew them: entries, not stops, so they carry no ticket of
-	// their own, and they are drawn whether or not the pointer is near — they
-	// are the only handle a stop the position does not have has.
-	Ghosts []mt5PosStop
+	// Place is the line being drawn for a stop the pointer is putting on a
+	// position, as the last frame drew it: where it stands, and which of the
+	// two it would be at that price. Zero while no line is being drawn, and
+	// kept apart from StopLevels — a line being drawn is not yet a stop, and
+	// the stop it will become is not yet on the server.
+	Place mt5PosStop
 
 	// Line is the stop and target drawn on the chart for the next order,
 	// nil when there are none. They are not a drawing: they stand for one
