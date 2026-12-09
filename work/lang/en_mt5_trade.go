@@ -385,9 +385,9 @@ func init() {
 		"点一下图表，把这条线放下":   "Click the chart to put this line down",
 		// A line's money: the whole position at the line's price, and what
 		// the lots the line closes are worth there.
-		"全部 %s":       "Total %s",
-		"减仓（%s 手） %s": "Reduce (%s lots) %s",
-		"盈亏按这条线的价格估算：全部是整笔，减仓是这条线平掉的手数；含隔夜利息和手续费，按手数摊分":      "P/L is estimated at the line's price: Total for the whole position, Reduce for the lots this line closes; swap and commission included, shared by size",
+		"全部 %s":      "Total %s",
+		"平掉 %s 手 %s": "Closed %s lots %s",
+		"盈亏按这条线的价格估算：全部指整笔持仓，平掉指这条线减掉的那部分；含隔夜利息和手续费，按手数摊分":   "P/L is estimated at the line's price: Total is the whole position, Closed is the part this line takes off; swap and commission included, shared by size",
 		"在图上画一条减仓线：价格到线时按上面的手数或百分比减仓；点一下画线，再点一下图表落定":         "Draw a reduce line on the chart: when the price reaches it, the size or percentage above is closed; click to draw, click the chart to stand it",
 		"在图上画一条全平线：价格到线时平掉整笔；只在软件内监控，不发送止损止盈；点一下画线，再点一下图表落定": "Draw a close-all line on the chart: when the price reaches it the whole position is closed; it is watched here only and sends no stop or target; click to draw, click the chart to stand it",
 		"（不会触发）":     " (will not fire)",

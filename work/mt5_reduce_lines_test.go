@@ -292,13 +292,62 @@ func TestMT5ReduceLinePnLSplitsThePosition(t *testing.T) {
 // A full-close line's money stands alone: the line is already named 全平, so
 // "全部" beside it said all of it twice.
 func TestMT5ReduceFullClosePnLIsUnlabelled(t *testing.T) {
-	full := mt5ReducePnLSpans(mt5ReduceLinePnL{OK: true, Full: true, Whole: 123.45, Part: 123.45}, "USD", palette{})
+	full := mt5ReducePnLSpans(mt5ReduceLinePnL{OK: true, Full: true, Whole: 123.45, Part: 123.45}, "USD", palette{}, false)
 	if len(full) != 1 || full[0].Text != "+123.45 USD" {
 		t.Fatalf("a full close's money is %v, want one unlabelled figure", full)
 	}
-	part := mt5ReducePnLSpans(mt5ReduceLinePnL{OK: true, Whole: 200, Part: 100, Vol: 0.22}, "USD", palette{})
-	if len(part) != 2 || part[0].Text != "全部 +200.00 USD" || part[1].Text != "减仓（0.22 手） +100.00 USD" {
+	part := mt5ReducePnLSpans(mt5ReduceLinePnL{OK: true, Whole: 200, Part: 100, Vol: 0.22}, "USD", palette{}, false)
+	if len(part) != 2 || part[0].Text != "全部 +200.00 USD" || part[1].Text != "平掉 0.22 手 +100.00 USD" {
 		t.Fatalf("a cut's money is %v", part)
+	}
+}
+
+// A line being dragged is asking where it belongs, and that is a question
+// about the whole position: the tag has to let that figure be read first. It
+// leads by size and weight and stands on a tint of its own, so that the cut's
+// sum beside it cannot be taken for the same number told twice — which is what
+// two figures of one size, one weight and one colour were.
+func TestMT5ReduceCarriedMoneyLeadsWithTheWhole(t *testing.T) {
+	k := paletteFor(false)
+	pnl := mt5ReduceLinePnL{OK: true, Whole: 200, Part: 100, Vol: 0.22}
+	spans := mt5ReducePnLSpans(pnl, "USD", k, true)
+	if len(spans) != 2 {
+		t.Fatalf("a carried cut shows %d figures, want 2", len(spans))
+	}
+	whole, part := spans[0], spans[1]
+	if !strings.Contains(whole.Text, "全部") || strings.Contains(part.Text, "全部") {
+		t.Fatalf("the word is not on the whole figure alone: %q / %q", whole.Text, part.Text)
+	}
+	if whole.Size <= part.Size || whole.Weight <= part.Weight {
+		t.Fatalf("the whole is %g/%d and the cut %g/%d: the cut is the one led",
+			whole.Size, whole.Weight, part.Size, part.Weight)
+	}
+	if whole.Background.A == 0 || whole.Radius == 0 {
+		t.Fatalf("the whole figure stands on no tint: %+v", whole)
+	}
+	if part.Background.A != 0 {
+		t.Fatal("the cut's sum stands on a tint too: two tints lead nowhere")
+	}
+	// The room around the tint is padding the layout counts, not a space the
+	// text carries: fixedText sizes the row by MeasureText, and drawing wider
+	// than that measures would put the tint past the row's edge.
+	if whole.PaddingX <= 0 {
+		t.Fatalf("the tint hugs the glyphs with no room under it: %+v", whole)
+	}
+	if strings.HasPrefix(whole.Text, " ") {
+		t.Fatalf("the room is in the text rather than in the padding: %q", whole.Text)
+	}
+	// Put down, the question is settled and the tag has a chart to keep clear
+	// of: the lead is left to weight alone.
+	still := mt5ReducePnLSpans(pnl, "USD", k, false)
+	if still[0].Background.A != 0 || still[0].Radius != 0 {
+		t.Fatalf("a line at rest still stands on the tint of one being placed: %+v", still[0])
+	}
+	if still[0].Weight <= still[1].Weight {
+		t.Fatal("a line at rest does not lead with the whole figure")
+	}
+	if still[0].PaddingX != 0 {
+		t.Fatalf("a line at rest keeps the room the tint needed: %+v", still[0])
 	}
 }
 
@@ -323,7 +372,7 @@ func TestMT5ReduceLineTagShowsTheMoney(t *testing.T) {
 	if before == "" {
 		t.Fatalf("the line in hand says no total P/L: %v", tt.Texts())
 	}
-	reduce := said("减仓（%s 手） %s")
+	reduce := said("平掉 %s 手 %s")
 	if reduce == "" {
 		t.Fatalf("the line in hand does not say what the cut is worth: %v", tt.Texts())
 	}
@@ -340,7 +389,7 @@ func TestMT5ReduceLineTagShowsTheMoney(t *testing.T) {
 	tt.Release(100, 280)
 	tt.Frame()
 	tt.Frame()
-	if said("全部 %s") == "" || said("减仓（%s 手） %s") == "" {
+	if said("全部 %s") == "" || said("平掉 %s 手 %s") == "" {
 		t.Fatalf("the line put down says no money: %v", tt.Texts())
 	}
 	shot(t, tt, "mt5-reduce-pnl-line")

@@ -434,31 +434,49 @@ func mt5ReduceLinePnLOf(sp mt5trade.Spec, p mt5trade.Position, l mt5ReduceLine, 
 // line's price, and what the lots this line closes are worth there. A full
 // close books the whole of it, so its figure stands alone — the line is
 // already named 全平, and repeating "全部" beside it said the same thing twice.
-func mt5ReducePnLSpans(pnl mt5ReduceLinePnL, currency string, k palette) []ui.Span {
+//
+// The two sums answer different questions. The whole one says what the
+// position is worth if the line is where it is put down, which is the question
+// a line being dragged is asking; the cut's says what the order behind the
+// line will actually bank. Drawn at one size and one weight they read as two
+// readings of the same number, and the eye had to keep track of which was
+// which. So carried the whole leads — a shade larger, on a tint of its own —
+// and the cut's sum steps back to a note beside it. Put down, the lead is left
+// to weight: the question is settled then, and the tag has a chart to keep
+// clear of.
+func mt5ReducePnLSpans(pnl mt5ReduceLinePnL, currency string, k palette, carried bool) []ui.Span {
 	if !pnl.OK {
 		return nil
 	}
-	money := func(format string, v float64) ui.Span {
-		return ui.Span{Text: lang.F(format, mt5SignedMoney(v, currency)),
-			Size: 10.5, Weight: 500, Color: k.move(v), Features: "tnum"}
+	col := k.move(pnl.Whole)
+	whole := ui.Span{
+		Text: mt5SignedMoney(pnl.Whole, currency),
+		Size: 11, Weight: 600, Color: col, Features: "tnum",
+	}
+	if !pnl.Full {
+		// The tag's head says how much of the position the line closes, not
+		// what the whole of it is worth, so a cut's figure needs the word.
+		whole.Text = lang.F("全部 %s", whole.Text)
+	}
+	if carried {
+		// The padding is what MeasureText counts, and fixedText sizes the row
+		// by exactly that: a tint drawn wider than the layout left room for
+		// would be a tint cut off at the row's edge.
+		whole.Size, whole.Weight = 11.5, 700
+		whole.Background, whole.Radius = col.Alpha(0.18), 3
+		whole.PaddingX, whole.PaddingY = 4, 1.5
 	}
 	if pnl.Full {
-		return []ui.Span{{
-			Text:   mt5SignedMoney(pnl.Whole, currency),
-			Size:   10.5,
-			Weight: 500,
-			Color:  k.move(pnl.Whole), Features: "tnum",
-		}}
+		return []ui.Span{whole}
 	}
-	return []ui.Span{
-		money("全部 %s", pnl.Whole),
-		{
-			Text:   lang.F("减仓（%s 手） %s", mt5Num(pnl.Vol), mt5SignedMoney(pnl.Part, currency)),
-			Size:   10.5,
-			Weight: 500,
-			Color:  k.move(pnl.Part), Features: "tnum",
-		},
+	part := ui.Span{
+		Text: lang.F("平掉 %s 手 %s", mt5Num(pnl.Vol), mt5SignedMoney(pnl.Part, currency)),
+		Size: 10.5, Weight: 400, Color: k.move(pnl.Part), Features: "tnum",
 	}
+	if carried {
+		part.Size, part.Color = 10, part.Color.Alpha(0.8)
+	}
+	return []ui.Span{whole, part}
 }
 
 // mt5ReduceReached says whether a line fires on this bid, and arms a line
@@ -1069,9 +1087,9 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 		if l.Dead == "" {
 			if p, held := a.mt5ReducePosition(l.Ticket); held {
 				pnl := mt5ReduceLinePnLOf(a.mt5ReduceSpecOf(l.Symbol), p, l, price)
-				if money := mt5ReducePnLSpans(pnl, s.Account.Currency, k); len(money) > 0 {
+				if money := mt5ReducePnLSpans(pnl, s.Account.Currency, k, carried); len(money) > 0 {
 					spans = append(spans, money...)
-					tip += "；" + lang.T("盈亏按这条线的价格估算：全部是整笔，减仓是这条线平掉的手数；含隔夜利息和手续费，按手数摊分")
+					tip += "；" + lang.T("盈亏按这条线的价格估算：全部指整笔持仓，平掉指这条线减掉的那部分；含隔夜利息和手续费，按手数摊分")
 				}
 			}
 		}
@@ -1103,9 +1121,9 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 		if p, held := a.mt5ReducePosition(c.Ticket); held {
 			l := mt5ReduceLine{Volume: c.Volume, IsPercent: c.IsPercent, IsStop: c.IsStop}
 			pnl := mt5ReduceLinePnLOf(a.mt5ReduceSpecOf(c.Symbol), p, l, c.Price)
-			if money := mt5ReducePnLSpans(pnl, s.Account.Currency, k); len(money) > 0 {
+			if money := mt5ReducePnLSpans(pnl, s.Account.Currency, k, true); len(money) > 0 {
 				spans = append(spans, money...)
-				tip += "；" + lang.T("盈亏按这条线的价格估算：全部是整笔，减仓是这条线平掉的手数；含隔夜利息和手续费，按手数摊分")
+				tip += "；" + lang.T("盈亏按这条线的价格估算：全部指整笔持仓，平掉指这条线减掉的那部分；含隔夜利息和手续费，按手数摊分")
 			}
 		}
 		tag("mt5-reduce-carry", r.CarryY, col, tip, spans...)
