@@ -347,6 +347,13 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 			ui.Icon(c, gripIcon).Size(9, 9).TextColor(col.Alpha(0.5))
 			fixedText(c, span(mt5StopShort(lv.Which), 10.5, col, 650))
 			fixedText(c, span(mt5PriceText(lv.Price, s.Spec.Digits), 11, t.Text, 400))
+			// What the stop is worth if it is the price that closes the
+			// position: the number the line is placed for, and the one that
+			// changes while it is being dragged.
+			if est, ok := mt5ProfitAt(s.Spec, lv.Pos, lv.Price); ok {
+				fixedText(c, span(mt5SignedMoney(est, s.Account.Currency), 10.5, k.move(est), 500)).
+					Tooltip(lang.T("按开仓价与每点价值估算，不含隔夜利息和手续费"))
+			}
 			if hint != "" {
 				fixedText(c, span(hint, 10.5, ink, 600))
 			}
@@ -380,10 +387,12 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		}
 		name := mt5StopName(gv.Which)
 		tip := lang.F("把%s放在这里，点一下图表放下", name)
-		// The ✕ beside it is the way out, so the hint has only to say what
-		// the press does: a tag that spells out both is a tag wide enough to
-		// cover the prices it is being drawn against.
-		hint, ink := lang.T("点一下放下"), col
+		// The line says what it would be worth rather than how to put it
+		// down: the press that drew it is the press that ends it, and the one
+		// thing still being decided is where — which is a price, and what
+		// that price costs. A refusal says itself instead, since a price the
+		// server would not take is worth no money at all.
+		hint, ink := "", col
 		if why := a.mt5StopRefusal(gv.Pos, gv.Which, gv.Price); why != "" {
 			hint, ink, tip = lang.T("这里不能放"), k.down, why
 		}
@@ -397,6 +406,13 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		row.Children(func() {
 			fixedText(c, span(name, 10.5, col, 650))
 			fixedText(c, span(mt5PriceText(gv.Price, s.Spec.Digits), 11, t.Text, 400))
+			// The risk or the reward of the line as it stands: a stop is
+			// placed at a price because of what it costs, and that is worth
+			// reading before the press that commits it.
+			if est, ok := mt5ProfitAt(s.Spec, gv.Pos, gv.Price); ok {
+				fixedText(c, span(mt5SignedMoney(est, s.Account.Currency), 10.5, k.move(est), 500)).
+					Tooltip(lang.T("按开仓价与每点价值估算，不含隔夜利息和手续费"))
+			}
 			fixedText(c, span(hint, 10.5, ink, 600))
 			// The mouse's way out of a line that has no place of its own
 			// yet: it sends nothing, and the position keeps what it has.

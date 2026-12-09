@@ -35,6 +35,9 @@ func mt5TestOpen(t *testing.T) (*application, *ui.Tester) {
 	s.Spec = mt5trade.Spec{
 		Symbol: "XAUUSD", Digits: 2, Point: 0.01, MinVolume: 0.01, VolumeStep: 0.01,
 		MaxVolume: 80, Bid: 3782.55, Ask: 3782.86, FillingMode: 2, TradeMode: 4,
+		// A gold contract is an hundred ounces: a dollar of gold is a
+		// hundred dollars to a lot, and a stop's price is worth money.
+		TickSize: 0.01, TickValue: 1,
 	}
 	s.Kind, s.Side, s.Volume, s.Confirm = mt5trade.Market, mt5trade.Buy, "0.01", true
 	tt.Frame()

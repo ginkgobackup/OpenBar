@@ -42,7 +42,7 @@ func TestMT5StopLinesAreTheStopsThePositionsCarry(t *testing.T) {
 	s := a.mt5View()
 	s.Positions = []mt5trade.Position{p, {
 		Ticket: 776215999, Symbol: "XAUUSD", Side: mt5trade.Sell, Volume: 0.10,
-		PriceOpen: p.PriceOpen, PriceNow: p.PriceNow, TP: p.TP + 1,
+		PriceOpen: p.PriceOpen, PriceNow: p.PriceNow, TP: p.SL - 1,
 	}}
 	got := a.mt5PosStops()
 	tt.Frame()
@@ -53,10 +53,28 @@ func TestMT5StopLinesAreTheStopsThePositionsCarry(t *testing.T) {
 	for _, want := range []string{
 		lang.F("止损 #%d %s", p.Ticket, mt5PriceText(p.SL, s.Spec.Digits)),
 		lang.F("止盈 #%d %s", p.Ticket, mt5PriceText(p.TP, s.Spec.Digits)),
-		lang.F("止盈 #%d %s", 776215999, mt5PriceText(p.TP+1, s.Spec.Digits)),
+		lang.F("止盈 #%d %s", 776215999, mt5PriceText(p.SL-1, s.Spec.Digits)),
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("no tag says %q: %v", want, tt.Texts())
+		}
+	}
+	// And what the stop is worth if it is the price that closes the
+	// position: a loss at the stop, a gain at the target, in the account's
+	// own currency, since the figure is read against a balance.
+	for _, lv := range got {
+		est, ok := mt5ProfitAt(s.Spec, lv.Pos, lv.Price)
+		if !ok {
+			t.Fatalf("a stop line nobody can put a price on: %+v", lv)
+		}
+		if lv.Which == mt5StopSL && est >= 0 {
+			t.Fatalf("a stop at %v worth %v, want a loss", lv.Price, est)
+		}
+		if lv.Which == mt5StopTP && est <= 0 {
+			t.Fatalf("a target at %v worth %v, want a gain", lv.Price, est)
+		}
+		if want := mt5SignedMoney(est, s.Account.Currency); !tt.HasText(want) {
+			t.Fatalf("no tag says a stop at %v is worth %q: %v", lv.Price, want, tt.Texts())
 		}
 	}
 	if len(got) != 3 {

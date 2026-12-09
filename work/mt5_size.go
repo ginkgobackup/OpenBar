@@ -98,6 +98,23 @@ func mt5TickWorth(sp mt5trade.Spec) float64 {
 	return sp.TickValue / sp.TickSize
 }
 
+// mt5ProfitAt is what a position would make or lose were it closed at price,
+// in the account's currency: how far that price is from its own opening price,
+// in the direction it holds, at what a price unit is worth to its size. False
+// where the terminal has not said what a tick is worth, since a figure worked
+// out from a number nobody gave is worse than no figure at all.
+//
+// It is the price move alone. Swap and commission are the account's, not the
+// chart's, and a projection that quietly left them out while claiming to be
+// the whole of it would be read as a promise.
+func mt5ProfitAt(sp mt5trade.Spec, p mt5trade.Position, price float64) (float64, bool) {
+	worth := mt5TickWorth(sp)
+	if worth <= 0 || price <= 0 || p.PriceOpen <= 0 || p.Volume <= 0 {
+		return 0, false
+	}
+	return (price - p.PriceOpen) * direction(p.Side) * p.Volume * worth, true
+}
+
 // mt5RiskLots is the lots whose stop, stopPrice away from entry, loses
 // riskPct percent of balance. False where the market cannot be sized that
 // way: no stop, no tick worth, or a size under the market's minimum.

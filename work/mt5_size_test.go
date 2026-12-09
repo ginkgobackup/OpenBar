@@ -235,3 +235,34 @@ func TestMT5LotsFloorKeepsAnOddStepDecimals(t *testing.T) {
 		t.Fatalf("a step of 0.25 has %d decimals, want 2", mt5StepDecimals(0.25))
 	}
 }
+
+// A price the position could be closed at is worth money, and the money is
+// the move from its own entry in the direction it holds: a long gains where a
+// short loses. Where the terminal has not said what a point is worth there is
+// no figure to give, and none is given.
+func TestMT5ProfitAtCountsTheMoveFromTheEntry(t *testing.T) {
+	sp := mt5trade.Spec{TickSize: 0.01, TickValue: 1} // a hundred a point, a lot
+	buy := mt5trade.Position{Side: mt5trade.Buy, Volume: 0.5, PriceOpen: 3400}
+	sell := buy
+	sell.Side = mt5trade.Sell
+	for _, c := range []struct {
+		what  string
+		p     mt5trade.Position
+		price float64
+		want  float64
+	}{
+		{"a long ten higher", buy, 3410, 500},
+		{"a long ten lower", buy, 3390, -500},
+		{"a short ten lower", sell, 3390, 500},
+		{"a short ten higher", sell, 3410, -500},
+		{"a long where it opened", buy, 3400, 0},
+	} {
+		got, ok := mt5ProfitAt(sp, c.p, c.price)
+		if !ok || got != c.want {
+			t.Fatalf("%s is worth %v (%v), want %v", c.what, got, ok, c.want)
+		}
+	}
+	if got, ok := mt5ProfitAt(mt5trade.Spec{}, buy, 3410); ok {
+		t.Fatalf("a worth was worked out without a tick value: %v", got)
+	}
+}
