@@ -94,42 +94,41 @@ func TestMT5ChartDrawsNothingOffAnMT5Chart(t *testing.T) {
 	}
 }
 
-// A position opened far from the price on screen has no line to draw, and its
-// tag must say so: which way its entry price lies, and at what price. A tag
-// with nothing under it is otherwise a mystery, and two positions of one
-// market would look like one of them had lost its line.
-func TestMT5ChartSaysWhereAnOffscreenPositionLies(t *testing.T) {
+// A pill is its line's reading, so it is drawn on the line and nowhere else.
+// A line the pane does not show has no pill at all: a row held at the edge of
+// the chart would name a price that is nowhere on it, and one position's row
+// would stand where another position's line is.
+func TestMT5ChartTagGoesWithItsLine(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
-	s.Positions = []mt5trade.Position{
-		{Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Sell, Volume: 0.49,
-			PriceOpen: 80120.00, PriceNow: 80000.00, Profit: 1709},
-		{Ticket: 765468805, Symbol: "XAUUSD", Side: mt5trade.Sell, Volume: 0.43,
-			PriceOpen: 95000.00, PriceNow: 80000.00, Profit: -171},
-	}
+	pos := mt5trade.Position{Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Buy,
+		Volume: 0.44, PriceOpen: 80120.00, PriceNow: 80000.00, Profit: 3146.68}
+	s.Positions = []mt5trade.Position{pos}
 	tt.Frame()
 	tt.Frame()
-	levels := a.mt5View().Levels
-	if len(levels) != 2 {
-		t.Fatalf("levels %d, want both positions: %+v", len(levels), levels)
+	pill := mt5PillLabel(pos)
+	if !tt.HasText(pill) {
+		t.Fatalf("no pill for a position drawn on the chart: %v", tt.Texts())
 	}
-	// Levels are oldest ticket first, which is not the order they were given.
-	off := map[int64]int{}
-	for _, lv := range levels {
-		off[lv.Ticket] = lv.Off
+	// On the line: the row is 22 high and the line runs through its middle,
+	// so the price read back from where the pill was put is the line's.
+	lv := a.mt5View().Levels[0]
+	m := a.mapper()
+	ppp := m.sc.at(lv.Y+11, m.ax)
+	if math.Abs(ppp-lv.Price) > 20 {
+		t.Fatalf("the pill stands at %v, where the line is at %v", ppp, lv.Price)
 	}
-	if off[776215821] != 0 {
-		t.Fatalf("#776215821 is on the chart but marked off it (%d)", off[776215821])
+	// The entry price goes far above anything the chart shows, and the pill
+	// goes with it. The line itself is still pinned to the edge, and its price
+	// is still written there against the axis.
+	s.Positions[0].PriceOpen = 95000.00
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText(pill) {
+		t.Fatalf("a pill is still on the chart for a line that is not: %v", tt.Texts())
 	}
-	if off[765468805] != -1 {
-		t.Fatalf("#765468805 opened above the chart is marked %d, want -1", off[765468805])
-	}
-	if !tt.HasText(lang.T("开仓价在图表上方")) {
-		t.Fatalf("the pill does not say the entry price lies above: %v", tt.Texts())
-	}
-	// And the one on the chart says nothing of the kind.
-	if tt.HasText(lang.T("开仓价在图表下方")) {
-		t.Fatal("a position drawn on the chart is marked as lying below it")
+	if off := a.mt5View().Levels[0].Off; off != -1 {
+		t.Fatalf("the entry above the chart is marked %d, want -1", off)
 	}
 }
 
@@ -233,42 +232,6 @@ func TestMT5ChartTagStepsOnceWhenAGainGrowsADigit(t *testing.T) {
 		t.Fatalf("the row jumped %.1fpx when one gain grew a digit", step)
 	}
 	t.Logf("a gain growing a digit moves the row by %.1fpx", step)
-}
-
-// A position's line leaves the pane when the chart is panned or zoomed, and
-// its tag then says which way the entry price lies. That arrow is a width the
-// row did not have a moment ago, so the row must already have room for it:
-// panning a chart must not move the tags it carries.
-func TestMT5ChartTagDoesNotSlideWhenItsLineLeavesThePane(t *testing.T) {
-	a, tt := mt5TestOpen(t)
-	s := a.mt5View()
-	s.Positions = []mt5trade.Position{
-		{Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Buy, Volume: 0.44,
-			PriceOpen: 80120.00, PriceNow: 80000.00, Profit: 3146.68},
-	}
-	tt.Frame()
-	tt.Frame()
-	ticket := mt5PillLabel(mt5trade.Position{Ticket: 776215821, Side: mt5trade.Buy, Volume: 0.44})
-	before, ok := tt.Find(ticket)
-	if !ok {
-		t.Fatalf("no tag for %s: %v", ticket, tt.Texts())
-	}
-	// The entry price goes far above anything the chart shows.
-	s.Positions[0].PriceOpen = 95000.00
-	tt.Frame()
-	tt.Frame()
-	after, ok := tt.Find(ticket)
-	if !ok {
-		t.Fatalf("no tag for %s once its line left the pane: %v", ticket, tt.Texts())
-	}
-	// Only the width is at stake here: the tag rightly moves up to the pane's
-	// edge with its line, so it is the sideways slide that must not happen.
-	if math.Abs(float64(after.X-before.X)) > 0.5 {
-		t.Fatalf("the tag slid from x=%v to x=%v when its line left the pane", before.X, after.X)
-	}
-	if !tt.HasText(lang.T("开仓价在图表上方")) {
-		t.Fatalf("the tag does not say the entry price now lies above: %v", tt.Texts())
-	}
 }
 
 // The gain is written in the account's own currency. The "$" the replay bar

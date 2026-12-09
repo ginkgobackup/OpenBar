@@ -284,9 +284,9 @@ func (a *application) drawMT5PosStops(p *ui.Painter, plot ui.Rect, y func(float6
 			dash(p, plot.X, yy, plot.X+plot.W, yy, 1, col, pattern)
 		}
 		// The tag is an overlay laid out against the window rather than the
-		// plot: keep it on its line where it can, and inside the pane where
-		// the line has scrolled out of sight.
-		lv.Y = max(float32(48), min(yy-a.bounds.Y-11, a.plotH-230))
+		// plot: it sits on its line, and a line the pane does not show has no
+		// tag at all.
+		lv.Y = a.mt5TagTop(yy - a.bounds.Y - 11)
 	}
 	// The line being drawn for a stop the position does not have — or for one
 	// it has, being put somewhere else: it is the pointer's, so it is drawn
@@ -308,7 +308,7 @@ func (a *application) drawMT5PosStops(p *ui.Painter, plot ui.Rect, y func(float6
 				s.Place = mt5PosStop{
 					Key: "mt5-stop-place", Ticket: c.Ticket, Which: c.Which,
 					Price: c.Price, Pos: pos,
-					Y: max(float32(48), min(yy-a.bounds.Y-11, a.plotH-230)),
+					Y: a.mt5TagTop(yy - a.bounds.Y - 11),
 				}
 			}
 		}
@@ -353,6 +353,11 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 	for i := range s.StopLevels {
 		lv := s.StopLevels[i]
 		if lv.Price <= 0 {
+			continue
+		}
+		// A line the pane does not show has no tag: a row held at the edge of
+		// the chart would name a price that is nowhere on it.
+		if lv.Off != 0 {
 			continue
 		}
 		col := k.down

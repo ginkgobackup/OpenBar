@@ -961,7 +961,7 @@ func (a *application) drawMT5ReduceLines(p *ui.Painter, plot ui.Rect, y func(flo
 			*off = 0
 			dash(p, plot.X, v, plot.X+plot.W, v, 1, col, pattern)
 		}
-		*yy = max(float32(48), min(v-a.bounds.Y-11, a.plotH-230))
+		*yy = a.mt5TagTop(v - a.bounds.Y - 11)
 	}
 	for i := range r.Lines {
 		l := &r.Lines[i]
@@ -1088,6 +1088,13 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 			col = k.accent
 		}
 		carried := r.Carry != nil && r.Carry.Key == l.Key
+		// A line the pane does not show has no tag: the row is the line's
+		// reading and its buttons, and one held at the edge of the chart would
+		// name a price that is nowhere on it. The pinned dash at the edge
+		// still says the line is there, and can still be taken.
+		if l.Off != 0 && !carried {
+			continue
+		}
 		price := l.Price
 		if carried {
 			price = r.Carry.Price

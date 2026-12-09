@@ -8,11 +8,14 @@ import (
 )
 
 // mt5TestStops gives the panel one long position that carries both stops, and
-// hands it back: the tests act on the position, not on a slot of the list.
+// hands it back: the tests act on the position, not on a slot of the list. Its
+// prices are the chart's own, since a tag is drawn on its line and a position
+// the chart does not show has no line to draw one on.
 func mt5TestStops(a *application) mt5trade.Position {
+	mid := (a.shown.lo + a.shown.hi) / 2
 	p := mt5trade.Position{
 		Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Buy, Volume: 0.44,
-		PriceOpen: 3780.00, PriceNow: 3782.55, SL: 3770.00, TP: 3800.00, Profit: 112.2,
+		PriceOpen: mid, PriceNow: mid, SL: mid - 10, TP: mid + 20, Profit: 112.2,
 	}
 	a.mt5View().Positions = []mt5trade.Position{p}
 	return p
@@ -28,8 +31,8 @@ func TestMT5ChartShowsWhatEachPositionCarries(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	p := a.mt5View().Positions[0]
-	if !tt.HasText(lang.F("止损 #%d %s", p.Ticket, "3770.00")) ||
-		!tt.HasText(lang.F("止盈 #%d %s", p.Ticket, "3800.00")) {
+	if !tt.HasText(lang.F("止损 #%d %s", p.Ticket, mt5PriceText(p.SL, 2))) ||
+		!tt.HasText(lang.F("止盈 #%d %s", p.Ticket, mt5PriceText(p.TP, 2))) {
 		t.Fatalf("the position's stops are not shown: %v", tt.Texts())
 	}
 }

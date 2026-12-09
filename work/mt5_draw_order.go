@@ -598,7 +598,7 @@ func (a *application) drawMT5LineOrder(p *ui.Painter, plot ui.Rect, y func(float
 			pattern = "dotted" // the price the order fills at is not a line to drag
 		}
 		dash(p, plot.X, yy, plot.X+plot.W, yy, 1, l.col, pattern)
-		*l.yy = max(float32(48), min(yy-a.bounds.Y-11, a.plotH-230))
+		*l.yy = a.mt5TagTop(yy - a.bounds.Y - 11)
 		*l.off = off
 	}
 }
@@ -691,11 +691,15 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 	if !s.Line.Placing {
 		slNotes = append(slNotes, lang.T("已固定"))
 	}
-	tag("mt5-line-sl", s.Line.SLY, k.down, slTip, slNotes, slText, riskText)
-	if !s.Line.NoTP {
+	// A line the pane does not show has no tag: the tag is the line's reading,
+	// and one held at the edge of the chart would name a price that is not on
+	// it. The pinned dash at the edge still says the line is there.
+	if s.Line.SLOff == 0 {
+		tag("mt5-line-sl", s.Line.SLY, k.down, slTip, slNotes, slText, riskText)
+	}
+	if !s.Line.NoTP && s.Line.TPOff == 0 {
 		tag("mt5-line-tp", s.Line.TPY, k.up, lang.T("止盈线：点一下跟随鼠标，再点一下放下；要在现价的另一侧"), nil, tpText, gainText, rrText)
 	}
-
 	// The order itself, on the line of the price it fills at.
 	label, tip, ready := lang.T("按画线下单"), "", blocked == "" && err == nil
 	tint, ink := k.accent, k.accent

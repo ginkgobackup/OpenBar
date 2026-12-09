@@ -138,9 +138,10 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 			}
 		}
 		// The tag is an overlay, laid out against the window rather than the
-		// plot: keep it on the line where it can, and inside the pane where
-		// the line has scrolled out of sight.
-		lv.Y = max(float32(48), min(yy-a.bounds.Y-11, a.plotH-230))
+		// plot: it sits on its line, and a line the pane does not show has no
+		// tag at all — a row held at the edge of the chart would name a price
+		// that is nowhere on it.
+		lv.Y = a.mt5TagTop(yy - a.bounds.Y - 11)
 	}
 	s.Levels = levels
 	// The stops of the same positions, drawn in the same frame and with the
@@ -149,6 +150,15 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 	// And the lines that close a position when the price gets there, drawn
 	// in the same frame and with the same map.
 	a.drawMT5ReduceLines(p, plot, y, k)
+}
+
+// mt5TagTop is where a tag goes for a line drawn at pixel y: on the line, and
+// inside the plot — a tag for a line at the very edge of the pane would print
+// over the chart's header or its time axis, which is not a price either. The
+// line is a tag's height from where its tag is drawn at worst, and a line the
+// pane does not show has no tag at all.
+func (a *application) mt5TagTop(y float32) float32 {
+	return max(0, min(y, max(a.plotH-22, 0)))
 }
 
 // mt5EdgeTag paints the price of a line pinned to the chart's edge, right
@@ -418,8 +428,6 @@ type mt5TagText struct {
 	picked mt5trade.Position
 	side   string
 	gain   string
-	arrow  string
-	why    string
 }
 
 // mt5PosPill is one position's pill: at rest the side, the size, the gain and
@@ -469,10 +477,6 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 		if hover {
 			a.mt5PillActions(c, k, p)
 		}
-		// The arrow holds its width whether or not the entry is off the
-		// chart: a pill that widened every time the price crossed the pane's
-		// edge would move the buttons out from under the pointer.
-		fixedText(c, span(tg.arrow, 10, mt5Dim(dim, t.TextMuted), 400)).Width(8).Tooltip(tg.why).Label(tg.why)
 		fixedText(c, span(tg.side, 11.5, mt5Dim(dim, tint), 650))
 		fixedText(c, span(mt5Num(p.Volume), 11, mt5Dim(dim, t.Text), 400))
 		mt5SteadyText(c, tg.gain, gainW, 11, 600, mt5Dim(dim, k.move(p.Profit)))
@@ -518,7 +522,10 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 	}
 	var tags []mt5TagText
 	for _, lv := range s.Levels {
-		if !a.mt5TagHolds(lv) {
+		// A pill is its line's handle and its reading: a line the pane does
+		// not show carries none, rather than a row held at the edge of the
+		// chart naming a price that is nowhere on it.
+		if !a.mt5TagHolds(lv) || lv.Off != 0 {
 			continue
 		}
 		picked := lv.Pos
@@ -526,20 +533,9 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		if picked.Side == mt5trade.Sell {
 			side = lang.T("空")
 		}
-		// Every tag says the same things: where it was opened, where it
-		// stands, and — when the entry price is off the chart, where its
-		// line is pinned to the edge — which way it lies.
-		arrow, why := "", ""
-		switch {
-		case lv.Off < 0:
-			arrow, why = "▲", lang.T("开仓价在图表上方")
-		case lv.Off > 0:
-			arrow, why = "▼", lang.T("开仓价在图表下方")
-		}
 		tags = append(tags, mt5TagText{
 			lv: lv, picked: picked, side: side,
-			gain:  mt5SignedMoney(picked.Profit, s.Account.Currency),
-			arrow: arrow, why: why,
+			gain: mt5SignedMoney(picked.Profit, s.Account.Currency),
 		})
 	}
 	gains := make([]string, len(tags))
