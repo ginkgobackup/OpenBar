@@ -83,6 +83,22 @@ func mt5ServerPrice(sp mt5trade.Spec, p mt5trade.Position, price float64) float6
 	return mt5LinePrice(sp, price)
 }
 
+// mt5ChartPrice is where a protective price the server holds is drawn: the
+// reverse of mt5ServerPrice. A short's stop is held a spread above the line it
+// was put down on, so reading that price back as a line would draw it a spread
+// away from where it takes the position out — and a line taken from there and
+// put down again would carry the stop a spread further every time. A long's is
+// the bid the chart draws and needs nothing done to it.
+func mt5ChartPrice(sp mt5trade.Spec, p mt5trade.Position, price float64) float64 {
+	if price <= 0 {
+		return 0
+	}
+	if p.Side == mt5trade.Sell {
+		return mt5LinePrice(sp, price-mt5LineSpread(sp))
+	}
+	return price
+}
+
 // mt5LineKind is the order a box's entry asks for: market where the entry
 // sits within the spread of the quote, a stop order beyond it, a limit order
 // short of it. entry is the price the server would fill at. False without a

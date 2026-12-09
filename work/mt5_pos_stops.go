@@ -153,10 +153,16 @@ func (a *application) mt5PosStops() []mt5PosStop {
 		if p.Symbol != code {
 			continue
 		}
+		// The server holds a short's protective prices a spread above the
+		// chart, so they are brought back to the bid before they are drawn:
+		// the line is the price the position is taken out at here.
 		for _, w := range []struct {
 			which int
 			price float64
-		}{{mt5StopSL, p.SL}, {mt5StopTP, p.TP}} {
+		}{
+			{mt5StopSL, mt5ChartPrice(s.Spec, p, p.SL)},
+			{mt5StopTP, mt5ChartPrice(s.Spec, p, p.TP)},
+		} {
 			price := w.price
 			// A stop taken off the chart is drawn where the pointer has
 			// it. A line being drawn from nothing is not: it is not this
@@ -615,9 +621,9 @@ func (a *application) mt5StopCommit() {
 		// already has on the side it was put down: drawn exactly on top of
 		// it, it asks the server for nothing, as a carried stop put back
 		// where it was does.
-		c.From = p.SL
+		c.From = mt5ChartPrice(s.Spec, p, p.SL)
 		if c.Which == mt5StopTP {
-			c.From = p.TP
+			c.From = mt5ChartPrice(s.Spec, p, p.TP)
 		}
 	}
 	if math.Abs(c.Price-c.From) <= s.Spec.Point*0.5 {
@@ -632,18 +638,15 @@ func (a *application) mt5StopCommit() {
 		return
 	}
 	sl, tp := mt5StopSendPrices(s.Spec, p, c.Which, c.Price)
-	// The figure the panel reports is the one the server holds, not the one
-	// the line was dropped at: a short's stop is a spread above its line, and
-	// a message naming the line would name a price nobody is protected by.
-	sent := sl
-	if c.Which == mt5StopTP {
-		sent = tp
-	}
+	// The figure the panel reports is where the line stands on the chart,
+	// which is the price the position is taken out at; the server is given
+	// that price carried a spread for a short, and naming that one would
+	// name a place no line on this chart stands.
 	msg := lang.F("已把 #%d 的%s改到 %s", p.Ticket, mt5StopName(c.Which),
-		mt5PriceText(sent, s.Spec.Digits))
+		mt5PriceText(c.Price, s.Spec.Digits))
 	if c.From <= 0 {
 		msg = lang.F("已给 #%d 设上%s %s", p.Ticket, mt5StopName(c.Which),
-			mt5PriceText(sent, s.Spec.Digits))
+			mt5PriceText(c.Price, s.Spec.Digits))
 	}
 	a.mt5SendStops(p, sl, tp, msg)
 }
@@ -667,9 +670,9 @@ func (a *application) mt5StopStart(p mt5trade.Position, which int) {
 		s.Message = lang.T("先点一下图表，把画线下单的线放下")
 		return
 	}
-	from := p.SL
+	from := mt5ChartPrice(s.Spec, p, p.SL)
 	if which == mt5StopTP {
-		from = p.TP
+		from = mt5ChartPrice(s.Spec, p, p.TP)
 	}
 	price := from
 	if price <= 0 {

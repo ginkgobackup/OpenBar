@@ -65,15 +65,71 @@ func TestMT5ShortStopIsSentASpreadHigher(t *testing.T) {
 	}
 }
 
+// A stop is drawn where it takes the position out, so a short's line stands a
+// spread below the price the server holds. Read back the other way round, the
+// line would sit a spread from where it acts, and a press that put it back
+// would carry the stop a spread further out every time.
+func TestMT5ShortStopLineStandsWhereItIsPutDown(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Spec.StopsLevel = 0
+	bid := s.Spec.Bid
+	// The line stands two units over the bid, at the digits the market
+	// quotes; the server holds it a spread above that.
+	line := mt5LinePrice(s.Spec, bid+2)
+	short := p
+	short.Side, short.TP = mt5trade.Sell, 0
+	short.SL = mt5LinePrice(s.Spec, line+mt5LineSpread(s.Spec))
+	s.Positions = []mt5trade.Position{short}
+	tt.Frame()
+	tt.Frame()
+
+	var drawn float64
+	for _, lv := range s.StopLevels {
+		if lv.Ticket == short.Ticket && lv.Which == mt5StopSL {
+			drawn = lv.Price
+		}
+	}
+	if math.Abs(drawn-line) > 1e-9 {
+		t.Fatalf("a short's stop held at %v is drawn at %v, want the bid it acts at, %v",
+			short.SL, drawn, line)
+	}
+
+	// A press that takes the line and a release that puts it back asks the
+	// server for nothing: the line and the price it was taken from are the
+	// same price, which they were not while the server's own was drawn.
+	m := a.mapper()
+	x, y := m.w*0.3+a.bounds.X, m.y(drawn)+a.bounds.Y
+	tt.Press(x, y)
+	if s.StopCarry == nil {
+		t.Fatalf("a press on the line took nothing: %v", s.StopLevels)
+	}
+	if math.Abs(s.StopCarry.From-drawn) > 1e-9 || math.Abs(s.StopCarry.Price-drawn) > 1e-9 {
+		t.Fatalf("the line was taken from %v at %v, want %v both ways",
+			s.StopCarry.From, s.StopCarry.Price, drawn)
+	}
+	s.Writing = false
+	tt.Release(x, y)
+	if s.Writing {
+		t.Fatal("a short's stop put back where it was was sent again")
+	}
+
+	// And a line standing at drawn is the price the server already holds.
+	if sl, _ := mt5StopSendPrices(s.Spec, short, mt5StopSL, drawn); math.Abs(sl-short.SL) > 1e-9 {
+		t.Fatalf("a line at %v is sent as %v, want the %v the server holds", drawn, sl, short.SL)
+	}
+}
+
 // Every stop a position carries is a line, and a stop it does not carry is
 // not: a line for something that is not there is a line to distrust.
 func TestMT5StopLinesAreTheStopsThePositionsCarry(t *testing.T) {
 	a, tt, p := mt5TestStopLines(t)
 	s := a.mt5View()
-	s.Positions = []mt5trade.Position{p, {
+	other := mt5trade.Position{
 		Ticket: 776215999, Symbol: "XAUUSD", Side: mt5trade.Sell, Volume: 0.10,
 		PriceOpen: p.PriceOpen, PriceNow: p.PriceNow, TP: p.SL - 1,
-	}}
+	}
+	s.Positions = []mt5trade.Position{p, other}
 	got := a.mt5PosStops()
 	tt.Frame()
 	tt.Frame()
@@ -83,7 +139,8 @@ func TestMT5StopLinesAreTheStopsThePositionsCarry(t *testing.T) {
 	for _, want := range []string{
 		lang.F("止损 #%d %s", p.Ticket, mt5PriceText(p.SL, s.Spec.Digits)),
 		lang.F("止盈 #%d %s", p.Ticket, mt5PriceText(p.TP, s.Spec.Digits)),
-		lang.F("止盈 #%d %s", 776215999, mt5PriceText(p.SL-1, s.Spec.Digits)),
+		lang.F("止盈 #%d %s", other.Ticket,
+			mt5PriceText(mt5ChartPrice(s.Spec, other, other.TP), s.Spec.Digits)),
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("no tag says %q: %v", want, tt.Texts())

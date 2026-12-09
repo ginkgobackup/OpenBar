@@ -326,10 +326,12 @@ const mt5ReduceStopWidth float32 = 72
 // itself and the tag on the chart can put it back.
 func (a *application) mt5ReduceStopCell(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position, which int) {
 	s := a.mt5View()
-	price := p.SL
+	// The panel lists the chart's own positions, and the price it names is
+	// the one the line on the chart stands at.
+	price := mt5ChartPrice(s.Spec, p, p.SL)
 	col := k.down
 	if which == mt5StopTP {
-		price, col = p.TP, k.up
+		price, col = mt5ChartPrice(s.Spec, p, p.TP), k.up
 	}
 	ui.Row(c.Key(fmt.Sprintf("mt5-reduce-price-%d-%d", p.Ticket, which))).Width(mt5ReduceStopWidth).
 		Shrink(0).Gap(3).AlignItems(ui.Center).Children(func() {

@@ -220,6 +220,29 @@ func TestMT5ReduceArmsBeforeItSends(t *testing.T) {
 	}
 }
 
+// A short's protective price is held a spread above the chart, and the panel
+// names the price its line stands at — the one the position is taken out at —
+// rather than the one the server holds, or the same stop would read two ways.
+func TestMT5ReduceStopsNamesThePriceTheLineStandsAt(t *testing.T) {
+	a, tt, _, short := mt5TestReduce(t)
+	s := a.mt5View()
+	short.SL = mt5LinePrice(s.Spec, s.Spec.Bid+3+mt5LineSpread(s.Spec))
+	s.Positions = []mt5trade.Position{s.Positions[0], short}
+	tt.Frame()
+	tt.Frame()
+
+	line := mt5ChartPrice(s.Spec, short, short.SL)
+	if !tt.HasText(mt5PriceText(line, s.Spec.Digits)) {
+		t.Fatalf("the panel does not name %s, the price the line stands at: %v",
+			mt5PriceText(line, s.Spec.Digits), tt.Texts())
+	}
+	if tt.HasText(mt5PriceText(short.SL, s.Spec.Digits)) {
+		t.Fatalf("the panel names the server's own price %s for a short",
+			mt5PriceText(short.SL, s.Spec.Digits))
+	}
+	shot(t, tt, "mt5-reduce-short-stops")
+}
+
 // The stops the server holds are in the row, each with a ✕: a trader who works
 // from this panel does not have to go back to the chart and find the tag to
 // take one away. A position carrying neither says so with a dash.
