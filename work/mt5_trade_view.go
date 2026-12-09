@@ -158,11 +158,16 @@ func (a *application) mt5AccountPill(c *ui.Context, t *ui.Theme, k palette, comp
 	col := t.Text
 	tip := lang.T("查看 MT5 账户与设置")
 	if s.Account.Login != 0 {
-		// The login is named, not only "模拟": two demo accounts on one
-		// machine look alike in every other figure, and the one an order
-		// goes to has to be plain before it is pressed.
-		text = lang.F("模拟 %d", s.Account.Login)
-		col = t.Text
+		// The login is named, not only 模拟 or 实盘: two accounts on one
+		// machine look alike in every other figure, and the one an order goes
+		// to has to be plain before it is pressed. A real one says so in red,
+		// because the bar is the last thing read before the press and "模拟"
+		// over a live login spends money somebody thought was practice.
+		if s.Account.Demo {
+			text, col = lang.F("模拟 %d", s.Account.Login), t.Text
+		} else {
+			text, col = lang.F("实盘 %d", s.Account.Login), k.down
+		}
 		tip = lang.F("净值 %s · 可用 %s · 点这里看账户与设置",
 			mt5Num2(s.Account.Equity), mt5Num2(s.Account.FreeMargin))
 	} else if s.Terminal != "" {

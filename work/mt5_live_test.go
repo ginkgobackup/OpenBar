@@ -161,3 +161,32 @@ func TestMT5ARealOrderIsAskedAboutAsLive(t *testing.T) {
 		t.Fatal("the send button is not on the dialog")
 	}
 }
+
+// The bar is the last thing read before the press. It said 模拟 over a live
+// login — the one wrong label that spends money somebody thought was practice.
+func TestMT5TheBarNamesARealAccountAsOne(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	mt5TestReal(a)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find(lang.F("实盘 %d", 60150934)); !ok {
+		t.Fatal("the bar calls a live login a demo one")
+	}
+	if _, ok := tt.Find(lang.F("模拟 %d", 60150934)); ok {
+		t.Fatal("the bar still has a demo label for a live login")
+	}
+	shot(t, tt, "mt5-bar-live")
+}
+
+// A demo login keeps its own word, and the two say different things: a bar
+// that called everything 实盘 would be the same mistake the other way round.
+func TestMT5TheBarKeepsADemoAccountADemo(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Account.Demo, s.Account.Login = true, 60150934
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find(lang.F("模拟 %d", 60150934)); !ok {
+		t.Fatal("the bar lost the demo label")
+	}
+}

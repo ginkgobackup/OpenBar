@@ -22,9 +22,11 @@ func init() {
 		"选择终端":            "Choose terminal",
 		"未选择终端":           "No terminal chosen",
 		"未连接":             "Not connected",
-		// The login is named, not only "Demo": two demo accounts on one
-		// machine look alike in every other figure.
+		// The login is named, not only "Demo": two accounts on one machine
+		// look alike in every other figure, and a live one says so in the
+		// bar itself.
 		"模拟 %d": "Demo %d",
+		"实盘 %d": "Live %d",
 
 		"MT5 手数":   "Lot size",
 		"MT5 下单手数": "Order size",
