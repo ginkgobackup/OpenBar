@@ -123,6 +123,45 @@ func TestMT5AccountPanelShowsNoPositions(t *testing.T) {
 	}
 }
 
+// The pill's actions stand on a candle, where a tint of the pill's own field
+// is a shade too near the candle to read as a target: under the pointer each
+// one is the colour itself.
+func TestMT5PillActionFillsUnderThePointer(t *testing.T) {
+	a, tt, picked := mt5TestStopLines(t)
+	_ = a
+	hoverPill(t, tt, a)
+	half, ok := tt.Find(lang.F("减半 #%d：平掉一半", picked.Ticket))
+	if !ok {
+		t.Fatalf("the pill offers no half: %v", tt.Texts())
+	}
+	x, y := half.X+half.W/2, half.Y+half.H-3
+	rest := mt5Spread(mt5Pixel(tt, x, y))
+	tt.Move(x, y)
+	tt.Frame()
+	tt.Frame()
+	hot := mt5Spread(mt5Pixel(tt, x, y))
+	if rest > 40 {
+		t.Fatalf("at rest the button already reads %d channels apart, not a tint", rest)
+	}
+	if hot < 90 {
+		t.Fatalf("under the pointer the button reads %d channels apart against %d at rest", hot, rest)
+	}
+	shot(t, tt, "mt5-pill-hover")
+	// The same for the ✕, whose mark is drawn white on the red it fills with.
+	cl, ok := tt.Find(lang.F("平仓 #%d", picked.Ticket))
+	if !ok {
+		t.Fatalf("the pill offers no close: %v", tt.Texts())
+	}
+	cx, cy := cl.X+cl.W/2, cl.Y+cl.H-3
+	tt.Move(cx, cy)
+	tt.Frame()
+	tt.Frame()
+	if got := mt5Spread(mt5Pixel(tt, cx, cy)); got < 90 {
+		t.Fatalf("the close under the pointer reads %d channels apart", got)
+	}
+	shot(t, tt, "mt5-pill-hover-close")
+}
+
 // The pill's ✕ asks twice, as its reverse and half do, and asks by itself: the
 // bar's switch is about the orders the bar sends. With that switch on, the
 // first press of a close must still only arm — a dialog would be the bar

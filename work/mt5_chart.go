@@ -210,20 +210,35 @@ var (
 	halfIcon    = svg("<circle cx='8' cy='8' r='5.2'/><path d='M8 2.8a5.2 5.2 0 0 1 0 10.4z' fill='currentColor' stroke='none'/>")
 )
 
-// mt5PillButton is one of a pill's actions: 18px square, an icon, and a tip
-// that says what it does — or, where the server would refuse it, why it may
-// not be pressed. on marks the one waiting for its second press.
-func mt5PillButton(c *ui.Context, k palette, key, tip string, icon *ui.SVG, ink ui.Color, on, off bool) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Size(18, 18).Shrink(0).Center().Radius(3).
+// mt5PillButton is one of a pill's actions: 18px square, an icon in the
+// colour of what it does, and a tip that says what it does — or, where the
+// server would refuse it, why it may not be pressed. on marks the one waiting
+// for its second press.
+//
+// The pointer fills it: at rest the colour is a tint of the pill's own field,
+// which on a candle is a shade too near the candle to read as a target, so
+// under the pointer the button is the colour itself and its mark is drawn in
+// the ink that reads on it.
+func mt5PillButton(c *ui.Context, k palette, key, tip string, icon *ui.SVG, col ui.Color, on, off bool) ui.Element {
+	b := ui.ButtonBase(c.Key(key)).Size(18, 18).Shrink(0).Center().Radius(4).
 		Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).Disabled(off)
-	if off {
-		ink = ink.Alpha(0.45)
-	}
+	ink := col
 	switch {
-	case b.Hovered():
-		b.Background(ink.Alpha(0.18))
+	case off:
+		ink = col.Alpha(0.4)
 	case on:
-		b.Background(ink.Alpha(0.14))
+		// Armed fills it and rings it, as the panel's own buttons do: the
+		// second press is not to be taken for the first one again. The
+		// ring is two pixels on a button this small, or it reads as the
+		// edge of the fill rather than a mark of its own.
+		b.Background(col).Border(2, mt5FillInk(k, col, col))
+		b.Shadow(0, 0, 0, 2, col.Alpha(0.4))
+		ink = mt5FillInk(k, col, col)
+	case b.Hovered():
+		b.Background(col)
+		ink = mt5FillInk(k, col, col)
+	default:
+		b.Background(col.Alpha(0.14))
 	}
 	return b.Children(func() { ui.Icon(c, icon).Size(12, 12).TextColor(ink) })
 }
@@ -343,7 +358,7 @@ func mt5PillRail(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position, tip
 // the first press is what says it was meant, and the tip says what the second
 // one does. A position shut by a slip is not undone by another press the way
 // an order is.
-func (a *application) mt5PillActions(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position) {
+func (a *application) mt5PillActions(c *ui.Context, k palette, p mt5trade.Position) {
 	s := a.mt5View()
 	blocked := a.mt5WriteBlocked()
 	off := blocked != ""
@@ -372,7 +387,7 @@ func (a *application) mt5PillActions(c *ui.Context, t *ui.Theme, k palette, p mt
 		revTip = blocked
 	}
 	if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-reverse-%d", p.Ticket), revTip,
-		reverseIcon, t.TextMuted, armRev, off); b.Clicked() {
+		reverseIcon, k.accent, armRev, off); b.Clicked() {
 		picked := p
 		a.afterBuild(func() { a.mt5ReduceArm("reverse", picked, armFromPill) })
 	}
@@ -385,7 +400,7 @@ func (a *application) mt5PillActions(c *ui.Context, t *ui.Theme, k palette, p mt
 		halfTip = blocked
 	}
 	if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-half-%d", p.Ticket), halfTip,
-		halfIcon, t.TextMuted, armHalf, off); b.Clicked() {
+		halfIcon, k.amber, armHalf, off); b.Clicked() {
 		picked := p
 		a.afterBuild(func() { a.mt5ReduceArm("half", picked, armFromPill) })
 	}
@@ -448,7 +463,7 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 	blocked := a.mt5WriteBlocked()
 	row.Children(func() {
 		if hover {
-			a.mt5PillActions(c, t, k, p)
+			a.mt5PillActions(c, k, p)
 		}
 		// The arrow holds its width whether or not the entry is off the
 		// chart: a pill that widened every time the price crossed the pane's
