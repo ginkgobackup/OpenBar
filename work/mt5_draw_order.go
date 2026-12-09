@@ -220,6 +220,10 @@ func (a *application) toggleMT5LineOrder() {
 	s.Line = &mt5LineOrder{
 		SL: sl, TP: tp, Symbol: code,
 		Placing: true, Ratio: mt5LineRatio(s.Spec, sl, tp),
+		// The target is drawn as the switch was last left: a trader who
+		// runs to a stop and closes by hand does not want it back on every
+		// time the pair is put on the chart.
+		NoTP: a.set.MT5NoTP,
 	}
 	s.Message = ""
 }
@@ -227,12 +231,15 @@ func (a *application) toggleMT5LineOrder() {
 // mt5LineSetTP switches the target on or off. Off, the order carries a stop
 // only; on again, the target comes back where the pair's own shape puts it,
 // so it is never handed back on the losing side of the stop that was drawn.
+// The choice is kept, so that the next pair drawn starts as this one was left
+// rather than with the target the chart happens to start with.
 func (a *application) mt5LineSetTP(on bool) {
 	s := a.mt5View()
 	if s.Line == nil || s.Line.NoTP == !on {
 		return
 	}
 	s.Line.NoTP = !on
+	a.keepMT5NoTP(!on)
 	if on {
 		ratio := s.Line.Ratio
 		if ratio <= 0 {
@@ -240,6 +247,17 @@ func (a *application) mt5LineSetTP(on bool) {
 		}
 		s.Line.SL, s.Line.TP = mt5LineFollow(s.Spec, s.Line.SL, ratio, s.Line.TP)
 	}
+}
+
+// keepMT5NoTP keeps the target's switch as it was left. It is kept as the
+// exception — off — so that a settings file from before the switch still
+// starts with a target, which is what the pair is drawn with anyway.
+func (a *application) keepMT5NoTP(off bool) {
+	if a.set.MT5NoTP == off {
+		return
+	}
+	a.set.MT5NoTP = off
+	a.save()
 }
 
 // mt5LineStale says the lines are not there to be used, and drops them where

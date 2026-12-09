@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"path/filepath"
 	"testing"
 
 	"candle/lang"
@@ -407,6 +408,55 @@ func TestMT5DrawnTargetSwitch(t *testing.T) {
 	if math.Abs(ratio-2) > 1e-6 {
 		t.Fatalf("the target came back at 1:%v, want the pair's own 1:2", ratio)
 	}
+}
+
+// The target's switch is the trader's, and it stays where they left it: a
+// pair drawn after a target was switched off comes with no target, so the
+// switch does not have to be turned off again for every trade.
+func TestMT5DrawnTargetSwitchIsKept(t *testing.T) {
+	a, tt := mt5TestLine(t)
+	a.file = filepath.Join(t.TempDir(), "settings.json")
+	s := a.mt5View()
+	// The pair as 画线下单 puts it on the chart.
+	draw := func() {
+		s.Line = nil
+		a.toggleMT5LineOrder()
+		if s.Line == nil {
+			t.Fatalf("no pair was drawn: %s", s.Message)
+		}
+		s.Line.Placing = false
+	}
+	draw()
+	if s.Line.NoTP {
+		t.Fatal("the target started switched off")
+	}
+	a.mt5LineSetTP(false)
+	if !s.Line.NoTP || !a.set.MT5NoTP {
+		t.Fatalf("the switch was not kept: line %v, setting %v", s.Line.NoTP, a.set.MT5NoTP)
+	}
+	// The pair is dropped and drawn again: the target is still off, and the
+	// order carries a stop only.
+	draw()
+	if !s.Line.NoTP {
+		t.Fatal("drawing again put the target back")
+	}
+	if req, err := a.mt5LineOrderRequest(); err != nil || req.TP != 0 {
+		t.Fatalf("the order carries a target at %v (%v)", req.TP, err)
+	}
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-line-tp-off-kept")
+	// Switched back on, the target comes back, and the next pair keeps it.
+	a.mt5LineSetTP(true)
+	if a.set.MT5NoTP {
+		t.Fatal("the switch was turned on and the setting still says off")
+	}
+	draw()
+	if s.Line.NoTP {
+		t.Fatal("a pair drawn after the target was turned on came without one")
+	}
+	tt.Frame()
+	tt.Frame()
 }
 
 // Sending the drawn order goes through the confirmation like any other: a

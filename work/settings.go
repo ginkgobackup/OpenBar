@@ -58,11 +58,14 @@ type settings struct {
 	// them from a panel.
 	// MT5SkipConfirm is the panel's 二次确认 turned off: kept as the
 	// exception it is, so that a file from before the switch still asks
-	// before sending.
+	// before sending. MT5NoTP is the drawn order's 止盈 switch last left
+	// off, kept the same way: a trader who runs without a target keeps
+	// running without one until they say otherwise.
 	MT5LotSizes    []float64 `json:",omitempty"`
 	MT5LevSizes    []float64 `json:",omitempty"`
 	MT5RiskSizes   []float64 `json:",omitempty"`
 	MT5SkipConfirm bool      `json:",omitempty"`
+	MT5NoTP        bool      `json:",omitempty"`
 	// Sections are the watchlist's sections in the order they show, by key
 	// (crypto, futures, us); Folded those folded away.
 	Sections []string `json:",omitempty"`
