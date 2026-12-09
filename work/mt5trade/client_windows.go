@@ -49,21 +49,6 @@ func ForLogin(title string, login int64) *Client {
 	return &Client{Terminal: title, Login: login, DemoOnly: true, sel: map[string]bool{}}
 }
 
-// SetTerminal points the client at another terminal. A change drops the
-// connection, and the next call opens the other one.
-func (c *Client) SetTerminal(title string) {
-	c.mu.Lock()
-	same := title == c.Terminal
-	old := c.conn
-	if !same {
-		c.Terminal, c.conn, c.sel = title, nil, map[string]bool{}
-	}
-	c.mu.Unlock()
-	if !same && old != nil {
-		old.Close()
-	}
-}
-
 // Disconnect drops the connection.
 func (c *Client) Disconnect() {
 	c.mu.Lock()
@@ -462,55 +447,6 @@ func (c *Client) Send(ctx context.Context, r Request) (Result, error) {
 	return c.submit(ctx, conn, req)
 }
 
-// Margin is what the server would hold for r, at the quote.
-func (c *Client) Margin(ctx context.Context, r Request) (float64, error) {
-	conn, err := c.dial(ctx)
-	if err != nil {
-		return 0, err
-	}
-	sp, err := c.Spec(ctx, r.Symbol)
-	if err != nil {
-		return 0, err
-	}
-	req, err := build(sp, r)
-	if err != nil {
-		return 0, err
-	}
-	price := req.Price
-	if price <= 0 {
-		price = sp.Ask
-	}
-	action := gomt5.TradeActionDeal
-	m, err := conn.OrderCalcMargin(ctx, action, req.Symbol, req.Volume, price)
-	if err != nil {
-		return 0, Errf(CodeMargin, err)
-	}
-	return m, nil
-}
-
-// Profit is what r would gain from openPrice to closePrice, per the
-// server's own contract figures: the stop-loss or target a trader types is
-// checked against it before the order goes.
-func (c *Client) Profit(ctx context.Context, r Request, openPrice, closePrice float64) (float64, error) {
-	conn, err := c.dial(ctx)
-	if err != nil {
-		return 0, err
-	}
-	sp, err := c.Spec(ctx, r.Symbol)
-	if err != nil {
-		return 0, err
-	}
-	req, err := build(sp, r)
-	if err != nil {
-		return 0, err
-	}
-	p, err := conn.OrderCalcProfit(ctx, gomt5.TradeActionDeal, req.Symbol, req.Volume, openPrice, closePrice)
-	if err != nil {
-		return 0, Errf(CodeProfit, err)
-	}
-	return p, nil
-}
-
 // Close shuts a position with an opposite market order. The price is left to
 // the server: a closing order that named one would be a limit order, which
 // is the opposite of what a trader asking to close wants.
@@ -625,88 +561,6 @@ func (c *Client) ClosePart(ctx context.Context, p Position, volume float64, devi
 		return Result{}, err
 	}
 	return c.submit(ctx, conn, req)
-}
-
-// modifyRequest is the terminal's order for moving o: a new price and stops,
-// each of which the caller may leave out by passing zero, in which case what
-// the order already carries is sent back unchanged. The server takes a modify
-// as the whole order, so nothing may be left for it to guess.
-func modifyRequest(o Order, price, sl, tp float64) (gomt5.TradeRequest, error) {
-	if o.Ticket == 0 {
-		return gomt5.TradeRequest{}, Errf(CodeNoOrderTicket, nil)
-	}
-	if o.Symbol == "" {
-		return gomt5.TradeRequest{}, ErrNoSymbol
-	}
-	t, ok := pendingType(o.Side == Buy, o.Kind)
-	if !ok {
-		return gomt5.TradeRequest{}, Errf(CodeBadKind, nil, string(o.Kind))
-	}
-	if price <= 0 {
-		price = o.Price
-	}
-	if sl <= 0 {
-		sl = o.SL
-	}
-	if tp <= 0 {
-		tp = o.TP
-	}
-	return gomt5.TradeRequest{
-		Action:    gomt5.TradeActionModify,
-		Order:     o.Ticket,
-		Symbol:    o.Symbol,
-		Price:     price,
-		StopLimit: o.StopLim,
-		SL:        sl,
-		TP:        tp,
-		Type:      t,
-		TypeTime:  gomt5.OrderTimeGTC,
-		Comment:   clipComment("ob-modify"),
-	}, nil
-}
-
-// ModifyOrder moves a pending order that is waiting: its price, and the stops
-// it carries. A zero leaves one as it is, so setting the stops of an order
-// that has none changes nothing else about it. The order is named by ticket.
-//
-// This is the only way to give a pending order protective prices: it has no
-// position to set them on until it fills.
-func (c *Client) ModifyOrder(ctx context.Context, o Order, price, sl, tp float64) (Result, error) {
-	if err := c.guard(ctx); err != nil {
-		return Result{}, err
-	}
-	req, err := modifyRequest(o, price, sl, tp)
-	if err != nil {
-		return Result{}, err
-	}
-	conn, err := c.dial(ctx)
-	if err != nil {
-		return Result{}, err
-	}
-	return c.submit(ctx, conn, req)
-}
-
-// DeleteOrder takes a pending order off the book before it fills.
-func (c *Client) DeleteOrder(ctx context.Context, o Order) (Result, error) {
-	if err := c.guard(ctx); err != nil {
-		return Result{}, err
-	}
-	if o.Ticket == 0 {
-		return Result{}, Errf(CodeNoOrderTicket, nil)
-	}
-	if o.Symbol == "" {
-		return Result{}, ErrNoSymbol
-	}
-	conn, err := c.dial(ctx)
-	if err != nil {
-		return Result{}, err
-	}
-	return c.submit(ctx, conn, gomt5.TradeRequest{
-		Action:  gomt5.TradeActionRemove,
-		Order:   o.Ticket,
-		Symbol:  o.Symbol,
-		Comment: clipComment("ob-cancel"),
-	})
 }
 
 // SetStops moves the protective prices of a position that is already open. A

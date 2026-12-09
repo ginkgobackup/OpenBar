@@ -23,9 +23,6 @@ func New(string) *Client { return &Client{} }
 // ForLogin makes one that would refuse every other account.
 func ForLogin(_ string, _ int64) *Client { return &Client{} }
 
-// SetTerminal is nothing here.
-func (c *Client) SetTerminal(string) {}
-
 // Disconnect is nothing here.
 func (c *Client) Disconnect() {}
 
@@ -35,9 +32,9 @@ func (c *Client) Account(context.Context) (Account, error) { return Account{}, E
 
 func (c *Client) Positions(context.Context, string) ([]Position, error) { return nil, ErrUnsupported }
 
-func (c *Client) Orders(context.Context, string) ([]Order, error) { return nil, ErrUnsupported }
-
 func (c *Client) Send(context.Context, Request) (Result, error) { return Result{}, ErrUnsupported }
+
+func (c *Client) Orders(context.Context, string) ([]Order, error) { return nil, ErrUnsupported }
 
 func (c *Client) Check(context.Context, Request) (*CheckResult, error) {
 	return nil, ErrUnsupported
@@ -51,20 +48,6 @@ func (c *Client) ClosePart(context.Context, Position, float64, int) (Result, err
 	return Result{}, ErrUnsupported
 }
 
-func (c *Client) ModifyOrder(context.Context, Order, float64, float64, float64) (Result, error) {
-	return Result{}, ErrUnsupported
-}
-
-func (c *Client) DeleteOrder(context.Context, Order) (Result, error) {
-	return Result{}, ErrUnsupported
-}
-
 func (c *Client) SetStops(context.Context, Position, float64, float64) (Result, error) {
 	return Result{}, ErrUnsupported
-}
-
-func (c *Client) Margin(context.Context, Request) (float64, error) { return 0, ErrUnsupported }
-
-func (c *Client) Profit(context.Context, Request, float64, float64) (float64, error) {
-	return 0, ErrUnsupported
 }

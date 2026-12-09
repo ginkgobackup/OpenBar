@@ -300,8 +300,6 @@ func mt5EveryError() []error {
 		mk(mt5trade.CodeAccount),
 		mk(mt5trade.CodePositions),
 		mk(mt5trade.CodeOrders),
-		mk(mt5trade.CodeMargin),
-		mk(mt5trade.CodeProfit),
 		mk(mt5trade.CodeCheck),
 		mk(mt5trade.CodeSend),
 		mk(mt5trade.CodeBadSide, "hold"),

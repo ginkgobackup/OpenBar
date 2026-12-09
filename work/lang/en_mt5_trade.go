@@ -129,8 +129,6 @@ func init() {
 		"账户信息读取失败：%v":                        "Reading the account failed: %v",
 		"持仓读取失败：%v":                          "Reading the positions failed: %v",
 		"挂单读取失败：%v":                          "Reading the pending orders failed: %v",
-		"保证金计算失败：%v":                         "Calculating the margin failed: %v",
-		"盈亏计算失败：%v":                          "Calculating the profit failed: %v",
 		"下单检查失败：%v":                          "Checking the order failed: %v",
 		"下单请求失败：%v":                          "Sending the order failed: %v",
 		"方向无效：%s":                            "Invalid side: %s",

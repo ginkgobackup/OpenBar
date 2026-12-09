@@ -1140,10 +1140,6 @@ func mt5ErrorText(err error) string {
 		return lang.F("持仓读取失败：%v", e.Cause)
 	case mt5trade.CodeOrders:
 		return lang.F("挂单读取失败：%v", e.Cause)
-	case mt5trade.CodeMargin:
-		return lang.F("保证金计算失败：%v", e.Cause)
-	case mt5trade.CodeProfit:
-		return lang.F("盈亏计算失败：%v", e.Cause)
 	case mt5trade.CodeCheck:
 		return lang.F("下单检查失败：%v", e.Cause)
 	case mt5trade.CodeSend:
