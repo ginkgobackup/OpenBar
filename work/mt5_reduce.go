@@ -57,9 +57,11 @@ const (
 // The engine that watches it and the chart that draws it are in
 // mt5_reduce_lines.go; this is what one line is.
 //
-// A line's price is the chart's own: the bid. A full-close line also hands
-// the server a stop at that price — the ask side of it for a short — so the
-// server closes the position even if this app is not running.
+// A line's price is the chart's own: the bid. Both kinds — a cut of part of
+// the position and a close of all of it — are watched here and close at
+// market; neither is a stop on the server. A server stop would close on the
+// first tick through the line, so a line that waits for a bar to close could
+// never fire, and it would be a protective price nobody drew.
 type mt5ReduceLine struct {
 	Key       string  `json:"key"`
 	Ticket    int64   `json:"ticket"`
@@ -77,15 +79,6 @@ type mt5ReduceLine struct {
 	Terminal string `json:"terminal"`
 	Login    int64  `json:"login"`
 	Interval string `json:"interval"`
-
-	// What the server was told for a full-close line, and what it held before
-	// this line took over — which is what cancelling the line puts back.
-	Sent      bool    `json:"sent"`
-	SentWhich int     `json:"sentWhich"`
-	SentSL    float64 `json:"sentSL"`
-	SentTP    float64 `json:"sentTP"`
-	PrevSL    float64 `json:"prevSL"`
-	PrevTP    float64 `json:"prevTP"`
 
 	// Above is the side the line stands on: reached when the bid comes up to
 	// it, where it is under the price when the bid comes down to it.

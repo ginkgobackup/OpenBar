@@ -23,21 +23,14 @@ import (
 // the same way, so it does the same: a line is watched here, on the bid the
 // chart draws, and the close goes out at once when it is reached.
 //
-// A full-close line does more: it hands the server a stop at the same price,
-// so the position is closed even while this app is not running, and the local
-// watch is only the backstop for the gap between the two. That is why such a
-// line can be cancelled and must put the server back as it was — a line
-// taken away that left its stop behind would be a stop nobody drew.
+// Both kinds are watched here and nothing else. A full-close line is not a
+// stop on the server: that would close on the first tick through the line, so
+// a line waiting for a bar to close could never fire, and it would leave a
+// protective price nobody drew. The two protective prices are set on the
+// position itself, in their own way.
 //
 // A line is one-shot: it closes what it was drawn for and is gone. A close
 // that only partly filled leaves a line for what is left, in lots.
-
-// Which protective price a full-close line stands for on the server.
-const (
-	mt5LineSideNone = iota
-	mt5LineSideSL
-	mt5LineSideTP
-)
 
 // mt5ReduceRetryWait is how long a line that failed to fire is left alone.
 // A close that was refused is usually refused for a reason that does not
@@ -166,13 +159,6 @@ func (a *application) mt5ReduceSpecOf(symbol string) mt5trade.Spec {
 	return mt5trade.Spec{}
 }
 
-// mt5ReduceClientOf is the client for the terminal a line belongs to, which
-// is the one it was drawn on rather than whatever the panel is bound to now.
-func (a *application) mt5ReduceClientOf(l mt5ReduceLine) *mt5trade.Client {
-	term, login := a.mt5ReduceTermOf(l)
-	return mt5trade.ForLogin(term, login)
-}
-
 // mt5ReduceStartPrice is where a new line is first put: on the side the
 // position gains on, a share of what the chart shows away from the quote the
 // server would act on, and never nearer than the market's own minimum. The
@@ -246,50 +232,9 @@ func (a *application) mt5ReduceLineStart(ticket int64, isStop bool) {
 // pointer has it at a price that is not meant, and nothing is watched.
 func (a *application) mt5ReduceLineDropCarry() { a.mt5View().Reduce.Carry = nil }
 
-// mt5ReduceStopWhich is which protective price a full-close line stands for:
-// a long's stop is under the price and its target over it, a short's the
-// other way about.
-func mt5ReduceStopWhich(p mt5trade.Position, above bool) int {
-	if (p.Side == mt5trade.Buy) == above {
-		return mt5LineSideTP
-	}
-	return mt5LineSideSL
-}
-
-// mt5ServerPrice is the price the server must be given for a line drawn
-// at price on the chart: a long is closed at the bid the chart draws, a short
-// at the ask, so a short's line carries the spread.
-
-// mt5ReduceStopRefusal says why the server would not take this line as a stop,
-// "" where it would. sp is the market's own rules, which for a line of a
-// market the chart is not showing are not the panel's.
-func (a *application) mt5ReduceStopRefusal(sp mt5trade.Spec, p mt5trade.Position, which int, serverPrice float64) string {
-	sl, tp := p.SL, p.TP
-	if which == mt5LineSideSL {
-		sl = serverPrice
-	} else {
-		tp = serverPrice
-	}
-	ref := sp.Bid
-	if p.Side == mt5trade.Sell {
-		ref = sp.Ask
-	}
-	if ref <= 0 {
-		ref = p.PriceNow
-	}
-	if err := mt5StopsSide(p.Side, ref, sl, tp); err != nil {
-		return mt5ErrorText(err)
-	}
-	if err := mt5CheckPositionStops(sp, p, sl, tp); err != nil {
-		return mt5ErrorText(err)
-	}
-	return ""
-}
-
 // mt5ReduceLineCommit puts the line in hand down: a new one is drawn and
-// watched, one already on the chart is moved. A full-close line hands the
-// server its stop as it lands, and a line put back where it was sends
-// nothing.
+// watched, one already on the chart is moved. Nothing is sent as it lands: a
+// line is watched here, and a line put back where it was does nothing at all.
 func (a *application) mt5ReduceLineCommit() {
 	s := a.mt5View()
 	r := &s.Reduce
@@ -337,9 +282,6 @@ func (a *application) mt5ReduceLineCommit() {
 			}
 			l.Price, l.Above = price, above
 			l.Armed, l.Extreme, l.BarT = false, 0, 0
-			if l.IsStop {
-				a.mt5ReduceSyncStop(l, p)
-			}
 			a.mt5ReduceLinesSave()
 			return
 		}
@@ -355,135 +297,8 @@ func (a *application) mt5ReduceLineCommit() {
 		// panel is bound to and whatever the chart shows from now on.
 		Terminal: s.Terminal, Login: s.Login, Interval: a.interval,
 	}
-	if l.IsStop {
-		// A full-close line takes the side it stands on: another line of the
-		// same position on that side is taken over rather than fought with,
-		// and what the server held before either of them is what cancelling
-		// the new one puts back.
-		which := mt5ReduceStopWhich(p, above)
-		keep := r.Lines[:0]
-		for _, old := range r.Lines {
-			if old.Ticket == l.Ticket && old.IsStop && old.Sent && old.SentWhich == which {
-				continue
-			}
-			keep = append(keep, old)
-		}
-		r.Lines = keep
-		l.PrevSL, l.PrevTP = p.SL, p.TP
-		for _, old := range r.Lines {
-			if old.Ticket == l.Ticket && old.IsStop && old.Sent {
-				// An older line on the other side is still the server's:
-				// its own side is left alone, and this line's cancel puts
-				// back only what it took.
-				if old.SentWhich == mt5LineSideSL {
-					l.PrevSL = old.SentSL
-				} else {
-					l.PrevTP = old.SentTP
-				}
-			}
-		}
-	}
 	r.Lines = append(r.Lines, l)
-	if l.IsStop {
-		a.mt5ReduceSyncStop(&r.Lines[len(r.Lines)-1], p)
-	}
 	a.mt5ReduceLinesSave()
-}
-
-// mt5ReduceStopName is what the protective price a full-close line stands for
-// is called.
-func mt5ReduceStopName(which int) string {
-	if which == mt5LineSideSL {
-		return mt5StopName(mt5StopSL)
-	}
-	return mt5StopName(mt5StopTP)
-}
-
-// mt5ReduceSyncStop hands the server the stop a full-close line stands for.
-// The side the line has left goes back to what it was before this line took
-// it. A send that fails leaves the line watching locally, and says plainly
-// that whatever the server holds is still in force.
-func (a *application) mt5ReduceSyncStop(l *mt5ReduceLine, p mt5trade.Position) {
-	s := a.mt5View()
-	if blocked := a.mt5WriteBlocked(); blocked != "" {
-		// The line still watches locally; what the server holds is whatever
-		// it held before, and the panel says the hand-over did not happen.
-		s.Message = lang.F("这条线先在本地监控：%s", blocked)
-		return
-	}
-	which := mt5ReduceStopWhich(p, l.Above)
-	sp := a.mt5ReduceSpecOf(l.Symbol)
-	serverPrice := mt5ServerPrice(sp, p, l.Price)
-	if why := a.mt5ReduceStopRefusal(sp, p, which, serverPrice); why != "" {
-		s.Message = why
-		return
-	}
-	sl, tp := p.SL, p.TP
-	if l.Sent && l.SentWhich != which {
-		// The line has crossed to the other side: the price it left is put
-		// back as it was before this line took it.
-		if l.SentWhich == mt5LineSideSL {
-			sl = l.PrevSL
-		} else {
-			tp = l.PrevTP
-		}
-	}
-	if which == mt5LineSideSL {
-		sl = serverPrice
-	} else {
-		tp = serverPrice
-	}
-	if !l.Sent {
-		l.PrevSL, l.PrevTP = p.SL, p.TP
-	}
-	key, ticket := l.Key, p.Ticket
-	target := p
-	s.Writing = true
-	s.Message = lang.F("正在把 #%d 的%s线交给服务器…", p.Ticket, mt5ReduceStopName(which))
-	client := a.mt5ReduceClientOf(*l)
-	a.spawn(func() {
-		defer func() {
-			if rec := recover(); rec != nil {
-				logCrash("mt5 reduce line", rec)
-				a.post(func() {
-					mt5.mu.Lock()
-					s.Writing = false
-					s.Message = lang.T("设置止损止盈时出错，详见 crash.log")
-					mt5.mu.Unlock()
-				})
-			}
-		}()
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		defer client.Disconnect()
-		_, err := client.SetStops(ctx, target, sl, tp)
-		a.post(func() {
-			mt5.mu.Lock()
-			s.Writing = false
-			r := &s.Reduce
-			line := mt5ReduceLineByKey(r, key)
-			switch {
-			case err != nil:
-				held := line != nil && line.Sent
-				if line != nil {
-					line.Sent = false
-				}
-				s.Message = mt5ErrorText(err)
-				if held {
-					s.Message += lang.T("；服务器上原有的止损止盈仍然生效")
-				}
-			case line == nil:
-				s.Message = lang.T("这条线已经取消了")
-			default:
-				line.Sent, line.SentWhich, line.SentSL, line.SentTP = true, which, sl, tp
-				s.Message = lang.F("已把 #%d 的%s线交给服务器：%s", ticket, mt5ReduceStopName(which),
-					mt5PriceText(serverPrice, sp.Digits))
-			}
-			mt5.mu.Unlock()
-			a.mt5ReduceLinesSave()
-		})
-		a.mt5RefreshPanel()
-	})
 }
 
 // mt5ReduceLineByKey is the line a key names, nil where it is gone.
@@ -496,10 +311,8 @@ func mt5ReduceLineByKey(r *mt5ReduceState, key string) *mt5ReduceLine {
 	return nil
 }
 
-// mt5ReduceLineCancel takes a line off the chart and stops watching it. A
-// full-close line that handed the server a stop puts back what the server
-// held before it — and says so plainly when that cannot be done, since a stop
-// left behind is a stop nobody drew.
+// mt5ReduceLineCancel takes a line off the chart and stops watching it.
+// Nothing on the server belongs to a line: both kinds are watched here only.
 func (a *application) mt5ReduceLineCancel(key string) {
 	s := a.mt5View()
 	r := &s.Reduce
@@ -520,81 +333,7 @@ func (a *application) mt5ReduceLineCancel(key string) {
 	}
 	a.mt5ReduceTouch()
 	a.mt5ReduceLinesSave()
-	if !line.Sent {
-		s.Message = lang.F("已取消 #%d 的%s线", line.Ticket, mt5ReduceLineName(line))
-		return
-	}
-	p, held := a.mt5ReducePosition(line.Ticket)
-	if !held {
-		return // the position is gone, and so is whatever the server held for it
-	}
-	a.mt5ReduceRestoreStops(line, p)
-}
-
-// mt5ReducePutBack keeps a line that could not be taken down. The position
-// still carries the stop the line sent, and the prices it held before are only
-// written on the line: dropped on a failed restore, the server is left with a
-// stop that nothing in the app knows how to take back.
-func (a *application) mt5ReducePutBack(line mt5ReduceLine, why string) {
-	r := &a.mt5View().Reduce
-	if mt5ReduceLineByKey(r, line.Key) != nil {
-		return
-	}
-	line.Dead, line.Fired, line.FailedAt = why, true, time.Now().UnixMilli()
-	r.Lines = append(r.Lines, line)
-	a.mt5ReduceLinesSave()
-}
-
-// mt5ReduceRestoreStops puts the server back as it was before a full-close
-// line took it over.
-func (a *application) mt5ReduceRestoreStops(line mt5ReduceLine, p mt5trade.Position) {
-	s := a.mt5View()
-	if blocked := a.mt5WriteBlocked(); blocked != "" {
-		a.mt5ReducePutBack(line, blocked)
-		s.Message = lang.F("#%d 的%s线没能取消（%s），服务器上的止损止盈还在", line.Ticket,
-			mt5ReduceLineName(line), blocked)
-		return
-	}
-	target := p
-	s.Writing = true
-	s.Message = lang.F("正在撤掉 #%d 的%s线…", p.Ticket, mt5ReduceLineName(line))
-	client := a.mt5ReduceClientOf(line)
-	a.spawn(func() {
-		defer func() {
-			if rec := recover(); rec != nil {
-				logCrash("mt5 reduce line", rec)
-				a.post(func() {
-					mt5.mu.Lock()
-					s.Writing = false
-					s.Message = lang.T("设置止损止盈时出错，详见 crash.log")
-					mt5.mu.Unlock()
-					a.mt5ReducePutBack(line, lang.T("撤掉止损止盈时出错，详见 crash.log"))
-				})
-			}
-		}()
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		defer client.Disconnect()
-		_, err := client.SetStops(ctx, target, line.PrevSL, line.PrevTP)
-		a.post(func() {
-			mt5.mu.Lock()
-			defer mt5.mu.Unlock()
-			s.Writing = false
-			if err != nil {
-				s.Message = lang.F("线已取消，但 #%d 在服务器上的止损止盈没有撤掉（%s），仍然生效",
-					target.Ticket, mt5ErrorText(err))
-				return
-			}
-			s.Message = lang.F("已取消 #%d 的%s线，服务器上的止损止盈已恢复原值", target.Ticket,
-				mt5ReduceLineName(line))
-		})
-		if err != nil {
-			// After the message, and outside that lock: putting the line back
-			// reads the panel again.
-			a.post(func() { a.mt5ReducePutBack(line, mt5ErrorText(err)) })
-		}
-		a.mt5RefreshPanel()
-	})
+	s.Message = lang.F("已取消 #%d 的%s线", line.Ticket, mt5ReduceLineName(line))
 }
 
 // mt5ReduceLinesClear cancels every line at once.
@@ -638,16 +377,88 @@ func mt5ReduceLineName(l mt5ReduceLine) string {
 	return lang.T("减仓")
 }
 
-// mt5ReduceLineSize is what a line would close, as text: the whole position,
-// a share of it, or so many lots.
+// mt5ReduceLineSize is what a line would close, as text: a share of the
+// position, or so many lots. A full close says nothing — its own name already
+// says all of it, and "全平 全部" was the same word twice.
 func mt5ReduceLineSize(l mt5ReduceLine) string {
 	switch {
 	case l.IsStop && !l.Remainder:
-		return lang.T("全部")
+		return ""
 	case l.IsPercent:
 		return mt5Num2(l.Volume) + "%"
 	}
 	return mt5Num(l.Volume) + lang.T("手")
+}
+
+// mt5ReduceLinePnL is what a line's price is worth to the position it closes:
+// the whole position valued there and the part this line takes off there. The
+// part is the whole's share of a reduce, not a second estimate.
+type mt5ReduceLinePnL struct {
+	OK    bool
+	Whole float64 // the whole position closed at the line's price
+	Part  float64 // the lots this line closes, booked at that price
+	Vol   float64 // the lots this line closes
+	Full  bool    // the line closes the whole position
+}
+
+// mt5ReduceLinePnLOf works out those figures at price. The price move is the
+// market's own tick worth — the same estimate a stop's tag shows — and the
+// position's swap and commission are added, shared by size, so that the
+// figures are what closing there would book rather than only the chart's
+// move. False where the terminal has not said what a tick is worth: a number
+// worked out from a figure nobody gave is worse than no number at all.
+func mt5ReduceLinePnLOf(sp mt5trade.Spec, p mt5trade.Position, l mt5ReduceLine, price float64) mt5ReduceLinePnL {
+	whole, ok := mt5ProfitAt(sp, p, price)
+	if !ok || p.Volume <= 0 {
+		return mt5ReduceLinePnL{}
+	}
+	vol, full := p.Volume, true
+	if !l.IsStop || l.Remainder {
+		v, f, err := mt5ReduceVolume(sp, p.Volume, l.Volume, l.IsPercent)
+		if err != nil {
+			return mt5ReduceLinePnL{}
+		}
+		vol, full = v, f
+	}
+	share := vol / p.Volume
+	fees := p.Swap + p.Commission
+	part := whole*share + fees*share
+	return mt5ReduceLinePnL{
+		OK: true, Vol: vol, Full: full,
+		Whole: whole + fees,
+		Part:  part,
+	}
+}
+
+// mt5ReducePnLSpans is the money a line's tag adds: the whole position at the
+// line's price, and what the lots this line closes are worth there. A full
+// close books the whole of it, so its figure stands alone — the line is
+// already named 全平, and repeating "全部" beside it said the same thing twice.
+func mt5ReducePnLSpans(pnl mt5ReduceLinePnL, currency string, k palette) []ui.Span {
+	if !pnl.OK {
+		return nil
+	}
+	money := func(format string, v float64) ui.Span {
+		return ui.Span{Text: lang.F(format, mt5SignedMoney(v, currency)),
+			Size: 10.5, Weight: 500, Color: k.move(v), Features: "tnum"}
+	}
+	if pnl.Full {
+		return []ui.Span{{
+			Text:   mt5SignedMoney(pnl.Whole, currency),
+			Size:   10.5,
+			Weight: 500,
+			Color:  k.move(pnl.Whole), Features: "tnum",
+		}}
+	}
+	return []ui.Span{
+		money("全部 %s", pnl.Whole),
+		{
+			Text:   lang.F("减仓（%s 手） %s", mt5Num(pnl.Vol), mt5SignedMoney(pnl.Part, currency)),
+			Size:   10.5,
+			Weight: 500,
+			Color:  k.move(pnl.Part), Features: "tnum",
+		},
+	}
 }
 
 // mt5ReduceReached says whether a line fires on this bid, and arms a line
@@ -768,15 +579,6 @@ func (a *application) mt5ReduceApplyReads(reads []mt5LineRead) {
 		if !open {
 			changed = true // the position is gone: the line has nothing to close
 			continue
-		}
-		if l.Sent {
-			// A stop changed on the server was not drawn here: the line
-			// stops claiming it and goes on watching locally.
-			if math.Abs(p.SL-l.SentSL) > rd.Spec.Point*0.5 || math.Abs(p.TP-l.SentTP) > rd.Spec.Point*0.5 {
-				l.Sent = false
-				changed = true
-				s.Message = lang.F("#%d 的止损止盈在服务器上被改动了：这条线改为只在本地监控", l.Ticket)
-			}
 		}
 		if !l.Fired && l.Dead == "" && !s.Writing && mt5ReduceRetryOver(l) {
 			// A line that waits for a close is read on its own bar size: the
@@ -1166,19 +968,15 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 		used = append(used, y)
 		return y
 	}
-	tag := func(key string, y float32, col ui.Color, tip string, texts ...string) {
+	tag := func(key string, y float32, col ui.Color, tip string, spans ...ui.Span) {
 		ui.Row(c.Key(key)).Absolute().Right(axisW+8).Top(place(y)).Gap(6).AlignItems(ui.Center).
 			Padding(3, 6).Radius(4).Background(k.field).Border(1, col.Alpha(0.7)).
 			IgnoreInput(true).Label(tip).Children(func() {
-			for i, text := range texts {
-				if text == "" {
+			for _, sp := range spans {
+				if sp.Text == "" {
 					continue
 				}
-				ink := t.Text
-				if i > 0 {
-					ink = col
-				}
-				fixedText(c, ui.Span{Text: text, Size: 11, Weight: 400, Color: ink, Features: "tnum"})
+				fixedText(c, sp)
 			}
 		})
 	}
@@ -1222,7 +1020,7 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 				}
 				no := ui.ButtonBase(c.Key(key+"-cancel")).Height(20).PaddingX(6).Shrink(0).Center().Radius(4).
 					Cursor(ui.CursorPointer).Label(lang.T("取消这条线")).Border(1, k.line).
-					Tooltip(lang.T("取消这条线：不再监控；全平线还会把服务器上的止损止盈恢复原值"))
+					Tooltip(lang.T("取消这条线：不再监控"))
 				if no.Hovered() {
 					no.Background(k.hover)
 				}
@@ -1260,7 +1058,24 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 		if carried {
 			hint = lang.T("再点一下放下")
 		}
-		tag(l.Key, l.Y, col, tip, text, extra)
+		spans := []ui.Span{
+			{Text: text, Size: 11, Weight: 400, Color: t.Text, Features: "tnum"},
+			{Text: extra, Size: 11, Weight: 400, Color: col, Features: "tnum"},
+		}
+		// What the line is worth to the position if the price gets there: the
+		// figure changes with every tick of the pointer while the line is
+		// carried, and stands still with the line once it is put down. A dead
+		// line closes nothing, so it claims no money either.
+		if l.Dead == "" {
+			if p, held := a.mt5ReducePosition(l.Ticket); held {
+				pnl := mt5ReduceLinePnLOf(a.mt5ReduceSpecOf(l.Symbol), p, l, price)
+				if money := mt5ReducePnLSpans(pnl, s.Account.Currency, k); len(money) > 0 {
+					spans = append(spans, money...)
+					tip += "；" + lang.T("盈亏按这条线的价格估算：全部是整笔，减仓是这条线平掉的手数；含隔夜利息和手续费，按手数摊分")
+				}
+			}
+		}
+		tag(l.Key, l.Y, col, tip, spans...)
 		row(l.Key, l.Y+24, col, l, carried, hint)
 	}
 	if c := r.Carry; c != nil && c.Key == "" && c.Symbol == code {
@@ -1277,10 +1092,23 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 			size = mt5Num(c.Volume) + lang.T("手")
 		}
 		if c.IsStop {
-			size = lang.T("全部")
+			size = "" // 全平 already says the size: all of it
 		}
-		tag("mt5-reduce-carry", r.CarryY, col, lang.T("点一下图表，把这条线放下"),
-			lang.F("%s #%d %s", name, c.Ticket, mt5PriceText(c.Price, s.Spec.Digits)), size)
+		tip := lang.T("点一下图表，把这条线放下")
+		spans := []ui.Span{
+			{Text: lang.F("%s #%d %s", name, c.Ticket, mt5PriceText(c.Price, s.Spec.Digits)),
+				Size: 11, Weight: 400, Color: t.Text, Features: "tnum"},
+			{Text: size, Size: 11, Weight: 400, Color: col, Features: "tnum"},
+		}
+		if p, held := a.mt5ReducePosition(c.Ticket); held {
+			l := mt5ReduceLine{Volume: c.Volume, IsPercent: c.IsPercent, IsStop: c.IsStop}
+			pnl := mt5ReduceLinePnLOf(a.mt5ReduceSpecOf(c.Symbol), p, l, c.Price)
+			if money := mt5ReducePnLSpans(pnl, s.Account.Currency, k); len(money) > 0 {
+				spans = append(spans, money...)
+				tip += "；" + lang.T("盈亏按这条线的价格估算：全部是整笔，减仓是这条线平掉的手数；含隔夜利息和手续费，按手数摊分")
+			}
+		}
+		tag("mt5-reduce-carry", r.CarryY, col, tip, spans...)
 		row("mt5-reduce-carry", r.CarryY+24, col, mt5ReduceLine{Key: "mt5-reduce-carry"}, true,
 			lang.T("再点一下放下"))
 	}

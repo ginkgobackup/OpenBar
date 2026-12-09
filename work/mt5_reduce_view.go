@@ -439,7 +439,7 @@ func (a *application) mt5ReduceLineButtons(c *ui.Context, t *ui.Theme, k palette
 			a.afterBuild(func() { a.mt5ReduceLineStart(ticket, false) })
 		})
 	a.mt5ReduceButton(c, t, k, fmt.Sprintf("mt5-reduce-stop-%d", p.Ticket), lang.T("全平"),
-		lang.T("在图上画一条全平线：价格到线时平掉整笔，并把这个价格交给服务器当止损/止盈；点一下画线，再点一下图表落定"),
+		lang.T("在图上画一条全平线：价格到线时平掉整笔；只在软件内监控，不发送止损止盈；点一下画线，再点一下图表落定"),
 		k.accent, k.accent, 22, !drawing, drawing, func() {
 			ticket := p.Ticket
 			a.afterBuild(func() { a.mt5ReduceLineStart(ticket, true) })
@@ -521,8 +521,12 @@ func (a *application) mt5ReduceChips(c *ui.Context, t *ui.Theme, k palette, tick
 			if line.IsStop {
 				col = k.accent
 			}
-			text := lang.F("%s %s @ %s", mt5ReduceLineName(line), mt5ReduceLineSize(line),
-				mt5PriceText(line.Price, s.Spec.Digits))
+			size := mt5ReduceLineSize(line)
+			text := lang.F("%s @ %s", mt5ReduceLineName(line), mt5PriceText(line.Price, s.Spec.Digits))
+			if size != "" {
+				text = lang.F("%s %s @ %s", mt5ReduceLineName(line), size,
+					mt5PriceText(line.Price, s.Spec.Digits))
+			}
 			if line.Dead != "" {
 				text += lang.T("（不会触发）")
 			} else if line.Armed {
@@ -551,7 +555,7 @@ func (a *application) mt5ReduceChips(c *ui.Context, t *ui.Theme, k palette, tick
 			}
 			no := ui.ButtonBase(c.Key(line.Key+"-cancel")).Height(20).PaddingX(5).Shrink(0).Center().Radius(4).
 				Cursor(ui.CursorPointer).Label(lang.T("取消这条线")).Border(1, k.line).
-				Tooltip(lang.T("取消这条线：不再监控；全平线还会把服务器上的止损止盈恢复原值"))
+				Tooltip(lang.T("取消这条线：不再监控"))
 			if no.Hovered() {
 				no.Background(k.hover)
 			}
@@ -604,7 +608,7 @@ func (a *application) mt5ReduceFooter(c *ui.Context, t *ui.Theme, k palette, pos
 				})
 			})
 		a.mt5ReduceButton(c, t, k, "mt5-reduce-clear", lang.T("清空线"),
-			lang.T("取消全部减仓线和全平线；全平线交给服务器的止损止盈会恢复原值"),
+			lang.T("取消全部减仓线和全平线"),
 			k.line, t.Text, 22, len(r.Lines) > 0, false, func() {
 				a.afterBuild(a.mt5ReduceLinesClear)
 			})

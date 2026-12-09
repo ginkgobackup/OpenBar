@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -179,23 +180,17 @@ func TestMT5ReduceLineWaitsForAClose(t *testing.T) {
 	}
 }
 
-// A full-close line stands for the protective price its side asks for, and a
-// short's carries the spread, since the server closes a short at the ask.
-func TestMT5ReduceStopSideAndSpread(t *testing.T) {
+// A short's price on the server is a spread above the chart's bid, since the
+// server closes a short at the ask; a long's is the price the chart draws.
+func TestMT5ReduceServerPriceCarriesAShortsSpread(t *testing.T) {
 	sp := mt5trade.Spec{Digits: 2, Point: 0.01, Bid: 2000.00, Ask: 2000.30}
 	long := mt5trade.Position{Side: mt5trade.Buy}
 	short := mt5trade.Position{Side: mt5trade.Sell}
-	if mt5ReduceStopWhich(long, true) != mt5LineSideTP || mt5ReduceStopWhich(long, false) != mt5LineSideSL {
-		t.Fatal("a long's line over the price is not its target, or under it not its stop")
-	}
-	if mt5ReduceStopWhich(short, true) != mt5LineSideSL || mt5ReduceStopWhich(short, false) != mt5LineSideTP {
-		t.Fatal("a short's line over the price is not its stop, or under it not its target")
-	}
 	if got := mt5ServerPrice(sp, long, 2010); got != 2010 {
-		t.Fatalf("a long's line was sent as %v, want the price the chart draws", got)
+		t.Fatalf("a long's price is sent as %v, want the price the chart draws", got)
 	}
 	if got := mt5ServerPrice(sp, short, 2010); got != 2010.30 {
-		t.Fatalf("a short's line was sent as %v, want it a spread up, 2010.30", got)
+		t.Fatalf("a short's price is sent as %v, want it a spread up, 2010.30", got)
 	}
 }
 
@@ -220,10 +215,11 @@ func TestMT5ReduceLineCancelTakesItOff(t *testing.T) {
 	}
 }
 
-// A full-close line that handed the server a stop puts back what the server
-// held before it when it is cancelled — and says so plainly when it cannot,
-// since a stop left behind is a stop nobody drew.
-func TestMT5ReduceStopLineCancelPutsTheServerBack(t *testing.T) {
+// A full-close line is watched here and nowhere else: putting it down sends
+// nothing, so 收盘后平 can hold the close until a bar confirms, and cancelling
+// it sends nothing either. A stop on the server would fire on the first tick
+// through the line and make the wait meaningless.
+func TestMT5ReduceStopLineStaysLocal(t *testing.T) {
 	a, tt, p := mt5TestLines(t)
 	s := a.mt5View()
 	p.SL, p.TP = 1990, 2010
@@ -235,21 +231,119 @@ func TestMT5ReduceStopLineCancelPutsTheServerBack(t *testing.T) {
 	if len(s.Reduce.Lines) != 1 || !s.Reduce.Lines[0].IsStop {
 		t.Fatalf("the full-close line was not put down: %+v", s.Reduce.Lines)
 	}
-	l := s.Reduce.Lines[0]
-	if l.PrevSL != 1990 || l.PrevTP != 2010 {
-		t.Fatalf("the line remembers %v/%v as what the server held, want 1990/2010", l.PrevSL, l.PrevTP)
+	if s.Writing {
+		t.Fatal("putting a full-close line down wrote to the server")
 	}
-	// The send is out, so nothing may be sent again while it is; the line is
-	// still there to be cancelled, and cancelling it says the server still
-	// holds its stops.
-	s.Writing = true
+	shot(t, tt, "mt5-reduce-full-local")
+	l := s.Reduce.Lines[0]
 	a.mt5ReduceLineCancel(l.Key)
+	if s.Writing {
+		t.Fatal("cancelling a full-close line wrote to the server")
+	}
 	if len(s.Reduce.Lines) != 0 {
 		t.Fatal("the line was not taken off the chart")
 	}
 	if s.Message == "" {
-		t.Fatal("cancelling a line whose server stops could not be put back said nothing")
+		t.Fatal("cancelling said nothing")
 	}
+}
+
+// A line's tag says what its price is worth to the position: the whole
+// position at that price and what the cut books there. The cut is the whole's
+// share, not a second guess.
+func TestMT5ReduceLinePnLSplitsThePosition(t *testing.T) {
+	sp := mt5trade.Spec{Point: 0.01, TickSize: 0.01, TickValue: 1, VolumeStep: 0.01, MinVolume: 0.01}
+	p := mt5trade.Position{
+		Side: mt5trade.Buy, Volume: 1, PriceOpen: 2000, PriceNow: 2000,
+		Swap: -2, Commission: -1,
+	}
+	half := mt5ReduceLine{Volume: 50, IsPercent: true}
+	pnl := mt5ReduceLinePnLOf(sp, p, half, 2010)
+	if !pnl.OK || pnl.Full {
+		t.Fatalf("half the position at 2010 is %+v", pnl)
+	}
+	if math.Abs(pnl.Whole-997) > 1e-9 {
+		t.Fatalf("the whole position at 2010 is %v, want 1000 less 3 of swap and commission", pnl.Whole)
+	}
+	left := pnl.Whole - pnl.Part
+	if math.Abs(pnl.Part-498.5) > 1e-9 || math.Abs(left-498.5) > 1e-9 {
+		t.Fatalf("the cut books %v and leaves %v, want 498.5 each", pnl.Part, left)
+	}
+	if math.Abs(pnl.Vol-0.5) > 1e-9 {
+		t.Fatalf("the line closes %v lots, want 0.5", pnl.Vol)
+	}
+	// A full close books the whole of it and leaves nothing riding.
+	full := mt5ReduceLinePnLOf(sp, p, mt5ReduceLine{IsStop: true}, 1990)
+	if !full.Full || math.Abs(full.Whole-(-1003)) > 1e-9 || full.Part != full.Whole {
+		t.Fatalf("a full close at 1990 is %+v", full)
+	}
+	// A short gains where the price falls.
+	short := p
+	short.Side = mt5trade.Sell
+	if got := mt5ReduceLinePnLOf(sp, short, half, 1990); math.Abs(got.Whole-got.Part-498.5) > 1e-9 {
+		t.Fatalf("a short at 1990 leaves %v, want 498.5", got.Whole-got.Part)
+	}
+	// A market that has not said what a tick is worth says no money at all.
+	if got := mt5ReduceLinePnLOf(mt5trade.Spec{}, p, half, 2010); got.OK {
+		t.Fatalf("a market with no tick worth claims %+v", got)
+	}
+}
+
+// A full-close line's money stands alone: the line is already named 全平, so
+// "全部" beside it said all of it twice.
+func TestMT5ReduceFullClosePnLIsUnlabelled(t *testing.T) {
+	full := mt5ReducePnLSpans(mt5ReduceLinePnL{OK: true, Full: true, Whole: 123.45, Part: 123.45}, "USD", palette{})
+	if len(full) != 1 || full[0].Text != "+123.45 USD" {
+		t.Fatalf("a full close's money is %v, want one unlabelled figure", full)
+	}
+	part := mt5ReducePnLSpans(mt5ReduceLinePnL{OK: true, Whole: 200, Part: 100, Vol: 0.22}, "USD", palette{})
+	if len(part) != 2 || part[0].Text != "全部 +200.00 USD" || part[1].Text != "减仓（0.22 手） +100.00 USD" {
+		t.Fatalf("a cut's money is %v", part)
+	}
+}
+
+// The line in the pointer's hand says what it is worth while it moves, and the
+// line it becomes keeps saying it once it is put down: the figures follow the
+// price the pointer is at, and do not go away with the pointer.
+func TestMT5ReduceLineTagShowsTheMoney(t *testing.T) {
+	a, tt, p := mt5TestLines(t)
+	marker := func(format string) string { return strings.Split(lang.T(format), "%s")[0] }
+	said := func(format string) string {
+		for _, text := range tt.Texts() {
+			if strings.HasPrefix(text, marker(format)) {
+				return text
+			}
+		}
+		return ""
+	}
+	a.mt5ReduceLineStart(p.Ticket, false)
+	tt.Frame()
+	tt.Frame()
+	before := said("全部 %s")
+	if before == "" {
+		t.Fatalf("the line in hand says no total P/L: %v", tt.Texts())
+	}
+	reduce := said("减仓（%s 手） %s")
+	if reduce == "" {
+		t.Fatalf("the line in hand does not say what the cut is worth: %v", tt.Texts())
+	}
+	if !strings.Contains(reduce, "0.22") {
+		t.Fatalf("the cut's money does not name the lots it closes: %q", reduce)
+	}
+	shot(t, tt, "mt5-reduce-pnl-carry")
+	tt.Move(100, 280)
+	tt.Frame()
+	if got := said("全部 %s"); got == before {
+		t.Fatalf("the total did not follow the pointer: %q at both prices", got)
+	}
+	tt.Press(100, 280)
+	tt.Release(100, 280)
+	tt.Frame()
+	tt.Frame()
+	if said("全部 %s") == "" || said("减仓（%s 手） %s") == "" {
+		t.Fatalf("the line put down says no money: %v", tt.Texts())
+	}
+	shot(t, tt, "mt5-reduce-pnl-line")
 }
 
 // The watch drops the lines whose position is gone: a line has nothing to
@@ -265,27 +359,6 @@ func TestMT5ReduceTickDropsLinesWhosePositionIsGone(t *testing.T) {
 	a.mt5ReduceTick()
 	if len(s.Reduce.Lines) != 1 || s.Reduce.Lines[0].Key != "a" {
 		t.Fatalf("the lines are %+v, want only the one whose position is open", s.Reduce.Lines)
-	}
-}
-
-// A stop changed on the server was not drawn here: the line stops claiming it
-// and goes on watching locally.
-func TestMT5ReduceTickUnlinksAStopChangedOnTheServer(t *testing.T) {
-	a, _, p := mt5TestLines(t)
-	s := a.mt5View()
-	p.SL, p.TP = 1990, 2010
-	s.Positions = []mt5trade.Position{p}
-	s.Reduce.Lines = []mt5ReduceLine{{
-		Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Price: 2000, Above: false,
-		IsStop: true, Sent: true, SentWhich: mt5LineSideSL, SentSL: 1995, SentTP: 2010,
-	}}
-	s.Writing = true
-	a.mt5ReduceTick()
-	if s.Reduce.Lines[0].Sent {
-		t.Fatal("the line still claims a stop the server no longer holds")
-	}
-	if s.Message == "" {
-		t.Fatal("the change on the server was not said")
 	}
 }
 

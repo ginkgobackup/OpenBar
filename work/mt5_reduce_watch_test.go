@@ -262,26 +262,6 @@ func TestMT5LinesFileIsWholeOrNothing(t *testing.T) {
 	}
 }
 
-// A line whose stops could not be put back is kept: the server still holds
-// the stop it sent, and the prices it held before are written only on the
-// line. Dropped anyway, nothing would be left that knows how to take it off.
-func TestMT5CancelKeepsALineWhoseStopsCannotBePutBack(t *testing.T) {
-	a, p := mt5TestWatch(t)
-	s := a.mt5View()
-	s.Account.Demo = false // the panel refuses to write to a live account
-	s.Reduce.Lines = []mt5ReduceLine{{
-		Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: s.Terminal, Login: s.Login,
-		IsStop: true, Sent: true, Fired: true, PrevSL: 1, PrevTP: 2,
-	}}
-	a.mt5ReduceLineCancel("a")
-	if mt5ReduceLineByKey(&s.Reduce, "a") == nil {
-		t.Fatal("the line was dropped while the server still holds the stop it sent")
-	}
-	if s.Message == "" {
-		t.Fatal("the panel did not say why the line stayed")
-	}
-}
-
 // Two demo terminals can hold the same symbol, and a ticket number is only
 // unique inside one of them: judged by the market alone, a line was answered
 // for by whichever terminal was read last, and a ticket that matched by
