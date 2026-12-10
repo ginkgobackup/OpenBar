@@ -979,3 +979,59 @@ func TestMT5AStopOffTheChartIsNotDrawnOrTaken(t *testing.T) {
 	}
 	tt.Release(x, y)
 }
+
+// The line drawn from a pill follows the pointer with no button held, and a
+// press is what puts it down. The press has to work where its own tag stands:
+// the tag is drawn on the line under the pointer, so the click a trader makes
+// to place it lands on the number, and a tag that swallowed it would leave the
+// line following a pointer that has already pressed twice.
+func TestMT5PlacedLineStandsWhereItsTagIsPressed(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	bare := p
+	bare.SL, bare.TP = 0, 0
+	s.Positions = []mt5trade.Position{bare}
+	tt.Frame()
+	tt.Frame()
+	mark, ok := tt.Find(mt5Protection(bare))
+	if !ok {
+		t.Fatalf("the pill offers no rail to draw a line with: %v", tt.Texts())
+	}
+	tt.Press(mark.X+mark.W/2, mark.Y+mark.H/2)
+	tt.Release(mark.X+mark.W/2, mark.Y+mark.H/2)
+	if s.StopCarry == nil || !s.StopCarry.Fresh {
+		t.Fatalf("a press on the mark drew %+v", s.StopCarry)
+	}
+	m := a.mapper()
+	tt.Move(m.w*0.5+a.bounds.X, a.bounds.Y+m.y(bare.PriceOpen)+40)
+	tt.Frame()
+	tt.Frame()
+	if s.StopCarry == nil || s.StopCarry.Which != mt5StopSL {
+		t.Fatalf("the line being drawn is %+v, want a stop under the price", s.StopCarry)
+	}
+	tag, ok := tt.Find(lang.F("%s %s", mt5StopName(mt5StopSL), mt5PriceText(s.StopCarry.Price, s.Spec.Digits)))
+	if !ok {
+		t.Fatalf("the line being drawn has no tag: %v", tt.Texts())
+	}
+	// The pointer on the tag is the chart's own, not a hand: the tag comes to
+	// the pointer rather than the pointer to the tag, so there is no spot on
+	// the chart a press could land on that the tag is not on.
+	tt.Move(tag.X+tag.W/3, tag.Y+tag.H/2)
+	tt.Frame()
+	if got := tt.Cursor(); got != ui.CursorCrosshair {
+		t.Fatalf("the pointer on the tag being placed is %v, want the chart's own", got)
+	}
+	tag, ok = tt.Find(lang.F("%s %s", mt5StopName(mt5StopSL), mt5PriceText(s.StopCarry.Price, s.Spec.Digits)))
+	if !ok {
+		t.Fatalf("the line being drawn has no tag: %v", tt.Texts())
+	}
+	// On the number itself, clear of the tag's end.
+	tt.Press(tag.X+tag.W/3, tag.Y+tag.H/2)
+	tt.Release(tag.X+tag.W/3, tag.Y+tag.H/2)
+	if s.StopCarry != nil {
+		t.Fatalf("a press on the tag left the line in hand: %+v", s.StopCarry)
+	}
+	if !s.Writing && s.Message == "" {
+		t.Fatal("the press on the tag asked nothing of the server")
+	}
+}

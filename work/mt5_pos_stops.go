@@ -495,7 +495,6 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 			col = k.up
 		}
 		name := mt5StopName(gv.Which)
-		tip := lang.F("把%s放在这里，点一下图表放下", name)
 		// The line says what it would be worth rather than how to put it
 		// down: the press that drew it is the press that ends it, and the one
 		// thing still being decided is where — which is a price, and what
@@ -503,31 +502,35 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		// server would not take is worth no money at all.
 		hint, ink := "", col
 		if why := a.mt5StopRefusal(gv.Pos, gv.Which, gv.Price); why != "" {
-			hint, ink, tip = lang.T("这里不能放"), k.down, why
+			hint, ink = lang.T("这里不能放"), k.down
 		}
 		// The tag sits on its line and is not stepped aside from anything:
 		// a tag that moved away from the pointer would name a price the
 		// pointer is not on.
-		row := ui.Row(c.Key(gv.Key)).Absolute().Right(axisW+8).Top(gv.Y).Height(19).
+		//
+		// It takes no pointer of its own, and for this tag that is not a
+		// matter of taste: the tag follows the pointer, so the press that
+		// puts the line down is a press on its own number, and a row that
+		// took the press would leave the line in hand wherever the trader
+		// pressed — the tag being over the pointer is the one patch of
+		// market the line can never be stood down from. So it passes the
+		// pointer to the chart and the chart's own press stands the line.
+		// Escape is the way out, as it is for every line in hand.
+		row := ui.Row(c.Key(gv.Key)).Absolute().Right(axisW+8).Top(gv.Y).Height(mt5StopTagH).
 			Padding(0, 6).Gap(5).AlignItems(ui.Center).Radius(4).Background(k.field).
-			Border(1, col.Alpha(0.6)).Cursor(ui.CursorPointer).Tooltip(tip).
+			Border(1, col.Alpha(0.6)).PassThrough().
 			Label(lang.F("%s %s", name, mt5PriceText(gv.Price, s.Spec.Digits)))
 		row.Children(func() {
-			fixedText(c, span(name, 10.5, col, 650))
-			fixedText(c, span(mt5PriceText(gv.Price, s.Spec.Digits), 11, t.Text, 400))
+			fixedText(c, span(name, 10.5, col, 650)).PassThrough()
+			fixedText(c, span(mt5PriceText(gv.Price, s.Spec.Digits), 11, t.Text, 400)).PassThrough()
 			// The risk or the reward of the line as it stands: a stop is
 			// placed at a price because of what it costs, and that is worth
 			// reading before the press that commits it.
 			if est, ok := mt5ProfitAt(s.Spec, gv.Pos, gv.Price); ok {
-				fixedText(c, span(mt5SignedMoney(est, s.Account.Currency), 10.5, k.move(est), 500)).
-					Tooltip(lang.T("按开仓价与每点价值估算，不含隔夜利息和手续费"))
+				fixedText(c, span(mt5SignedMoney(est, s.Account.Currency), 10.5, k.move(est), 500)).PassThrough()
 			}
-			fixedText(c, span(hint, 10.5, ink, 600))
-			// The mouse's way out of a line that has no place of its own
-			// yet: it sends nothing, and the position keeps what it has.
-			if b := mt5PillButton(c, k, gv.Key+"-off", lang.T("放弃这条线，什么都不发"),
-				clearIcon, k.down, false, false); b.Clicked() {
-				a.afterBuild(a.mt5StopDrop)
+			if hint != "" {
+				fixedText(c, span(hint, 10.5, ink, 600)).PassThrough()
 			}
 		})
 	}

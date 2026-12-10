@@ -272,15 +272,11 @@ func init() {
 		// A position's own stops: the line is the handle, the pointer drags
 		// it, and letting go of the button is what sends it. A stop the
 		// position does not carry is drawn from the pill's mark, and a press
-		// is what puts that one down.
+		// on the chart is what puts that one down — its tag follows the
+		// pointer, so the tag takes no pointer of its own.
 		"松开落定，Esc 放弃":           "Release to stand it, Escape to abandon the move",
 		"画一条线：落在开仓价上方是%s，下方是%s": "Draws a line: over the entry price it becomes %s, under it %s",
-		"把%s放在这里，点一下图表放下":       "Puts the %s here; click the chart to put it down",
-		"放弃这条线，什么都不发":           "Abandon this line, sending nothing",
 		"已给 #%d 设上%s %s":        "Set #%d's %s at %s",
-		// The money a stop is worth if it is the price that closes the
-		// position: the price move alone, said in the tip of the figure.
-		"按开仓价与每点价值估算，不含隔夜利息和手续费": "Estimated from the entry price and what a point is worth; swap and commission not included",
 		// The rail at the end of a pill: which of the two protective prices
 		// the position has, said in words for whoever cannot read its colour.
 		"未设止损和止盈":  "No stop-loss and no take-profit",
