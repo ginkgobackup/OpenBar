@@ -50,7 +50,7 @@ func mt5TestOpenIn(t *testing.T, w, h int) (*application, *ui.Tester) {
 		// hundred dollars to a lot, and a stop's price is worth money.
 		TickSize: 0.01, TickValue: 1,
 	}
-	s.Kind, s.Side, s.Volume, s.Confirm = mt5trade.Market, mt5trade.Buy, "0.01", true
+	s.Side, s.Volume, s.Confirm = mt5trade.Buy, "0.01", true
 	// This machine's terminals are not a fixture: a test that reads them
 	// passes or fails with whatever the user happens to have open, and a
 	// panel that binds one would pin the chart to their account. The panel is
@@ -94,22 +94,42 @@ func TestMT5BarActsOnNoPosition(t *testing.T) {
 	}
 }
 
-// The kind menu asks only what a price box can answer: a stop entry has to
-// stand beyond the quote, and a box neither says so nor stops the side being
-// typed backwards. A breakout is drawn on the chart instead, where the entry's
-// own position decides the kind.
-func TestMT5KindMenuOffersNoStopOrder(t *testing.T) {
+// The bar opens at the quote and nowhere else. No box asks for a kind or a
+// price: an order that waits is drawn on the chart, where its entry is the
+// price and the side of the quote it stands on is the kind — and a dropdown
+// asking for both said less than the entry does, while on a chart of eight its
+// price box squeezed the lots to nothing.
+func TestMT5BarSendsAtTheQuoteOnly(t *testing.T) {
 	a, tt := mt5TestOpen(t)
-	a.mt5View().Kinds = true
 	tt.Frame()
 	tt.Frame()
-	if _, ok := tt.Find(lang.T("止损单")); ok {
-		t.Fatalf("the kind menu still offers a stop order: %v", tt.Texts())
+	for _, gone := range []string{lang.T("订单类型"), lang.T("MT5 委托价格")} {
+		if tt.HasText(gone) {
+			t.Fatalf("the bar still asks for %q: %v", gone, tt.Texts())
+		}
 	}
-	if _, ok := tt.Find(lang.T("限价")); !ok {
-		t.Fatalf("no limit order in the menu: %v", tt.Texts())
+	// And what it sends is a market order: the quote's price, nothing typed.
+	if err := tt.Click(lang.T("MT5 买入")); err != nil {
+		t.Fatal(err)
 	}
-	shot(t, tt, "mt5-kind-menu")
+	tt.Frame()
+	tt.Frame()
+	s := a.mt5View()
+	if s.Pending == nil {
+		t.Fatalf("the buy did not reach the confirmation: %v", s.Message)
+	}
+	if p := s.Pending.Request; p.Kind != mt5trade.Market || p.Price != 0 {
+		t.Fatalf("the bar sent a %s order at %v, want a market one at the quote", p.Kind, p.Price)
+	}
+	// The confirmation says what will be filled and at what price, not what
+	// kind of order it is: the kind is the bar's alone, and it is always the
+	// same one.
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(lang.F("市价（约 %s）", mt5PriceText(a.mt5View().Spec.Ask, a.mt5View().Spec.Digits))) {
+		t.Fatalf("the confirmation does not say where the order fills: %v", tt.Texts())
+	}
+	s.Pending = nil
 }
 
 // The account panel is the account and its settings: positions are not
@@ -397,7 +417,7 @@ func TestMT5BarSpeaksEnglish(t *testing.T) {
 	s.Login = 60150934
 	s.Account = mt5trade.Account{Login: 60150934, Server: "TradeMaxGlobal-Demo", Demo: true, Currency: "USD", Balance: 1, Equity: 1, Leverage: 500, Trading: true, Expert: true, Hedge: true}
 	s.Spec = mt5trade.Spec{Symbol: "XAUUSD", Digits: 2, Point: 0.01, MinVolume: 0.01, VolumeStep: 0.01, Bid: 1, Ask: 1.01, TradeMode: 4}
-	s.Kind, s.Volume = mt5trade.Market, "0.01"
+	s.Volume = "0.01"
 	s.Open = true
 	tt := newTester(a, false)
 	tt.Frame()

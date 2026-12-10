@@ -126,7 +126,7 @@ func TestMT5BarReopensShownAfterBeingClosed(t *testing.T) {
 // once: the account, the order, the two buttons that send it, and the handles
 // on what is open.
 var mt5BarControls = []string{
-	"MT5 账户", "订单类型", "手数怎么定", "MT5 下单手数",
+	"MT5 账户", "手数怎么定", "MT5 下单手数",
 	"画线下单", "画线挂单", "MT5 买入", "MT5 卖出",
 	"打开持仓管理", "MT5 画线", "隐藏工具条", "关闭 MT5 下单",
 }
@@ -153,6 +153,53 @@ func TestMT5BarKeepsItsControlsInside(t *testing.T) {
 					w, name, r.X, r.X+r.W, r.Y, r.Y+r.H, bar.X, bar.X+bar.W, bar.Y, bar.Y+bar.H)
 			}
 		}
+	}
+}
+
+// A chart of a layout of four or eight is a fraction of the window across, and
+// the bar is what that fraction leaves: a bar wider than its own plot is a bar
+// whose edge is under the price axis, and a 卖出 cut to a sliver there is a
+// trade nobody can send. The two buttons that send take a row of their own
+// rather than the edge of one.
+func TestMT5BarKeepsItsControlsInsideANarrowChart(t *testing.T) {
+	for _, l := range []struct{ id, name string }{{"4", "four charts"}, {"8", "eight charts"}} {
+		a, tt := mt5TestOpenIn(t, 1913, 966)
+		a.setLayout(l.id)
+		tt.Frame()
+		tt.Frame()
+		bar, ok := tt.Find(lang.T("MT5 下单工具栏"))
+		if !ok {
+			t.Fatalf("%s: the bar was not drawn", l.name)
+		}
+		cell := a.cells[a.active].bounds
+		if bar.X < cell.X-0.5 || bar.X+bar.W > cell.X+a.plotW+0.5 {
+			t.Fatalf("%s: the bar runs over its plot: bar %.0f..%.0f, plot %.0f..%.0f",
+				l.name, bar.X, bar.X+bar.W, cell.X, cell.X+a.plotW)
+		}
+		for _, name := range mt5BarControls {
+			r, ok := tt.Find(lang.T(name))
+			if !ok {
+				t.Fatalf("%s: %q is not on the bar at all: %v", l.name, name, tt.Texts())
+			}
+			if r.X < bar.X-0.5 || r.X+r.W > bar.X+bar.W+0.5 ||
+				r.Y < bar.Y-0.5 || r.Y+r.H > bar.Y+bar.H+0.5 {
+				t.Errorf("%s: %q stands outside the bar: control %.0f..%.0f × %.0f..%.0f, bar %.0f..%.0f × %.0f..%.0f",
+					l.name, name, r.X, r.X+r.W, r.Y, r.Y+r.H, bar.X, bar.X+bar.W, bar.Y, bar.Y+bar.H)
+			}
+		}
+		// Both buttons that send are wide enough to be read, not slivers of
+		// themselves: a 卖出 three points across is the price axis over it.
+		for _, name := range []string{"MT5 买入", "MT5 卖出"} {
+			if r, _ := tt.Find(lang.T(name)); r.W < 60 {
+				t.Errorf("%s: %q is %.0f points across, too narrow to press", l.name, name, r.W)
+			}
+		}
+		// The size is the field the order is read from, and it is not a
+		// sliver either: a price box beside it used to squeeze it to nothing.
+		if f, ok := tt.Find(lang.T("MT5 下单手数")); !ok || f.W < 34 {
+			t.Errorf("%s: the size field is %.0f points across, too narrow to read", l.name, f.W)
+		}
+		shot(t, tt, "mt5-bar-narrow-"+l.id)
 	}
 }
 

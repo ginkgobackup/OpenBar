@@ -41,13 +41,11 @@ func init() {
 		"手数 %s 已经不在 %s 现在允许的范围里，请重新定手数": "A size of %s is outside what %s allows now; set it again",
 		"账户已经换了，这张单不再发，请重新下单":           "The account has changed, so this order is not sent; place it again",
 		"图表已经换了品种，这张单不再发":               "The chart is on another market now, so this order is not sent",
-		"MT5 委托价格":    "Order price",
-		"限价单需要填写有效价格": "A limit order needs a valid price",
-		"止损价格":        "Stop-loss price",
-		"止盈价格":        "Take-profit price",
-		"止损价格无效":      "The stop-loss price is not valid",
-		"止盈价格无效":      "The take-profit price is not valid",
-		"止盈 止损":       "Take profit / stop loss",
+		"止损价格":   "Stop-loss price",
+		"止盈价格":   "Take-profit price",
+		"止损价格无效": "The stop-loss price is not valid",
+		"止盈价格无效": "The take-profit price is not valid",
+		"止盈 止损":  "Take profit / stop loss",
 
 		// The stops of the next order, and the stops of a position already
 		// held: two different things, each named for what it acts on.

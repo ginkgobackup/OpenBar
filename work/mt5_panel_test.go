@@ -282,6 +282,109 @@ func TestMT5RealConfirmSwitchCannotBeTurnedOff(t *testing.T) {
 	}
 }
 
+// mt5PanelTitles are what the panel draws over a chart: the account's switch,
+// the confirmation of an order about to be sent, and what is open.
+var mt5PanelTitles = []string{"MT5 账户", "确认 MT5 下单", "持仓管理"}
+
+// mt5TestPanelsOpen puts all three up in a window of the size given, every
+// chart of the layout holding bars: a panel is opened on the chart being
+// worked in, and the rest of the window is what shows whether it stayed there.
+func mt5TestPanelsOpen(t *testing.T, w, h int, layout string) (*application, *ui.Tester) {
+	t.Helper()
+	a, tt := mt5TestOpenIn(t, w, h)
+	if layout != "" {
+		a.setLayout(layout)
+	}
+	for _, c := range a.cells[:a.shownCells()] {
+		iv, _ := intervalOf(c.interval)
+		c.loading, c.bars, c.atStart, c.stream = false, fakeBars(600, iv.ms), true, live
+	}
+	s := a.mt5View()
+	s.Open, s.Reduce.Open = true, true
+	s.Pending = &mt5Pending{
+		Request: mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Sell, Kind: mt5trade.Market, Volume: 0.44},
+		Account: s.Account, Spec: s.Spec,
+	}
+	tt.Frame()
+	tt.Frame()
+	return a, tt
+}
+
+// panelCopies is every copy of a panel on screen, wherever it was drawn: the
+// bar carries a button of the account's name, so the copies are not one each.
+func panelCopies(tt *ui.Tester) map[string][]ui.Rect {
+	titles := make([]string, 0, len(mt5PanelTitles))
+	for _, name := range mt5PanelTitles {
+		titles = append(titles, lang.T(name))
+	}
+	out := map[string][]ui.Rect{}
+	for _, info := range tt.AccessAll() {
+		if slices.Contains(titles, info.Name) {
+			out[info.Name] = append(out[info.Name], info.Bounds)
+		}
+	}
+	return out
+}
+
+// checkPanelsInsideTheChart fails if a copy of a panel stands outside the
+// chart being worked in.
+func checkPanelsInsideTheChart(t *testing.T, what string, a *application, tt *ui.Tester) {
+	t.Helper()
+	in := a.activeCell().bounds
+	for name, rects := range panelCopies(tt) {
+		for _, r := range rects {
+			if r.X < in.X-0.5 || r.X+r.W > in.X+in.W+0.5 ||
+				r.Y < in.Y-0.5 || r.Y+r.H > in.Y+in.H+0.5 {
+				t.Errorf("%s: a %q stands outside the active chart: %.0f..%.0f × %.0f..%.0f, the chart being %.0f..%.0f × %.0f..%.0f",
+					what, name, r.X, r.X+r.W, r.Y, r.Y+r.H, in.X, in.X+in.W, in.Y, in.Y+in.H)
+			}
+		}
+	}
+}
+
+// A panel belongs to the chart it was opened on, and to that one alone. With
+// eight charts on screen the account panel and the confirmation used to be
+// drawn in all eight — one order to confirm in eight places, a panel over
+// candles it had nothing to do with — while 持仓管理 stayed where it was
+// opened. The three are guarded the same way now, and the guard is the chart
+// being worked in rather than the first one the layout laid out.
+func TestMT5PanelsStayOnTheChartTheyWereOpenedOn(t *testing.T) {
+	// One chart: there is nowhere else for a panel to be, so these are the
+	// counts a chart of a layout has to keep.
+	_, single := mt5TestPanelsOpen(t, 1913, 966, "")
+	base := map[string]int{}
+	for _, s := range single.Texts() {
+		base[s]++
+	}
+	for _, name := range mt5PanelTitles {
+		if base[lang.T(name)] == 0 {
+			t.Fatalf("%q was not drawn at all on a chart of its own: %v", name, single.Texts())
+		}
+	}
+
+	for _, l := range []struct{ id, name string }{{"4", "four charts"}, {"8", "eight charts"}} {
+		a, tt := mt5TestPanelsOpen(t, 1913, 966, l.id)
+		count := map[string]int{}
+		for _, s := range tt.Texts() {
+			count[s]++
+		}
+		for _, name := range mt5PanelTitles {
+			if count[lang.T(name)] != base[lang.T(name)] {
+				t.Errorf("%s: %q is drawn %d times, against %d on a chart of its own",
+					l.name, name, count[lang.T(name)], base[lang.T(name)])
+			}
+		}
+		checkPanelsInsideTheChart(t, l.name, a, tt)
+		// Selecting another chart takes them with it: they follow the chart
+		// being worked in, which is not the first the layout drew.
+		a.setActive(a.shownCells() - 1)
+		tt.Frame()
+		tt.Frame()
+		checkPanelsInsideTheChart(t, l.name+", the last chart selected", a, tt)
+		shot(t, tt, "mt5-panels-"+l.id)
+	}
+}
+
 // rowPixels is what a row of the panel was drawn as, the frame it was drawn on
 // settled: the switch is a picture, and this is how a test reads it.
 func rowPixels(tt *ui.Tester, row ui.Rect) []byte {

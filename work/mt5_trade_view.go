@@ -11,9 +11,12 @@ import (
 
 // mt5BarLayout is what the bar can keep at the width it is given. A bar that
 // runs out of room gives words up before it gives controls up, and takes a
-// second row before it lets a button run over the price axis.
+// second row before it lets a button run over the price axis; a chart of a
+// layout of eight leaves it so narrow that even that row cannot hold the two
+// buttons that send, and they take a third.
 type mt5BarLayout struct {
 	Stacked bool // the handles — 持仓管理, the lines' switch, the eye and the ✕ — take a row of their own below the order
+	Split   bool // even that row is too narrow for the buttons that send: they take a row of their own under the fields
 	Compact bool // the two 画线 switches are their icons alone
 	Brief   bool // the account and the order give up their extra words
 }
@@ -23,13 +26,23 @@ type mt5BarLayout struct {
 // no longer holds an account, an order and the two buttons that send it.
 // Under 600 even that row is tight enough that the account's 模拟 and the
 // volume field's unit have to go — the dot before the login is that colour
-// already, and the buttons name the lots they send. mt5_bar_test.go drives
-// the bar across window sizes and fails if a control lands outside it, so a
-// control that grows has to come back here.
+// already, and the buttons name the lots they send. Under 430 the fields and
+// the two buttons no longer fit one row together however brief they are, and
+// the buttons move below them: a chart of eight is 287 points across, which
+// is a width no set of words makes room in. mt5_bar_test.go drives the bar
+// across window sizes and layouts, and fails if a control lands outside it,
+// so a control that grows has to come back here.
 const (
 	mt5BarWordsWidth = 900
 	mt5BarIconsWidth = 780
 	mt5BarBriefWidth = 600
+	mt5BarSplitWidth = 430
+
+	// mt5BarMinWidth is what the narrowest bar keeps: the fields of an order
+	// on one row, the buttons that send it on the next. A plot narrower still
+	// has the bar at its own width, which is the only width that keeps the
+	// bar inside the chart it floats over.
+	mt5BarMinWidth = 180
 )
 
 // mt5BarRowH is one row of controls: a button's 28 points and a hair of air
@@ -40,21 +53,33 @@ const mt5BarRowH = 40
 func mt5BarLayoutFor(width float32) mt5BarLayout {
 	return mt5BarLayout{
 		Stacked: width < mt5BarIconsWidth,
+		Split:   width < mt5BarSplitWidth,
 		Compact: width < mt5BarWordsWidth,
 		Brief:   width < mt5BarBriefWidth,
 	}
 }
 
 // mt5BarSize is the toolbar's width and its height: one row of controls, or
-// two when the plot is too narrow for one. It takes the room it has under the
-// plot rather than a fixed one, so the order's fields and the buttons stay
-// whole as the window changes.
+// two when the plot is too narrow for one, or three when it is too narrow for
+// the buttons that send as well. It takes the room it has under the plot
+// rather than a fixed one, so the order's fields and the buttons stay whole
+// as the window changes, and it never takes more than the plot has: a bar
+// wider than the chart it floats over is a bar with its edge under the price
+// axis.
 func (a *application) mt5BarSize() (float32, float32) {
-	w := max(float32(320), min(float32(900), a.plotW-20))
-	if l := mt5BarLayoutFor(w); l.Stacked {
-		return w, mt5BarRowH*2 + 4
+	w := min(float32(900), max(a.plotW-20, float32(mt5BarMinWidth)))
+	if a.plotW > 0 {
+		w = min(w, a.plotW)
 	}
-	return w, mt5BarRowH
+	l := mt5BarLayoutFor(w)
+	rows := 1
+	switch {
+	case l.Split:
+		rows = 3
+	case l.Stacked:
+		rows = 2
+	}
+	return w, float32(rows*mt5BarRowH) + float32(4*(rows-1))
 }
 
 // mt5BarAt docks the bar bottom-centre, under the live toolbar: both may be
@@ -127,7 +152,14 @@ func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 			if !l.Brief {
 				replayDivider(c, k, l.Compact)
 			}
-			a.mt5OrderControls(c, t, k, l)
+			a.mt5OrderFields(c, t, k, l)
+			// What sends it stands at the end of the fields when the row has
+			// the room; a bar too narrow for both puts them a row apart, and
+			// they fill that row between them, where a row of their own is
+			// the room they have.
+			if !l.Split {
+				a.mt5OrderSends(c, t, k, l)
+			}
 			// What is open stands at the other end of the bar from what is
 			// being sent: the two are one press apart, and the space between
 			// them is what says so. A narrow bar puts them a row apart
@@ -138,6 +170,11 @@ func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 				a.mt5BarSwitches(c, t, k, l)
 			}
 		})
+		if l.Split {
+			ui.Row(c).FillWidth().Height(mt5BarRowH).Gap(gap).AlignItems(ui.Center).Children(func() {
+				a.mt5OrderSends(c, t, k, l)
+			})
+		}
 		if l.Stacked {
 			ui.Row(c).FillWidth().Height(mt5BarRowH).Gap(gap).AlignItems(ui.Center).Children(func() {
 				a.mt5PositionHandles(c, t, k)
@@ -429,45 +466,13 @@ func mt5AccountDot(s *mt5TradeState, t *ui.Theme, k palette) ui.Color {
 	return k.down
 }
 
-// mt5OrderControls is the typed order: its kind, its size, its stops and the
-// two buttons that send it. With the lines drawn it is the drawn order
-// instead: the kind and the typed stops are not asked for, since the lines
-// carry both, and one button sends what they stand for.
-func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, l mt5BarLayout) {
+// mt5OrderFields is the typed order's own fields: how its size is worked out,
+// and the figure that size is read from. The kind is not one of them: the two
+// buttons on the bar send at the quote, and an order that waits is drawn on the
+// chart, where the entry's own place decides whether it is a limit or a stop.
+// A box that asked for the kind said nothing the chart does not say better.
+func (a *application) mt5OrderFields(c *ui.Context, t *ui.Theme, k palette, l mt5BarLayout) {
 	s := a.mt5View()
-	lines := s.Line != nil
-	if !lines {
-		a.paperMenuButton(c, t, k, "mt5-kind", mt5KindText(s.Kind), lang.T("订单类型"), &s.Kinds, nil, func() {
-			ui.Column(c).Width(160).Padding(4).Gap(2).Children(func() {
-				// Only what a price box can say is offered here. A stop
-				// entry is a pending order whose price has to sit beyond
-				// the quote, and the box neither says that nor stops the
-				// side being typed backwards; the server is what finds out.
-				// A breakout is drawn instead — a box on the chart whose
-				// entry stands outside the price is a stop order already.
-				for _, kind := range []struct {
-					id    mt5trade.Kind
-					label string
-				}{
-					{mt5trade.Market, "市价"},
-					{mt5trade.Limit, "限价"},
-				} {
-					if paperChoice(c, t, k, "mt5-kind-"+string(kind.id), lang.T(kind.label), s.Kind == kind.id, s.Writing) {
-						s.Kind, s.Kinds = kind.id, false
-						if kind.id != mt5trade.Market && s.Price == "" {
-							if p, ok := a.livePrice(); ok {
-								s.Price = mt5PriceText(p, s.Spec.Digits)
-							}
-						}
-					}
-				}
-			})
-		})
-		if s.Kind != mt5trade.Market {
-			ui.TextInput(c.Key("mt5-price"), &s.Price).Width(84).Height(28).FontSize(12).FontFeatures("tnum").
-				Background(k.bg).Placeholder(lang.T("价格")).Label(lang.T("MT5 委托价格")).ReadOnly(s.Writing)
-		}
-	}
 	a.paperMenuButton(c, t, k, "mt5-size", mt5SizeModeText(s.Size), lang.T("手数怎么定"), &s.Sizes, nil, func() {
 		ui.Column(c).Width(150).Padding(4).Gap(2).Children(func() {
 			for _, o := range mt5SizeModes {
@@ -503,10 +508,17 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, l 
 		}
 		a.mt5Recall(c, t, k, mt5PresetOf(s.Size), 16, l)
 	}
-	// The stops of the next order are drawn on the chart, not typed here: a
-	// stop under the price says "long" and one over it says "short", which a
-	// pair of boxes never could. A stacked bar draws them on its second row,
-	// beside the handles.
+}
+
+// mt5OrderSends is what sends the order the fields make: the two buttons of a
+// typed one, or the one a drawn order carries with the switch for its target.
+// The stops of the next order are drawn on the chart, not typed here: a stop
+// under the price says "long" and one over it says "short", which a pair of
+// boxes never could. A stacked bar draws them on its second row, beside the
+// handles.
+func (a *application) mt5OrderSends(c *ui.Context, t *ui.Theme, k palette, l mt5BarLayout) {
+	s := a.mt5View()
+	lines := s.Line != nil
 	if !l.Stacked {
 		// Two marks that are their icons alone stand apart from the order's
 		// fields: without the air they read as part of the field before them.
@@ -522,8 +534,9 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, l 
 	}
 	// On a stacked bar the two buttons that send go to the end of the row the
 	// account is on: the fields that make an order on the left, the press that
-	// sends it on the right, as on a wide bar.
-	if l.Stacked {
+	// sends it on the right, as on a wide bar. A row of their own has nothing
+	// to stand apart from, and the two share it between them.
+	if l.Stacked && !l.Split {
 		ui.Box(c).Grow(1)
 	}
 	if lines {
@@ -535,33 +548,39 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, l 
 	}
 	// A size worked out from a risk or a leverage is written on the button
 	// that sends it: the trader reads the lots before pressing, not after.
-	px, sl := mt5TypedPrice(s), mt5TypedStop(s)
+	// The price is the quote's, which is where the press sends and where the
+	// stops are measured from.
+	sl := mt5TypedStop(s)
 	sized := s.Size == mt5ByRisk || s.Size == mt5ByLev
 	for _, o := range []struct {
 		key, label string
 		tint, ink  ui.Color
 		side       mt5trade.Side
-		hotkey     string
 	}{
-		{"mt5-buy", lang.T("MT5 买入"), k.up, k.upInk, mt5trade.Buy, "B"},
-		{"mt5-sell", lang.T("MT5 卖出"), k.down, k.downInk, mt5trade.Sell, "S"},
+		{"mt5-buy", lang.T("MT5 买入"), k.up, k.upInk, mt5trade.Buy},
+		{"mt5-sell", lang.T("MT5 卖出"), k.down, k.downInk, mt5trade.Sell},
 	} {
 		key, label, tip, ready := o.key, o.label, "", true
 		switch {
 		case !a.mt5CanWrite():
 			ready, tip = false, a.mt5WriteBlocked()
 		case sized:
-			vol, err := a.mt5SizeFor(o.side, px, sl)
+			vol, err := a.mt5SizeFor(o.side, 0, sl)
 			if err != nil {
 				ready, tip = false, mt5ErrorText(err)
 			} else {
 				label, tip = lang.F("%s %s", o.label, mt5Num(vol)), lang.F("这一单 %s 手", mt5Num(vol))
 			}
 		}
-		b := ui.ButtonBase(c.Key(key)).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
+		b := ui.ButtonBase(c.Key(key)).Height(28).PaddingX(padX).Center().Radius(6).
 			Cursor(ui.CursorPointer).Label(label).Border(1, o.tint.Alpha(0.5)).
 			Disabled(!ready)
-		b.Tooltip(mt5KeyTip(tip, o.hotkey))
+		if l.Split {
+			b.Grow(1)
+		} else {
+			b.Shrink(0)
+		}
+		b.Tooltip(tip)
 		bg := o.tint.Alpha(0.14)
 		if b.Hovered() {
 			bg = o.tint.Alpha(0.26)
@@ -602,14 +621,18 @@ func mt5PanelDrag(panel ui.Element, at *ui.Point, x, top, w, h, plotW, plotH flo
 // will be told. Confirm can be switched off in the panel; it is on by default.
 // It is the bar's orders that are asked about: a position is closed from its
 // pill, which asks with its own second press.
+//
+// It is drawn on the chart the order belongs to, which is the active one: a
+// dialog on all eight charts of a layout is eight dialogs to press in, and one
+// of them sends the order twice.
 func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 	s := a.mt5View()
-	if s.Pending == nil {
+	if s.Pending == nil || a.cell != a.activeCell() {
 		return
 	}
 	p := s.Pending
 	title, sendLabel := lang.T("确认 MT5 下单"), lang.T("确认下单")
-	w := float32(340)
+	w := min(float32(340), a.plotW-16)
 	x := max((a.plotW-w)/2, 8)
 	// Anchored to the bar's own top rather than to the plot's middle: the
 	// dialog grew a row when the money joined it, and a dialog placed by a
@@ -642,19 +665,28 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 		}
 		ui.Text(c, lang.F("账户 %d（%s）", p.Account.Login, badge)).FontSize(12).TextColor(badgeInk).SingleLine()
 		replayDivider(c, k, false)
-		for _, row := range []struct{ name, value string }{
+		// What the dialog is about, row by row. The bar's orders are all market
+		// ones, and a row that always reads 市价 is a row about nothing: only a
+		// drawn order, which waits, has a kind worth reading here.
+		type row struct{ name, value string }
+		rows := []row{
 			{"品种", mt5SymbolText(p.Request.Symbol)},
 			{"方向", mt5SideText(p.Request.Side)},
-			{"类型", mt5KindText(p.Request.Kind)},
-			{"MT5 手数", mt5Num(p.Request.Volume)},
-			{"价格", mt5OrderPriceText(p)},
-			{"止损", mt5StopText(p.Request.SL, p.Spec.Digits)},
-			{"止盈", mt5StopText(p.Request.TP, p.Spec.Digits)},
-			{"杠杆", mt5OrderLeverageText(p)},
-		} {
+		}
+		if p.Request.Kind != mt5trade.Market {
+			rows = append(rows, row{"类型", mt5KindText(p.Request.Kind)})
+		}
+		rows = append(rows,
+			row{"MT5 手数", mt5Num(p.Request.Volume)},
+			row{"价格", mt5OrderPriceText(p)},
+			row{"止损", mt5StopText(p.Request.SL, p.Spec.Digits)},
+			row{"止盈", mt5StopText(p.Request.TP, p.Spec.Digits)},
+			row{"杠杆", mt5OrderLeverageText(p)},
+		)
+		for _, r := range rows {
 			ui.Row(c).FillWidth().Children(func() {
-				ui.Text(c, lang.T(row.name)).FontSize(12).TextColor(t.TextMuted).Width(60).Shrink(0).SingleLine()
-				ui.Text(c, row.value).FontSize(12.5).FontFeatures("tnum").TextColor(t.Text).Grow(1)
+				ui.Text(c, lang.T(r.name)).FontSize(12).TextColor(t.TextMuted).Width(60).Shrink(0).SingleLine()
+				ui.Text(c, r.value).FontSize(12.5).FontFeatures("tnum").TextColor(t.Text).Grow(1)
 			})
 		}
 		if p.Note != "" {
@@ -729,12 +761,22 @@ func mt5StopText(v float64, digits int) string {
 // mt5AccountPanel is the account's own window: which account and terminal
 // the orders go to, and the settings of that. Positions are not here: they
 // are what the 持仓管理 panel is for, opened from the toolbar.
+//
+// Like the toolbar that opens it, it stands on the chart being traded: a panel
+// repeated on every chart of a layout is a panel whose close button is one of
+// eight, and seven of them leave it open.
 func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 	s := a.mt5View()
-	if !s.Open {
+	if !s.Open || a.cell != a.activeCell() {
 		return
 	}
-	w := float32(380)
+	if _, ok := mt5SymbolOf(a.symbol); !ok {
+		return
+	}
+	// The panel fits the chart it stands on rather than the window: a chart of
+	// a layout of eight is 287 points across, and a 380-point panel over it
+	// ends under the price axis.
+	w := min(float32(380), a.plotW-16)
 	x := min(float32(60), a.plotW-w-10)
 	panel := ui.Column(c.Key("mt5-account-panel")).Absolute().Width(w).Padding(14).Gap(8).Radius(10).
 		Background(k.field).Border(1, k.line).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.3)).

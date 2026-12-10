@@ -155,19 +155,6 @@ func mt5SizeNumber(text string) float64 {
 	return v
 }
 
-// mt5TypedPrice is the price a pending order is typed at: 0 for a market one,
-// and for one whose price is not a number yet.
-func mt5TypedPrice(s *mt5TradeState) float64 {
-	if s.Kind == mt5trade.Market {
-		return 0
-	}
-	v, err := strconv.ParseFloat(strings.TrimSpace(s.Price), 64)
-	if err != nil || v <= 0 {
-		return 0
-	}
-	return v
-}
-
 // mt5TypedStop is the stop the next order carries, 0 for none.
 func mt5TypedStop(s *mt5TradeState) float64 {
 	v, _ := mt5PriceField(s.SL)

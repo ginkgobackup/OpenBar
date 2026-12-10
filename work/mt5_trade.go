@@ -38,11 +38,11 @@ type mt5TradeState struct {
 	// here too.
 	Orders []mt5trade.Order
 
-	// What the trader is typing.
+	// What the trader is typing. The kind is not here: the bar sends at the
+	// quote, and a waiting order is drawn on the chart and carries the kind
+	// its entry's place gives it.
 	Side   mt5trade.Side
-	Kind   mt5trade.Kind
 	Volume string
-	Price  string
 	SL, TP string
 
 	// How the next order's size is decided, and what it is decided from. An
@@ -67,7 +67,6 @@ type mt5TradeState struct {
 	Updated time.Time
 
 	// The menus the bar's buttons open.
-	Kinds bool
 	Stops bool
 	Sizes bool
 	// Recall is the menu of numbers the size field has been set to, beside
@@ -450,7 +449,7 @@ func (a *application) toggleMT5Trade() {
 func (a *application) mt5HideBar() {
 	s := a.mt5View()
 	s.BarHidden = true
-	s.Kinds, s.Sizes, s.Stops, s.Recall = false, false, false, false
+	s.Sizes, s.Stops, s.Recall = false, false, false
 }
 
 // mt5UnhideBar brings the bar back as it was left: the handle is the one
@@ -470,7 +469,7 @@ func (a *application) mt5Show() {
 	s.On = true
 	s.BarHidden = false
 	s.closedOn = ""
-	s.Kind, s.Side = mt5trade.Market, mt5trade.Buy
+	s.Side = mt5trade.Buy
 	// The fields start at the numbers last used in them: the bar remembers
 	// what it was set to, so a size sent yesterday is the size it opens with.
 	for _, p := range mt5Presets {
@@ -808,11 +807,12 @@ func (a *application) mt5NettingBlock(side mt5trade.Side) string {
 	return ""
 }
 
-// mt5Request is the order the panel has typed, as the terminal will be told
-// it. The price is the quote's for a market order and the typed one
-// otherwise; the stops are 0 where they are left empty. The size follows the
-// panel's mode: the lots typed, what the stop may lose, or the leverage the
-// position would run at.
+// mt5Request is the order the bar has typed, as the terminal will be told it.
+// It is a market order: the price is the quote's, and the stops are 0 where
+// they are left empty. An order that waits is drawn on the chart, which has
+// its entry to take the kind and the price from. The size follows the panel's
+// mode: the lots typed, what the stop may lose, or the leverage the position
+// would run at.
 func (a *application) mt5Request(side mt5trade.Side) (mt5trade.Request, error) {
 	s := a.mt5View()
 	symbol, ok := mt5SymbolOf(a.symbol)
@@ -820,15 +820,8 @@ func (a *application) mt5Request(side mt5trade.Side) (mt5trade.Request, error) {
 		return mt5trade.Request{}, errors.New(lang.T("MT5 下单只能在 MetaTrader 5 的品种图上"))
 	}
 	req := mt5trade.Request{
-		Symbol: symbol, Side: side, Kind: s.Kind,
+		Symbol: symbol, Side: side, Kind: mt5trade.Market,
 		Comment: "openbar", Magic: mt5Magic,
-	}
-	if s.Kind != mt5trade.Market {
-		px, err := strconv.ParseFloat(strings.TrimSpace(s.Price), 64)
-		if err != nil || px <= 0 {
-			return mt5trade.Request{}, errors.New(lang.T("限价单需要填写有效价格"))
-		}
-		req.Price = px
 	}
 	sl, err := mt5PriceField(s.SL)
 	if err != nil {
