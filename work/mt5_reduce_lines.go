@@ -250,6 +250,10 @@ func (a *application) mt5ReduceLineStart(ticket int64, isStop bool) {
 		Ticket: ticket, Symbol: p.Symbol, Price: price, IsStop: isStop,
 		Volume: vol, IsPercent: isPercent,
 	}
+	// A line drawn on a chart whose lines are put away would be drawn out of
+	// sight, and it is the pointer's from here: drawing one is asking to see
+	// it.
+	s.HideLines = false
 	a.mt5ReduceTouch()
 	s.Message = ""
 }
@@ -933,7 +937,11 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 func (a *application) drawMT5ReduceLines(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
 	s := a.mt5View()
 	r := &s.Reduce
-	if !a.mt5ChartVisible() {
+	// The switch put them away. The lines are still watched — the watch reads
+	// the terminal, not this frame — but nothing of them is drawn, and where
+	// each one sits is not worked out either: a place left behind is a place
+	// a tag could be laid out over.
+	if s.HideLines || !a.mt5ChartVisible() {
 		return
 	}
 	code, _ := mt5SymbolOf(a.symbol)
@@ -996,10 +1004,10 @@ func (a *application) drawMT5ReduceLines(p *ui.Painter, plot ui.Rect, y func(flo
 // on the line under it; the buttons sit under the text, clear of the line, so
 // that they never stand between the pointer and the line it wants.
 func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palette) {
-	if !a.mt5ChartVisible() {
+	s := a.mt5View()
+	if s.HideLines || !a.mt5ChartVisible() {
 		return
 	}
-	s := a.mt5View()
 	r := &s.Reduce
 	code, _ := mt5SymbolOf(a.symbol)
 	used := append([]float32{}, s.TagYs...)

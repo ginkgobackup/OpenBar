@@ -132,6 +132,10 @@ func (a *application) toggleMT5PendLine() {
 	}
 	code, _ := mt5SymbolOf(a.symbol)
 	s.PendLine = &mt5PendLine{Price: price, Symbol: code, Side: mt5trade.Buy, Held: true}
+	// A draft drawn on a chart whose lines are put away would be drawn out of
+	// sight, and it is the pointer's from the moment it arrives: drawing one
+	// is asking to see it.
+	s.HideLines = false
 	s.Message = ""
 }
 
@@ -382,7 +386,9 @@ func (a *application) mt5PendLineInput(ev ui.InputEvent, inPlot bool) bool {
 // to the edge it left by, so it can still be found and carried back.
 func (a *application) drawMT5PendLine(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
 	s := a.mt5View()
-	if a.mt5PendLineStale() || !a.mt5ChartVisible() {
+	// The switch put the draft away with the rest of them: it is a line the
+	// module draws, and it will be back where it stands when they come back.
+	if s.HideLines || a.mt5PendLineStale() || !a.mt5ChartVisible() {
 		return
 	}
 	l := s.PendLine
@@ -419,7 +425,7 @@ func (a *application) drawMT5PendLine(p *ui.Painter, plot ui.Rect, y func(float6
 // pair a position's pill offers — with the button that sends it.
 func (a *application) mt5PendLineOverlay(c *ui.Context, t *ui.Theme, k palette) {
 	s := a.mt5View()
-	if !a.mt5ChartVisible() || a.mt5PendLineStale() {
+	if s.HideLines || !a.mt5ChartVisible() || a.mt5PendLineStale() {
 		return
 	}
 	l := s.PendLine

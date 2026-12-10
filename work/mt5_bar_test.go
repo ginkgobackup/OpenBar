@@ -128,7 +128,7 @@ func TestMT5BarReopensShownAfterBeingClosed(t *testing.T) {
 var mt5BarControls = []string{
 	"MT5 账户", "订单类型", "手数怎么定", "MT5 下单手数",
 	"画线下单", "画线挂单", "MT5 买入", "MT5 卖出",
-	"打开持仓管理", "持仓线", "隐藏工具条", "关闭 MT5 下单",
+	"打开持仓管理", "MT5 画线", "隐藏工具条", "关闭 MT5 下单",
 }
 
 // The bar keeps every control inside itself at every width the app runs at.

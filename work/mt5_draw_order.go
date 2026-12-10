@@ -243,6 +243,9 @@ func (a *application) toggleMT5LineOrder() {
 		// time the pair is put on the chart.
 		NoTP: a.set.MT5NoTP,
 	}
+	// A pair drawn on a chart whose lines are put away would be drawn out of
+	// sight: drawing one is asking to see it.
+	s.HideLines = false
 	s.Message = ""
 }
 
@@ -497,6 +500,12 @@ func (a *application) mt5LeverageChip(c *ui.Context, t *ui.Theme, k palette, req
 // or Escape puts it back where it was taken from. It reports whether it took
 // the event.
 func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
+	// The switch put every line of the module away, and a chart with nothing
+	// on it has nothing to take: a press where a line used to be is a press
+	// on the candles. What was in the pointer's hand was let go with them.
+	if a.mt5View().HideLines {
+		return false
+	}
 	// The line a pending order would be placed at is the newest thing on the
 	// chart and the pointer's first, then the lines that close a position,
 	// then a position's own stops, and the pair drawn for the next order
@@ -638,7 +647,7 @@ func (a *application) mt5LineDrop() {
 // the pane is not drawn: it would stand for a price the chart is not showing.
 func (a *application) drawMT5LineOrder(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
 	s := a.mt5View()
-	if a.mt5LineStale() || !a.mt5ChartVisible() {
+	if s.HideLines || a.mt5LineStale() || !a.mt5ChartVisible() {
 		return
 	}
 	for _, l := range []struct {
@@ -685,7 +694,7 @@ func (a *application) drawMT5LineOrder(p *ui.Painter, plot ui.Rect, y func(float
 // for, in the lots the panel's mode works out.
 func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette) {
 	s := a.mt5View()
-	if a.mt5LineStale() || !a.mt5ChartVisible() {
+	if s.HideLines || a.mt5LineStale() || !a.mt5ChartVisible() {
 		return
 	}
 	side, sided := mt5LineSideOf(s.Spec, s.Line.SL)

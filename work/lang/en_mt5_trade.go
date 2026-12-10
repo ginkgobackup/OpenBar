@@ -17,16 +17,16 @@ func init() {
 		"关闭 MT5 下单工具栏": "Close the MT5 order toolbar",
 		// The eye and the handle are one pair: the bar put away, and the way
 		// back to it. Each names what it does to the bar, not the bar.
-		"隐藏工具条":   "Hide the toolbar",
+		"隐藏工具条": "Hide the toolbar",
 		"隐藏 MT5 下单工具栏：左下角的小图标会把它带回来": "Hide the MT5 order toolbar: the small icon in the chart's corner brings it back",
 		"显示 MT5 下单工具栏": "Show the MT5 order toolbar",
-		"持仓线":          "The position on the chart",
-		"隐藏持仓线、止损止盈线和信息条": "Hide the position: lines, stops and its row",
-		"显示持仓线、止损止盈线和信息条": "Show the position: lines, stops and its row",
-		"关闭 MT5 账户面板":     "Close the MT5 account panel",
-		"选择终端":            "Choose terminal",
-		"未选择终端":           "No terminal chosen",
-		"未连接":             "Not connected",
+		"MT5 画线":       "The MT5 lines on the chart",
+		"隐藏 MT5 的所有画线（持仓、止损止盈、挂单、减仓线和全平线），减仓线和全平线照旧在后台监控": "Hide every line MT5 draws: positions, stops and targets, orders, cut and close lines — the cut and close lines are still watched in the background",
+		"显示 MT5 的所有画线（持仓、止损止盈、挂单、减仓线和全平线）":                "Show every line MT5 draws: positions, stops and targets, orders, cut and close lines",
+		"关闭 MT5 账户面板": "Close the MT5 account panel",
+		"选择终端":        "Choose terminal",
+		"未选择终端":       "No terminal chosen",
+		"未连接":         "Not connected",
 		"下单和图表用同一个终端：选这里，图表的行情也跟着换。": "Orders and the chart use one terminal: pick one here and the chart reads it too.",
 		// The login is named, not only "Demo": two accounts on one machine
 		// look alike in every other figure, and a live one says so in the
@@ -71,7 +71,7 @@ func init() {
 		"还没有画线：先点「画线下单」": "No lines drawn yet: press \"Draw order lines\" first",
 		"止损线要拖到现价的上方或下方": "Drag the stop line above or below the price",
 		"止损线：点一下跟随鼠标，再点一下放下；在现价下方是买多，在上方是卖空": "Stop line: click it to have it follow the pointer, click again to put it down; under the price it is a long, over it a short",
-		"止盈线：点一下跟随鼠标，再点一下放下；要在现价的另一侧":         "Target line: click it to have it follow the pointer, click again to put it down; it belongs on the other side of the price",
+		"止盈线：点一下跟随鼠标，再点一下放下；要在现价的另一侧":        "Target line: click it to have it follow the pointer, click again to put it down; it belongs on the other side of the price",
 		"止损 %s":    "Stop %s",
 		"止盈 %s":    "Target %s",
 		"盈亏比 1:%s": "R:R 1:%s",
@@ -259,7 +259,7 @@ func init() {
 		// 画线下单: the pair drawn on the chart for the next order.
 		"在现价上下各画一条线并跟随鼠标，点一下图表落定：止损线在现价下方是买多，在上方是卖空；落定后点一下止损线或止盈线可以再移动，再点一下放下（Esc 放弃移动），然后按市价下单": "Puts a line either side of the price and follows the pointer until a click on the chart stands them: a stop under the price is a long, a stop over it is a short; once placed, click the stop or the target to move it again, click once more to put it down (Escape abandons the move), then send at market",
 		"移动鼠标定位，点击图表落定": "Move the pointer to place them, click the chart to stand them",
-		"再点一下放下，Esc 放弃":   "Click again to put it down, Escape to abandon the move",
+		"再点一下放下，Esc 放弃": "Click again to put it down, Escape to abandon the move",
 		// The price the terminal will hold for a short's stop: the line plus
 		// the spread the ask reaches it by.
 		"终端 %s": "Terminal %s",
@@ -275,8 +275,8 @@ func init() {
 		// line, and letting go of the button is what sends it. A stop the
 		// position does not carry is drawn from the pill's mark, and a press
 		// is what puts that one down.
-		"按住标签或这条线拖动它，再点一下图表落定": "Hold the tag or the line and drag it, then click the chart to put it down",
-		"再点一下落定，Esc 放弃":          "Click again to put it down, Escape to abandon it",
+		"按住标签或这条线拖动它，再点一下图表落定":  "Hold the tag or the line and drag it, then click the chart to put it down",
+		"再点一下落定，Esc 放弃":         "Click again to put it down, Escape to abandon it",
 		"画一条线：落在开仓价上方是%s，下方是%s": "Draws a line: over the entry price it becomes %s, under it %s",
 		"把%s放在这里，点一下图表放下":       "Puts the %s here; click the chart to put it down",
 		"放弃这条线，什么都不发":           "Abandon this line, sending nothing",
