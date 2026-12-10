@@ -606,7 +606,6 @@ func (a *application) mt5StopCommit() {
 	if c == nil {
 		return
 	}
-	s.StopCarry = nil
 	var p mt5trade.Position
 	found := false
 	for _, q := range a.mt5Positions() {
@@ -616,6 +615,7 @@ func (a *application) mt5StopCommit() {
 		}
 	}
 	if !found {
+		s.StopCarry = nil
 		s.Message = lang.T("这个持仓已经不在了")
 		return
 	}
@@ -630,16 +630,28 @@ func (a *application) mt5StopCommit() {
 		}
 	}
 	if math.Abs(c.Price-c.From) <= s.Spec.Point*0.5 {
+		s.StopCarry = nil
 		return // put back where it was
 	}
+	// A send already on its way is the one refusal that costs the line
+	// nothing: it is not this line the server is busy with, and the press
+	// that puts it down can be made again once it is back. Any other refusal
+	// is a reason the line may not be sent at all, and the line goes.
+	if s.Writing || s.Querying {
+		s.Message = a.mt5WriteBlocked()
+		return
+	}
 	if blocked := a.mt5WriteBlocked(); blocked != "" {
+		s.StopCarry = nil
 		s.Message = blocked
 		return
 	}
 	if why := a.mt5StopRefusal(p, c.Which, c.Price); why != "" {
+		s.StopCarry = nil
 		s.Message = why
 		return
 	}
+	s.StopCarry = nil
 	sl, tp := mt5StopSendPrices(s.Spec, p, c.Which, c.Price)
 	// The figure the panel reports is where the line stands on the chart,
 	// which is the price the position is taken out at; the server is given
@@ -657,14 +669,19 @@ func (a *application) mt5StopCommit() {
 // mt5StopStart takes one of a position's protective prices in the pointer's
 // hand, from the tag drawn for it: a stop it already carries is taken where it
 // stands, and one it does not carry is drawn from a price the chart can show
-// and the server would accept. Nothing is sent until the pointer lets go.
+// and the server would accept. Nothing is sent until the line is put down.
 func (a *application) mt5StopStart(p mt5trade.Position, which int) {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() || !a.mapReady() {
 		s.Message = lang.T("MT5 下单只能在 MetaTrader 5 的品种图上")
 		return
 	}
-	if blocked := a.mt5WriteBlocked(); blocked != "" {
+	// Taking a line sends nothing, so a send already on its way is no reason
+	// to refuse the hand: that gate is what made a stop need several presses
+	// to be taken again, since the modify that put it down was still out. What
+	// the account itself refuses — no terminal, not unlocked, no rules read —
+	// still stops it here, where the pointer is on the tag that says why.
+	if blocked := a.mt5WriteBlocked(); blocked != "" && !s.Writing && !s.Querying {
 		s.Message = blocked
 		return
 	}
@@ -704,7 +721,9 @@ func (a *application) mt5StopPlace(p mt5trade.Position) {
 		s.Message = lang.T("MT5 下单只能在 MetaTrader 5 的品种图上")
 		return
 	}
-	if blocked := a.mt5WriteBlocked(); blocked != "" {
+	// Drawing a line sends nothing either, so a send already on its way is no
+	// reason to refuse it: the same gate the tag had.
+	if blocked := a.mt5WriteBlocked(); blocked != "" && !s.Writing && !s.Querying {
 		s.Message = blocked
 		return
 	}

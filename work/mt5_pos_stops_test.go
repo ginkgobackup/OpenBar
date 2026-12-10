@@ -254,6 +254,69 @@ func TestMT5StopLineIsCarriedAndPutDown(t *testing.T) {
 	}
 }
 
+// Taking a line sends nothing, so a send already on its way is no reason to
+// refuse the hand: a trader who moves a stop twice in a row must not have to
+// press until the last modify has come back.
+func TestMT5StopTagTakesTheLineWhileASendIsInFlight(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Spec.StopsLevel = 0
+	tt.Frame()
+	tag, ok := tt.Find(lang.F("%s #%d %s", lang.T("止损"), p.Ticket, mt5PriceText(p.SL, s.Spec.Digits)))
+	if !ok {
+		t.Fatalf("no tag drawn for the stop: %v", tt.Texts())
+	}
+	s.Writing = true
+	tt.Press(tag.X+tag.W/2, tag.Y+tag.H/2)
+	tt.Frame()
+	if s.StopCarry == nil {
+		t.Fatalf("the tag took nothing while a send was in flight: %q", s.Message)
+	}
+	if s.StopCarry.Ticket != p.Ticket || s.StopCarry.Which != mt5StopSL {
+		t.Fatalf("the tag took %+v", s.StopCarry)
+	}
+	// And it follows the pointer, which is the whole point of taking it.
+	s.Writing = false
+	tt.Release(tag.X+tag.W/2, tag.Y+tag.H/2)
+	tt.Move(tag.X+tag.W/2, tag.Y+tag.H/2+40)
+	if math.Abs(s.StopCarry.Price-mt5ChartPrice(s.Spec, p, p.SL)) < 1e-9 {
+		t.Fatal("the line did not follow the pointer")
+	}
+}
+
+// A send already on its way is the one refusal that costs the line nothing: it
+// is not this line the server is busy with, and the press can be made again.
+// Any other refusal is a price the line may not keep, and the line goes.
+func TestMT5StopKeepsTheLineWhenTheSendIsBusy(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Spec.StopsLevel = 0
+	m := a.mapper()
+	x, y := m.w*0.3+a.bounds.X, m.y(p.SL)+a.bounds.Y
+	tt.Press(x, y)
+	if s.StopCarry == nil {
+		t.Fatal("the press took nothing")
+	}
+	tt.Move(x, y+40)
+	s.Writing = true
+	tt.Press(x, y+40)
+	if s.StopCarry == nil {
+		t.Fatal("a send already on its way put the line down")
+	}
+	if s.Message != lang.T("上一笔交易还没回来") {
+		t.Fatalf("the refusal is %q", s.Message)
+	}
+	// The press that follows sends it, at the price the line was left at.
+	s.Writing, s.Message = false, ""
+	tt.Press(x, y+40)
+	if s.StopCarry != nil {
+		t.Fatal("the line is still in hand after a send that was let through")
+	}
+	if !s.Writing {
+		t.Fatal("the stop was not sent")
+	}
+}
+
 // A stop must sit on the side its position needs: a long's stop dragged over
 // the price is refused here, before the round trip, and the position keeps the
 // stops it has.
