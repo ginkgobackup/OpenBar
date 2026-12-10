@@ -90,7 +90,7 @@ func TestMT5BarRecallsTheNumbersItWasSetTo(t *testing.T) {
 	s.Size, s.Volume = mt5FixedLots, "0.5"
 	tt.Frame()
 	tt.Frame()
-	caret, ok := tt.Find(lang.F("最近用过的%s", lang.T("固定手数")))
+	caret, ok := tt.Find(lang.F("最近用过的%s", lang.T("手数")))
 	if !ok {
 		t.Fatalf("no caret beside the lot field: %v", tt.Texts())
 	}

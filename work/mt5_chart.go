@@ -411,6 +411,14 @@ type mt5TagText struct {
 // the mark that draws a stop, and — while the pointer is on it — the three
 // actions before them and the ticket, which says nothing while there is only
 // one position in the market.
+//
+// The pill takes no pointer of its own, only its buttons do: it is laid over
+// the market, and the stopping lines the position has drawn run under it. A
+// pill that took the pointer everywhere it is painted took the lines with it,
+// wherever the two overlapped — a stop a few points from the entry sits under
+// the figures a trader would press to look at it. So the row and its readings
+// pass the pointer down to the chart, and the hover the actions appear on is
+// read from where the pointer is rather than from what it is over.
 func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5TagText, y, gainW float32, many bool) {
 	s := a.mt5View()
 	p := tg.picked
@@ -421,8 +429,9 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 	row := ui.Row(c.Key(fmt.Sprintf("mt5-pill-%d", p.Ticket))).Absolute().Right(axisW+8).Top(y).
 		Height(22).Padding(0, 7).Gap(6).AlignItems(ui.Center).Radius(4).
 		Background(k.field).Border(1, tint.Alpha(0.55)).
-		Label(lang.F("#%d %s %s", p.Ticket, tg.side, mt5Num(p.Volume)))
-	hover := row.Hovered()
+		Label(lang.F("#%d %s %s", p.Ticket, tg.side, mt5Num(p.Volume))).
+		PassThrough()
+	_, _, hover := row.PointerPosition()
 	if hover {
 		// The pointer names this position, so the stops drawn for it are
 		// what it is naming: the tags read this while they are built, in
@@ -454,11 +463,13 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 		if hover {
 			a.mt5PillActions(c, k, p)
 		}
-		fixedText(c, span(tg.side, 11.5, mt5Dim(dim, tint), 650))
-		fixedText(c, span(mt5Num(p.Volume), 11, mt5Dim(dim, t.Text), 400))
-		mt5SteadyText(c, tg.gain, gainW, 11, 600, mt5Dim(dim, k.move(p.Profit)))
+		// The readings are the chart's to be pressed through, as the row
+		// is: a word and the line under it are both the line's.
+		fixedText(c, span(tg.side, 11.5, mt5Dim(dim, tint), 650)).PassThrough()
+		fixedText(c, span(mt5Num(p.Volume), 11, mt5Dim(dim, t.Text), 400)).PassThrough()
+		mt5SteadyText(c, tg.gain, gainW, 11, 600, mt5Dim(dim, k.move(p.Profit))).PassThrough()
 		if hover || many {
-			fixedText(c, span(lang.F("#%d", p.Ticket), 10, mt5Dim(dim, t.TextMuted), 400))
+			fixedText(c, span(lang.F("#%d", p.Ticket), 10, mt5Dim(dim, t.TextMuted), 400)).PassThrough()
 		}
 		// The rail is the pill's last block, so it never moves when the
 		// actions arrive on the left of it: the state of the protection is

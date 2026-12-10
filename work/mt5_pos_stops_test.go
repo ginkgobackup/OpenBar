@@ -552,6 +552,40 @@ func hoverPill(t *testing.T, tt *ui.Tester, a *application) {
 	}
 }
 
+// The pill is laid over the market, and the lines a position has drawn run
+// under it: a stop a few points from the entry stands inside the pill's own
+// figures. A pill that took the pointer wherever it is painted took those
+// lines with it — the trader pressed the stop they could see and nothing was
+// taken, and the tag that would have followed the pointer never lit.
+func TestMT5PillLetsTheChartTakeTheLineUnderIt(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Spec.StopsLevel = 0
+	m := a.mapper()
+	lineY := m.y(p.SL) + a.bounds.Y
+	pill, ok := tt.Find(lang.F("#%d %s %s", p.Ticket, lang.T("多"), mt5Num(p.Volume)))
+	if !ok {
+		t.Fatalf("no pill drawn for #%d: %v", p.Ticket, tt.Texts())
+	}
+	if lineY < pill.Y || lineY > pill.Y+pill.H {
+		t.Fatalf("the stop's line at %v is not under the pill %+v, so nothing is proven", lineY, pill)
+	}
+	// The side of the pill, where its own reading is rather than a button.
+	x := pill.X + 4
+	tt.Press(x, lineY)
+	if s.StopCarry == nil || s.StopCarry.Which != mt5StopSL || s.StopCarry.Ticket != p.Ticket {
+		t.Fatalf("a press on the stop's line under the pill took %+v", s.StopCarry)
+	}
+	// And it follows the pointer across the pill, since that is where the
+	// figures are that used to hold it.
+	tt.Release(x, lineY)
+	tt.Move(pill.X+pill.W/2, lineY+2)
+	want := mt5LinePrice(s.Spec, m.sc.at(lineY+2-a.bounds.Y, m.ax))
+	if math.Abs(s.StopCarry.Price-want) > 1e-9 {
+		t.Fatalf("the stop is at %v, want the price under the pointer, %v", s.StopCarry.Price, want)
+	}
+}
+
 // The pill says at rest only what a trader reads at a glance — direction, the
 // size and the gain — and offers the three things that change the position
 // only while the pointer is on it.

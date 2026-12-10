@@ -30,7 +30,7 @@ const mt5MaxRecall = 8
 // numbers the field has been set to in that mode.
 type mt5Preset struct {
 	mode  mt5SizeMode
-	label string // 固定手数, 杠杆, 风控
+	label string // 手数, 杠杆, 风控
 	unit  string // 手, 倍, %
 	// def is where the list starts: the smallest lots a market usually
 	// trades and the round sizes above them, the multiples an account is
@@ -46,7 +46,7 @@ type mt5Preset struct {
 // offers them.
 var mt5Presets = []mt5Preset{
 	{
-		mode: mt5FixedLots, label: "固定手数", unit: "手", def: []float64{0.01, 0.05, 0.1, 0.5, 1},
+		mode: mt5FixedLots, label: "手数", unit: "手", def: []float64{0.01, 0.05, 0.1, 0.5, 1},
 		seen:  func(st *settings) *[]float64 { return &st.MT5LotSizes },
 		field: func(s *mt5TradeState) *string { return &s.Volume },
 	},

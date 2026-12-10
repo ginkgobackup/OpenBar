@@ -32,7 +32,7 @@ var mt5SizeModes = []struct {
 	mode  mt5SizeMode
 	label string
 }{
-	{mt5FixedLots, "固定手数"},
+	{mt5FixedLots, "手数"},
 	{mt5ByRisk, "风控"},
 	{mt5ByLev, "杠杆"},
 }
@@ -44,7 +44,7 @@ func mt5SizeModeText(m mt5SizeMode) string {
 			return lang.T(o.label)
 		}
 	}
-	return lang.T("固定手数")
+	return lang.T("手数")
 }
 
 // mt5LotsFloor is v cut down to the market's step, and false where that

@@ -223,7 +223,8 @@ func init() {
 		"留空自动测：券商服务器时间比 UTC 快的钟点":             "Leave empty to measure it: how far the broker's server clock runs ahead of UTC",
 
 		// How the next order's size is decided, and what it is decided from.
-		"固定手数":  "Fixed lots",
+		// The mode that is the lots typed is called 手数, which the panel's
+		// closing by lots already says: one word for one thing.
 		"风控":    "Risk",
 		"手数怎么定": "How the size is decided",
 		// The numbers the bar's size field has been set to, beside the field.
