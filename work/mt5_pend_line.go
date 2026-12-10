@@ -36,11 +36,20 @@ type mt5PendLine struct {
 	Symbol string
 	Side   mt5trade.Side
 
-	// Held is the entry line in the pointer's hand: it follows the pointer
-	// with no button down until the next press puts it down, as a reduce
-	// line does. A line just drawn arrives held; a press stands it, and a
-	// press on a stood line takes it up again.
+	// Held is the entry line in the pointer's hand. A line just drawn
+	// arrives held and follows the pointer with no button down until a press
+	// stands it; a stood line is taken up again only for the drag that moves
+	// it, and the release puts it down.
 	Held bool
+
+	// Placing is the line still following the pointer from the button that
+	// drew it: it has no price of its own yet, it is stood by a press, and
+	// the button coming up is not a press. A line at rest is the pointer's
+	// only for a drag — PressY is where that press fell and Moved is that
+	// press become one — so reading the draft costs it nothing.
+	Placing bool
+	PressY  float32
+	Moved   bool
 
 	// Carry is the protective line in the pointer's hand — mt5StopSL or
 	// mt5StopTP. At most one of Held and Carry is ever set.
@@ -131,7 +140,7 @@ func (a *application) toggleMT5PendLine() {
 		return
 	}
 	code, _ := mt5SymbolOf(a.symbol)
-	s.PendLine = &mt5PendLine{Price: price, Symbol: code, Side: mt5trade.Buy, Held: true}
+	s.PendLine = &mt5PendLine{Price: price, Symbol: code, Side: mt5trade.Buy, Held: true, Placing: true}
 	// A draft drawn on a chart whose lines are put away would be drawn out of
 	// sight, and it is the pointer's from the moment it arrives: drawing one
 	// is asking to see it.
@@ -308,9 +317,12 @@ func (a *application) reviewMT5PendLine() {
 }
 
 // mt5PendLineInput takes the pointer for the draft, before the lines of a
-// position and the pair drawn for the next order: a press within reach of one
-// of its three lines takes it, and the next press puts it down. It reports
-// whether it took the event.
+// position and the pair drawn for the next order. One of its three lines is
+// the pointer's only for the drag that takes it — the press lands within reach,
+// the pointer travels grabSlop, and the release puts the line down where it was
+// left — so a click on a line or on its tag moves nothing. The line the draft
+// was drawn with follows the pointer without a button and is stood by a press.
+// It reports whether it took the event.
 func (a *application) mt5PendLineInput(ev ui.InputEvent, inPlot bool) bool {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() || !a.mapReady() || a.mt5PendLineStale() {
@@ -327,10 +339,11 @@ func (a *application) mt5PendLineInput(ev ui.InputEvent, inPlot bool) bool {
 		if ev.Button != 0 || !inPlot {
 			return false
 		}
-		if l.Held || l.Carry != mt5StopNone {
-			// The press that stands the line in hand: from here it stays
-			// where it was put until another press takes it up.
-			l.Held, l.Carry = false, mt5StopNone
+		if l.Placing || l.holding() {
+			// The press that stands the line still following the pointer;
+			// a line at rest is not put down by a press at all, and one
+			// still in hand here means its release was lost.
+			l.Placing, l.Held, l.Carry = false, false, mt5StopNone
 			return true
 		}
 		// One line in one hand: the stops and the pair of the next order are
@@ -339,6 +352,7 @@ func (a *application) mt5PendLineInput(ev ui.InputEvent, inPlot bool) bool {
 			(s.Line != nil && s.Line.inHand()) {
 			return false
 		}
+		l.PressY, l.Moved = ev.Y, false
 		switch {
 		case near(l.Price, ev.Y):
 			l.Held = true
@@ -354,6 +368,14 @@ func (a *application) mt5PendLineInput(ev ui.InputEvent, inPlot bool) bool {
 	case ui.InputPointerMove:
 		if !inPlot || !l.holding() {
 			return false
+		}
+		// A line being drawn follows the pointer with no button held; a
+		// line at rest waits for the button to be held and to travel.
+		if !l.Placing && !l.Moved {
+			if math.Abs(float64(ev.Y-l.PressY)) <= grabSlop {
+				return false
+			}
+			l.Moved = true
 		}
 		// The pointer is held inside the pane so a line can never be carried
 		// off the chart and lost. The move is not taken: the crosshair keeps
@@ -374,7 +396,14 @@ func (a *application) mt5PendLineInput(ev ui.InputEvent, inPlot bool) bool {
 		}
 		return false
 	case ui.InputPointerUp:
-		return l.holding()
+		// Letting go of a dragged line stands it where it was left; a press
+		// that never moved leaves the line standing where it was, and out of
+		// hand either way. A line still being drawn waits for its press.
+		if l.Placing {
+			return true
+		}
+		l.Held, l.Carry, l.Moved = false, mt5StopNone, false
+		return true
 	}
 	return false
 }
@@ -605,7 +634,7 @@ func (a *application) mt5PendLineButton(c *ui.Context, t *ui.Theme, k palette, c
 	}
 	b := ui.ButtonBase(c.Key("mt5-pend-line-toggle")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(label).
-		Tooltip(lang.T("在现价之外画一条线：线跟随鼠标，点一下图表落定；落下后点线还能再拖，买/卖在标签上切换，价格越过现价是止损单、不到是限价单；发出后由服务器持有，程序关着也会成交"))
+		Tooltip(lang.T("在现价之外画一条线：线跟随鼠标，点一下图表落定；落下后按住线还能再拖，买/卖在标签上切换，价格越过现价是止损单、不到是限价单；发出后由服务器持有，程序关着也会成交"))
 	switch {
 	case on:
 		b.Background(k.chosen).Border(1, k.accent.Alpha(0.5))

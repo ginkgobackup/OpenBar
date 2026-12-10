@@ -103,9 +103,10 @@ type mt5ReduceLine struct {
 	Off int     `json:"-"`
 }
 
-// mt5ReduceCarry is the line the pointer has taken: a new one being drawn, or
-// one already on the chart being moved. Nothing is watched and nothing is
-// sent until the next press puts it down.
+// mt5ReduceCarry is the line the pointer has taken: a new one being drawn,
+// which is stood by a press, or one already on the chart being moved, which is
+// the pointer's only while the drag that took it holds it. Nothing is watched
+// and nothing is sent until it is put down.
 type mt5ReduceCarry struct {
 	Key       string // "" while the line is new
 	Ticket    int64
@@ -115,6 +116,14 @@ type mt5ReduceCarry struct {
 	IsStop    bool
 	Volume    float64
 	IsPercent bool
+
+	// PressY is where the pane was pressed to take the line, and Moved is
+	// that press become a drag. A line already on the chart is not the
+	// pointer's until the button has been held and travelled grabSlop: a
+	// click on the line, or on the tag that names it, is how the price is
+	// read, and it must leave the line exactly where it stands.
+	PressY float32
+	Moved  bool
 }
 
 // mt5ReduceState is the panel's own state. It is part of the MT5 panel's

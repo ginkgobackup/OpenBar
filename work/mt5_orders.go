@@ -49,6 +49,12 @@ type mt5OrderStopCarry struct {
 	From   float64
 	Symbol string
 	Fresh  bool
+
+	// PressY is where the pane was pressed to take the line, and Moved is
+	// that press become a drag: a line already on the chart is the pointer's
+	// only once the button has been held and has travelled grabSlop.
+	PressY float32
+	Moved  bool
 }
 
 // mt5OrdersOf is every pending order of the chart's market, highest price
@@ -271,10 +277,12 @@ func (a *application) mt5SendOrderStops(o mt5trade.Order, sl, tp float64) {
 }
 
 // mt5OrderStopInput takes the pointer for a waiting order's protective lines,
-// before the lines of a position and the pair drawn for the next order. A
-// press within reach of one takes it, the pointer carries it, and letting go
-// sends the modify; one drawn from nothing follows until a press stands it.
-// It reports whether it took the event.
+// before the lines of a position and the pair drawn for the next order. A line
+// already on the chart is moved by a drag — the press lands within reach, the
+// pointer travels grabSlop, and the release sends the modify — so a press that
+// never moves reads the line and changes nothing. One drawn from nothing
+// follows the pointer until a press stands it. It reports whether it took the
+// event.
 func (a *application) mt5OrderStopInput(ev ui.InputEvent, inPlot bool) bool {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() || !a.mapReady() {
@@ -284,6 +292,14 @@ func (a *application) mt5OrderStopInput(ev ui.InputEvent, inPlot bool) bool {
 	if c := s.OrderCarry; c != nil {
 		switch ev.Kind {
 		case ui.InputPointerMove:
+			// A line being drawn follows the pointer with no button held; a
+			// stop at rest waits for the button to be held and to travel.
+			if !c.Fresh && !c.Moved {
+				if math.Abs(float64(ev.Y-c.PressY)) <= grabSlop {
+					return true
+				}
+				c.Moved = true
+			}
 			yy := max(float32(0), min(ev.Y, a.plotH))
 			if price := mt5LinePrice(s.Spec, m.sc.at(yy, m.ax)); price > 0 {
 				c.Price = price
@@ -293,7 +309,15 @@ func (a *application) mt5OrderStopInput(ev ui.InputEvent, inPlot bool) bool {
 			if ev.Button != 0 {
 				return false
 			}
-			a.mt5OrderStopCommit()
+			// A line being drawn is stood by this press; one already on the
+			// chart is armed again, since its release never arrived or the
+			// send it ended in was refused.
+			if c.Fresh {
+				a.mt5OrderStopCommit()
+			} else {
+				c.Moved = false
+				c.PressY = ev.Y
+			}
 			return true
 		case ui.InputPointerUp:
 			if c.Fresh {
@@ -301,7 +325,15 @@ func (a *application) mt5OrderStopInput(ev ui.InputEvent, inPlot bool) bool {
 				// stands it, not a release.
 				return true
 			}
-			a.mt5OrderStopCommit()
+			// Letting go of a line dragged away from where it was taken from
+			// sends the modify; one let go of where it was taken from was
+			// never moved, and a round trip that changes nothing can still
+			// fail.
+			if c.Price != c.From {
+				a.mt5OrderStopCommit()
+			} else {
+				s.OrderCarry = nil
+			}
 			return true
 		}
 		return false
@@ -330,6 +362,7 @@ func (a *application) mt5OrderStopInput(ev ui.InputEvent, inPlot bool) bool {
 			}
 			s.OrderCarry = &mt5OrderStopCarry{
 				Ticket: o.Ticket, Which: w.which, Price: w.price, From: w.price, Symbol: o.Symbol,
+				PressY: ev.Y,
 			}
 			return true
 		}
@@ -518,7 +551,7 @@ func (a *application) mt5OrderStopChip(c *ui.Context, t *ui.Theme, k palette, o 
 	}
 	tip := lang.F("画一条%s线：点一下图表放下", name)
 	if price > 0 {
-		tip = lang.F("拿起%s线，拖到别处放下；✕ 清掉", name)
+		tip = lang.F("按住%s线拖动，松手落定；✕ 清掉", name)
 	}
 	b := ui.ButtonBase(c.Key(fmt.Sprintf("mt5-order-stop-%d-%s", o.Ticket, mt5StopName(which)))).
 		Height(18).PaddingX(5).Shrink(0).Center().Radius(3).Cursor(ui.CursorPointer).

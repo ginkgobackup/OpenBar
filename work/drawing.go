@@ -297,6 +297,14 @@ func channelOffset(m mapper, d *drawing) float32 {
 // hitTolerance is how near, in DIPs, the pointer must be to a line to take it.
 const hitTolerance = 6
 
+// grabSlop is how far the pointer must travel with the button still down
+// before a line at rest begins to follow it. A press that does not travel is a
+// click, and a click on a line — or on the tag that names its price — has to
+// leave the line where it stands: reading a number is not moving it, and a
+// line that answers a click is a line edited by every stray movement of the
+// hand. A drag is a deliberate act, three pixels of one is not.
+const grabSlop = 3
+
 // hits reports whether x, y is on d.
 func (a *application) hits(m mapper, d *drawing, x, y float32) bool {
 	x0, y0 := m.xy(d.Pts[0])

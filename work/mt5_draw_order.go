@@ -45,15 +45,11 @@ const (
 
 // mt5LineTagH is the height of the tag drawn on a line, and the tag is the
 // handle a trader aims at: it is centred on its line, so it reaches half its
-// height either way, which is the reach a press has. mt5LineTap is how far the
-// pointer may travel between that press and its release and still be the click
-// it looks like. The reach is a tag and not the hairline a drawing is given
-// because a press that lands on the tag and does nothing reads as a click that
-// was not heard — which is how taking a line came to cost several of them.
-const (
-	mt5LineTagH = 22
-	mt5LineTap  = 3
-)
+// height either way, which is the reach a press has. The reach is a tag and
+// not the hairline a drawing is given because a press that lands on the tag
+// reads as a press on the line — the line is aimed at by the number on it.
+// Taking it still costs a drag: see grabSlop.
+const mt5LineTagH = 22
 
 // mt5LineOrder is the pair of lines standing for the next order: the stop and
 // the target as they are drawn, and where the last frame put them, which is
@@ -62,33 +58,34 @@ type mt5LineOrder struct {
 	SL, TP float64
 
 	// Drag is the line in the pointer's hand: neither, the stop, or the
-	// target. A press within reach takes one, it follows the pointer with no
-	// button held, and the next press puts it down — the same gesture the
-	// lines that close a position use, so a trader can let go of the mouse
-	// and read the numbers while the line moves. A line taken and dragged
-	// is put down by the release itself: one press is the whole gesture,
-	// and the click is what stays in hand.
+	// target. A press within reach takes one only once the pointer has
+	// travelled while the button is down: it follows the pointer for as
+	// long as the button is, and the release puts it down. A press that
+	// does not travel takes nothing at all — a click on a line, or on the
+	// tag that names its price, leaves the pair exactly where it stands.
 	Drag int
 
 	// PressY is where on the pane the press that took the line fell, in the
-	// chart's own pixels. A release there is a click, which leaves the line
-	// in hand to be read; a release anywhere else is a drag, which puts it
-	// down where it was left. Without it, a press and its release are two
-	// presses to the eye — one that took and one that put down — and the
-	// line has to be taken again to move it a second time.
+	// chart's own pixels: the press is a click until the pointer has moved
+	// grabSlop away from it, and only then does the line start to follow.
 	PressY float32
+
+	// Moved is the press become a drag: the pointer has travelled past
+	// grabSlop with the button down, so the line is the pointer's until it
+	// is let go. A release without it is a click, and a line is not taken
+	// by a click.
+	Moved bool
 
 	// DragSL and DragTP are the pair as it stood when the line was taken.
 	// Escape puts them back: a drag that ends in the wrong place costs
 	// nothing until something else is done with the pair.
 	DragSL, DragTP float64
 
-	// Dropped is set when a carried line has been put down — by the release
-	// that ends a drag, or by the press that puts a clicked line down. The
-	// pair then stands where it was left, and Escape is still the way to
-	// take that back: a line let go of a pixel or two from where it was
-	// meant is the same mistake as one dragged there, and the trader should
-	// not have to take it again to undo it. One drop, one Escape.
+	// Dropped is set by the release that puts a dragged line down. The pair
+	// then stands where it was left, and Escape is still the way to take
+	// that back: a line let go of a pixel or two from where it was meant is
+	// the same mistake as one dragged there, and the trader should not have
+	// to take it again to undo it. One drop, one Escape.
 	Dropped bool
 
 	// Symbol is the market the lines were drawn for: they stand for one
@@ -423,7 +420,7 @@ func (a *application) mt5LineButton(c *ui.Context, t *ui.Theme, k palette, compa
 	}
 	b := ui.ButtonBase(c.Key("mt5-line")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(label).
-		Tooltip(lang.T("在现价上下各画一条线并跟随鼠标，点一下图表落定（Esc 取消）：止损线在现价下方是买多，在上方是卖空；落定后按住止损线或止盈线拖动即可移动，松手落下（也可以点一下拿起、再点一下放下），Esc 把线放回移动前的位置，然后按市价下单"))
+		Tooltip(lang.T("在现价上下各画一条线并跟随鼠标，点一下图表落定（Esc 取消）：止损线在现价下方是买多，在上方是卖空；落定后按住止损线或止盈线拖动即可移动，松手落下，点线或标签不会移动它，Esc 把线放回移动前的位置，然后按市价下单"))
 	switch {
 	case on:
 		b.Background(k.chosen).Border(1, k.accent.Alpha(0.5))
@@ -475,7 +472,7 @@ func (a *application) mt5LineSendButton(c *ui.Context, t *ui.Theme, k palette, p
 	}
 	if s.Line.carried() {
 		// A line still carried is not the price the trader means yet.
-		ready, tip = false, lang.T("先点一下图表，把这条线放下")
+		ready, tip = false, lang.T("先松开鼠标，把这条线放下")
 	}
 	b := ui.ButtonBase(c.Key("mt5-line-send-bar")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(label).Border(1, tint.Alpha(0.45)).Disabled(!ready)
@@ -576,9 +573,11 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 			return true
 		}
 		if s.Line.carried() {
-			// A line being carried is put down by the next press, and
-			// that press is the line's own: nothing else acts under it.
-			s.Line.Drag = mt5LineDragNone
+			// A press while a line is still in hand is a release that never
+			// arrived — the button came up outside the window. The line is
+			// put down where it stands rather than left holding the pointer:
+			// nothing may stay in hand with no button keeping it there.
+			s.Line.Drag, s.Line.Moved = mt5LineDragNone, false
 			s.Line.Dropped = true
 			return true
 		}
@@ -621,10 +620,13 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 		}
 		// Where the pair stands is kept with the line that was taken:
 		// Escape puts both back where they were. Where the press fell is
-		// kept as well, so that the release can tell a drag from a click.
+		// kept as well: the line does not move until the pointer has
+		// travelled grabSlop away from it, so a press that never moves
+		// takes nothing.
 		s.Line.Drag = take
 		s.Line.DragSL, s.Line.DragTP = s.Line.SL, s.Line.TP
 		s.Line.PressY = ev.Y
+		s.Line.Moved = false
 		s.Line.Dropped = false
 		return true
 	case ui.InputPointerMove:
@@ -643,6 +645,17 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 		}
 		if !s.Line.carried() {
 			return false
+		}
+		// A press is a click until the pointer has travelled: the line is
+		// the pointer's only once the button has been held long enough to
+		// say so, and until then the press is taken and nothing moves. The
+		// move is taken either way, so that the chart does not pan under a
+		// line about to be dragged.
+		if !s.Line.Moved {
+			if math.Abs(float64(ev.Y-s.Line.PressY)) <= grabSlop {
+				return true
+			}
+			s.Line.Moved = true
 		}
 		// The carried line stays under the pointer whatever the buttons are
 		// doing, and the pointer is held inside the pane so the line can
@@ -666,15 +679,15 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 		if !s.Line.carried() {
 			return false
 		}
-		// A line dragged and let go is put down where it was left: the hand
-		// that moved it is the hand that meant it, and one press is the
-		// whole gesture. A line taken and let go without being moved is a
-		// click, and stays in hand — a trader reads the numbers while it
-		// stands, and the next press puts it down.
-		if math.Abs(float64(ev.Y-s.Line.PressY)) > mt5LineTap {
-			s.Line.Drag = mt5LineDragNone
-			s.Line.Dropped = true
-		}
+		// Letting go of a line that was dragged puts it down where it was
+		// left: the hand that moved it is the hand that meant it, and one
+		// press is the whole gesture. A press that never moved takes
+		// nothing, so the release leaves the pair not only where it stood
+		// but out of hand as well — a line that answers a click is a line
+		// edited by every stray movement of the mouse.
+		moved := s.Line.Moved
+		s.Line.Drag, s.Line.Moved = mt5LineDragNone, false
+		s.Line.Dropped = moved
 		return true
 	}
 	return false
@@ -830,7 +843,7 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 		})
 	}
 	slNotes := []string{}
-	slTip := lang.T("止损线：点一下拿起（按住拖动也行），再点一下放下；在现价下方是买多，在上方是卖空")
+	slTip := lang.T("止损线：按住拖动，松手放下；在现价下方是买多，在上方是卖空")
 	// A short's stop is carried a spread above the line, since the ask is what
 	// reaches it; the price the terminal will hold is therefore not the price
 	// drawn, and the tag says which one it is. A long's is the line itself,
@@ -839,10 +852,10 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 		slNotes = append(slNotes, lang.F("终端 %s", mt5PriceText(req.SL, s.Spec.Digits)))
 		slTip += lang.T("；空单按卖价成交，终端里的止损比这条线高一个点差")
 	}
-	// The line in hand says what the next press does, and the way out of it:
+	// The line in hand says what letting go does, and the way back from it:
 	// a price moved by eye is read while it moves, not after it has landed.
 	if s.Line.Drag == mt5LineDragSL {
-		slNotes = append(slNotes, lang.T("再点一下放下，Esc 放弃"))
+		slNotes = append(slNotes, lang.T("松开放下，Esc 放回原位"))
 	}
 	// A line the pane does not show has no tag: the tag is the line's reading,
 	// and one held at the edge of the chart would name a price that is not on
@@ -853,9 +866,9 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 	if !s.Line.NoTP && s.Line.TPOff == 0 {
 		var tpNotes []string
 		if s.Line.Drag == mt5LineDragTP {
-			tpNotes = append(tpNotes, lang.T("再点一下放下，Esc 放弃"))
+			tpNotes = append(tpNotes, lang.T("松开放下，Esc 放回原位"))
 		}
-		tag("mt5-line-tp", s.Line.TPY, k.up, lang.T("止盈线：点一下拿起（按住拖动也行），再点一下放下；要在现价的另一侧"), tpNotes, tpText, gainText, rrText)
+		tag("mt5-line-tp", s.Line.TPY, k.up, lang.T("止盈线：按住拖动，松手放下；要在现价的另一侧"), tpNotes, tpText, gainText, rrText)
 	}
 	// The order itself, on the line of the price it fills at.
 	label, tip, ready := lang.T("按画线下单"), "", blocked == "" && err == nil
@@ -884,7 +897,7 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 		ready, tip = false, lang.T("先在图表上点击一下，把两条线落定")
 	}
 	if s.Line.carried() {
-		ready, tip = false, lang.T("先点一下图表，把这条线放下")
+		ready, tip = false, lang.T("先松开鼠标，把这条线放下")
 	}
 	ui.Row(c.Key("mt5-line-order")).Absolute().Right(axisW+8).Top(place(s.Line.EY)).Gap(4).AlignItems(ui.Center).
 		Padding(3, 6).Radius(4).Background(k.field).Border(1, tint.Alpha(0.7)).
@@ -895,7 +908,7 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 			fixedText(c, ui.Span{Text: lang.T("移动鼠标定位，点击图表落定，Esc 取消"), Size: 11, Weight: 400, Color: t.TextMuted})
 		}
 		if s.Line.carried() {
-			fixedText(c, ui.Span{Text: lang.T("再点一下图表，把这条线放下"), Size: 11, Weight: 400, Color: t.TextMuted})
+			fixedText(c, ui.Span{Text: lang.T("松手就落定，Esc 放回原位"), Size: 11, Weight: 400, Color: t.TextMuted})
 		}
 		b := ui.ButtonBase(c.Key("mt5-line-send")).Height(22).PaddingX(8).Shrink(0).Center().Radius(4).
 			Cursor(ui.CursorPointer).Label(label).Border(1, tint.Alpha(0.45)).Disabled(!ready)

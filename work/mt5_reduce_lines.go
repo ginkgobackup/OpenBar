@@ -884,9 +884,13 @@ func (a *application) mt5ReduceShownOn(l mt5ReduceLine) bool {
 }
 
 // mt5ReduceLineInput takes the pointer for the lines, before the drawings and
-// before the chart pans: a press within reach of a line takes it, and from
-// then on it follows the pointer with no button held until the next press puts
-// it down. It reports whether it took the event.
+// before the chart pans. A line at rest is the pointer's only for the drag that
+// takes it: the button goes down within reach of the line, the pointer travels
+// grabSlop, and from there the line follows until the button comes up — which
+// is what puts it down. A press that never moves takes nothing, so reading a
+// line and pressing on it cannot cost a price. A line being drawn follows the
+// pointer without a button and is stood by a press. It reports whether it took
+// the event.
 func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 	s := a.mt5View()
 	r := &s.Reduce
@@ -910,7 +914,15 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 			return false
 		}
 		if c != nil {
-			a.mt5ReduceLineCommit()
+			// The press that stands a line still following the pointer; a
+			// line already on the chart is armed again instead, so that a
+			// drag whose release never arrived can still be let go of.
+			if c.Key == "" {
+				a.mt5ReduceLineCommit()
+			} else {
+				c.Moved = false
+				c.PressY = ev.Y
+			}
 			return true
 		}
 		for i := range r.Lines {
@@ -929,6 +941,7 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 				r.Carry = &mt5ReduceCarry{
 					Key: l.Key, Ticket: l.Ticket, Symbol: l.Symbol, Price: l.Price,
 					From: l.Price, IsStop: l.IsStop, Volume: l.Volume, IsPercent: l.IsPercent,
+					PressY: ev.Y,
 				}
 				a.mt5ReduceTouch()
 				return true
@@ -939,15 +952,35 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 		if c == nil {
 			return false
 		}
+		// A line being drawn follows the pointer with no button held: that
+		// is the drawing, and it is stood by a press. A line at rest is the
+		// pointer's only after the button has been held and has travelled.
+		if c.Key != "" && !c.Moved {
+			if math.Abs(float64(ev.Y-c.PressY)) <= grabSlop {
+				return true
+			}
+			c.Moved = true
+		}
 		yy := max(float32(0), min(ev.Y, a.plotH))
 		if price := mt5LinePrice(s.Spec, m.sc.at(yy, m.ax)); price > 0 {
 			c.Price = price
 		}
 		return true
 	case ui.InputPointerUp:
-		// The press that took the line is over; the line stays with the
-		// pointer until the next press puts it down.
-		return c != nil
+		if c == nil || c.Key == "" {
+			// A line still being drawn waits for its press: the release of
+			// the button that started it is not a press on the chart.
+			return c != nil
+		}
+		// Letting go of a dragged line puts it down where it was left. A
+		// line let go of where it was taken from is dropped instead: it is
+		// not a move, and nothing is written for a click.
+		if c.Price != c.From {
+			a.mt5ReduceLineCommit()
+		} else {
+			r.Carry = nil
+		}
+		return true
 	}
 	return false
 }
@@ -1137,10 +1170,10 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 		} else if l.Armed {
 			extra = lang.F("已确认，等 %s", mt5PriceText(l.Extreme, s.Spec.Digits))
 		}
-		tip := lang.T("点一下跟随鼠标，再点一下放下")
+		tip := lang.T("按住拖动，松手落定")
 		hint := ""
 		if carried {
-			hint = lang.T("再点一下放下")
+			hint = lang.T("松手落定")
 		}
 		spans := []ui.Span{
 			{Text: text, Size: 11, Weight: 400, Color: t.Text, Features: "tnum"},
@@ -1194,6 +1227,6 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 		}
 		tag("mt5-reduce-carry", r.CarryY, col, tip, spans...)
 		row("mt5-reduce-carry", r.CarryY+24, col, mt5ReduceLine{Key: "mt5-reduce-carry"}, true,
-			lang.T("再点一下放下"))
+			lang.T("松手落定"))
 	}
 }

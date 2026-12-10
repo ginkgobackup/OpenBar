@@ -101,8 +101,8 @@ type mt5TradeState struct {
 
 	// StopLevels is where each position's protective prices sat on the chart
 	// as the last frame drew them, and StopCarry is the one the pointer has
-	// taken: it follows the pointer until the next press puts it down, and
-	// putting it down is what sends it.
+	// taken: it follows the pointer for the drag that took it, and the release
+	// that puts it down is what sends it.
 	StopLevels []mt5PosStop
 	StopCarry  *mt5StopCarry
 

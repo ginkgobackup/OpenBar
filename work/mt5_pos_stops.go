@@ -15,9 +15,10 @@ import (
 // A position's protective prices, drawn where they act. A stop is the one
 // thing about a position a trader moves while watching the price, and typing
 // it into a box means looking away from the chart to do it. So each stop is a
-// line on the chart, taken by a press and carried by the pointer until the
-// next press puts it down — the same way the lines drawn for the next order
-// are — and putting it down is what sends it to the server.
+// line on the chart, moved by a drag — a press takes it, the pointer travelling
+// with the button down moves it, and the release puts it down — and putting it
+// down is what sends it to the server. A press that does not travel is a click,
+// and a click reads a line rather than moving it.
 //
 // A stop a position does not carry is drawn from the mark on its pill rather
 // than from a handle printed for it: a handle at a price nobody set is a price
@@ -58,12 +59,12 @@ type mt5PosStop struct {
 	Off int
 }
 
-// mt5StopCarry is the protective price the pointer has. It follows the pointer
-// with no button held, and the next press puts it down — the gesture the lines
-// that close a position use, so a trader can let go of the mouse and read the
-// numbers while the line moves. Escape lets it go and sends nothing. Nothing
-// goes to the server while the line is still in hand, since a line under the
-// pointer is not yet the price meant.
+// mt5StopCarry is the protective price the pointer has. A stop already on the
+// chart is the pointer's only for the drag that takes it: the line follows
+// while the button is down, and the release puts it down and sends it. A line
+// being drawn follows without a button and is stood by a press. Escape lets
+// either go and sends nothing. Nothing goes to the server while the line is
+// still in hand, since a line under the pointer is not yet the price meant.
 //
 // Which of the two a drawn line is, is not decided by the press that began it:
 // it is read from the price against the position's own opening price every
@@ -81,6 +82,14 @@ type mt5StopCarry struct {
 	// none at all — the line is drawn either way, and the stop it becomes is
 	// the one on the side it was put down.
 	Fresh bool
+
+	// PressY is where the pane was pressed to take the stop, and Moved is
+	// that press become a drag. A stop on the chart is the pointer's only
+	// once the button has been held and has travelled grabSlop: a click on
+	// the line, or on the tag that names its price, leaves it where the
+	// server holds it.
+	PressY float32
+	Moved  bool
 }
 
 // mt5StopName is what a line is called.
@@ -358,13 +367,13 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 			col = k.up
 		}
 		carried := s.StopCarry != nil && s.StopCarry.Ticket == lv.Ticket && s.StopCarry.Which == lv.Which
-		tip := lang.T("按住标签或这条线拖动它，再点一下图表落定")
+		tip := lang.T("按住标签或这条线拖动它，松手就落定")
 		hint, ink := "", col
 		if carried {
-			// A line in hand says what the next press does, and says so in
-			// red where the server would refuse the price it is at: the
-			// refusal is read while the line moves, not after it is down.
-			hint = lang.T("再点一下落定，Esc 放弃")
+			// A line in hand says what letting go does, and says so in red
+			// where the server would refuse the price it is at: the refusal
+			// is read while the line moves, not after it is down.
+			hint = lang.T("松开落定，Esc 放弃")
 			if why := a.mt5StopRefusal(lv.Pos, lv.Which, lv.Price); why != "" {
 				hint, tip, ink = lang.T("这里不能放"), why, k.down
 			}
@@ -517,9 +526,13 @@ func mt5StopShort(which int) string {
 }
 
 // mt5PosStopInput takes the pointer for the stops, before the lines drawn for
-// the next order and before the chart pans. A press within reach of a stop
-// takes it; from then on it follows the pointer until the next press puts it
-// down and sends it. It reports whether it took the event.
+// the next order and before the chart pans. A stop already on the chart is the
+// pointer's only for the drag that takes it: the button goes down within reach,
+// the pointer travels grabSlop, and the release puts it down and sends it. A
+// press that never moves takes nothing and sends nothing, so a line under a
+// click is a line nothing happened to. A line being drawn follows the pointer
+// without a button and is stood by a press. It reports whether it took the
+// event.
 func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() || !a.mapReady() {
@@ -544,7 +557,17 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 			return false
 		}
 		if s.StopCarry != nil {
-			a.mt5StopCommit()
+			// A line still being drawn is stood by this press; a stop
+			// already on the chart is armed again — the release of the drag
+			// that should have ended it never arrived, or the send it ended
+			// in was refused and the line is still the trader's. The price
+			// it stands at is kept either way.
+			if s.StopCarry.Fresh {
+				a.mt5StopCommit()
+			} else {
+				s.StopCarry.Moved = false
+				s.StopCarry.PressY = ev.Y
+			}
 			return true
 		}
 		for _, lv := range s.StopLevels {
@@ -558,7 +581,7 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 			if math.Abs(float64(yy-ev.Y)) <= hitTolerance {
 				s.StopCarry = &mt5StopCarry{
 					Ticket: lv.Ticket, Which: lv.Which, Price: lv.Price,
-					From: lv.Price, Symbol: lv.Pos.Symbol,
+					From: lv.Price, Symbol: lv.Pos.Symbol, PressY: ev.Y,
 				}
 				return true
 			}
@@ -567,6 +590,14 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 	case ui.InputPointerMove:
 		if s.StopCarry == nil {
 			return false
+		}
+		// A line being drawn follows the pointer with no button held; a
+		// stop at rest waits for the button to be held and to travel.
+		if !s.StopCarry.Fresh && !s.StopCarry.Moved {
+			if math.Abs(float64(ev.Y-s.StopCarry.PressY)) <= grabSlop {
+				return true
+			}
+			s.StopCarry.Moved = true
 		}
 		// A carried stop stays under the pointer whatever the buttons are
 		// doing, and the pointer is held inside the pane so the line can
@@ -586,12 +617,21 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 		}
 		return true
 	case ui.InputPointerUp:
-		// Letting go of the button puts nothing down. A line is stood by a
-		// press, the way the lines that close a position are: the release
-		// is where the price is read, not where it is sent. The press that
-		// began the drag is still taken, so that the chart does not pan
-		// under a line being moved.
-		return s.StopCarry != nil
+		// The release is what puts a dragged stop down, and putting it down
+		// is what sends it: one press and one drag are the whole gesture,
+		// the way a terminal holds a line to the pointer. A line let go of
+		// where it was taken from is let go of and nothing more — a round
+		// trip that changes nothing can still fail. A line being drawn is
+		// stood by a press, not by the button the drawing started with.
+		if s.StopCarry == nil || s.StopCarry.Fresh {
+			return s.StopCarry != nil
+		}
+		if s.StopCarry.Price != s.StopCarry.From {
+			a.mt5StopCommit()
+		} else {
+			s.StopCarry = nil
+		}
+		return true
 	}
 	return false
 }

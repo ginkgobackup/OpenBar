@@ -87,9 +87,11 @@ func TestMT5ReduceLineIsDrawnAndStoodOnTheChart(t *testing.T) {
 	}
 }
 
-// A line already on the chart is taken by a press near it and put down again
-// by the next press, wherever that press is.
-func TestMT5ReduceLineIsCarriedByAPress(t *testing.T) {
+// A line already on the chart is moved by a drag and by nothing else: the
+// button goes down on the line, the pointer travels, and the release puts it
+// down where it was left. A press that never moves takes nothing, so a click
+// on the line — or on the tag that names its price — costs no price at all.
+func TestMT5AReduceLineIsMovedByADragAndNothingElse(t *testing.T) {
 	a, tt, p := mt5TestLines(t)
 	s := a.mt5View()
 	a.mt5ReduceLineStart(p.Ticket, false)
@@ -102,20 +104,43 @@ func TestMT5ReduceLineIsCarriedByAPress(t *testing.T) {
 	// The tester presses where the window is, and the chart's own top is
 	// a.bounds.Y down the window.
 	y := m.y(l.Price) + a.bounds.Y
+	// A click on the line, and the pointer wandering afterwards, is how a
+	// line is read. Nothing follows the pointer, and no price changes.
 	tt.Press(100, y)
-	if s.Reduce.Carry == nil || s.Reduce.Carry.Key != l.Key {
-		t.Fatal("a press on the line did not take it")
-	}
 	tt.Release(100, y)
 	tt.Move(100, y-60)
-	if math.Abs(s.Reduce.Carry.Price-l.Price) < 1e-9 {
-		t.Fatal("the line did not follow the pointer once taken")
-	}
-	tt.Press(100, y-60)
+	tt.Frame()
 	if s.Reduce.Carry != nil {
-		t.Fatal("the next press did not put the line down")
+		t.Fatalf("a click on the line left %+v in hand", s.Reduce.Carry)
 	}
-	if len(s.Reduce.Lines) != 1 || s.Reduce.Lines[0].Price == l.Price {
+	if s.Reduce.Lines[0].Price != l.Price {
+		t.Fatalf("a click moved the line to %v, want %v", s.Reduce.Lines[0].Price, l.Price)
+	}
+	// A press that travels less than grabSlop is still a click: the line does
+	// not so much as wobble.
+	tt.Press(100, y)
+	tt.Move(100, y+2)
+	tt.Release(100, y+2)
+	tt.Frame()
+	if s.Reduce.Carry != nil || s.Reduce.Lines[0].Price != l.Price {
+		t.Fatalf("a press that did not travel moved the line to %v", s.Reduce.Lines[0].Price)
+	}
+	// The drag is the gesture: the line follows while the button is down, and
+	// the release puts it down.
+	tt.Press(100, y)
+	tt.Move(100, y-60)
+	if s.Reduce.Carry == nil {
+		t.Fatal("the drag did not take the line")
+	}
+	if math.Abs(s.Reduce.Carry.Price-l.Price) < 1e-9 {
+		t.Fatal("the line did not follow the pointer once the drag started")
+	}
+	tt.Release(100, y-60)
+	tt.Frame()
+	if s.Reduce.Carry != nil {
+		t.Fatal("letting go left the line in the pointer's hand")
+	}
+	if math.Abs(s.Reduce.Lines[0].Price-l.Price) < 1e-9 {
 		t.Fatal("the line was not moved")
 	}
 }
@@ -633,9 +658,17 @@ func TestMT5AReduceLineBelongsToTheChartItWasDrawnOn(t *testing.T) {
 			t.Fatalf("%s: the line at %v is off the pane, so the press proves nothing", what, l.Price)
 		}
 		tt.Press(100, y)
-		tt.Release(100, y)
+		// A line is taken by a drag, not by a press: the pointer has to
+		// travel before the line is the trader's.
+		tt.Move(100, y+10)
 		took := s.Reduce.Carry != nil
-		s.Reduce.Carry = nil
+		if took {
+			// Let go of where it was taken from: nothing is written for a
+			// line taken and abandoned.
+			tt.Key(0, ui.KeyEscape)
+			tt.Frame()
+		}
+		tt.Release(100, y+10)
 		return took
 	}
 	if !tt.HasText(tag) {

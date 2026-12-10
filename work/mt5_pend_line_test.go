@@ -150,7 +150,8 @@ func TestMT5PendLineDropsWithoutSending(t *testing.T) {
 }
 
 // A line just drawn follows the pointer until a click stands it, and a stood
-// line is taken up again by a click on it — the way a reduce line behaves.
+// line is moved by a drag: the press takes it, the pointer has to travel
+// before it follows, and the release puts it down. A press alone moves nothing.
 func TestMT5PendLineFollowsThePointerUntilStood(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
@@ -188,11 +189,35 @@ func TestMT5PendLineFollowsThePointerUntilStood(t *testing.T) {
 		t.Fatalf("a stood line did not open the confirmation: %v", s.Message)
 	}
 	s.Pending = nil
-	// A press on the stood line takes it up again.
+	// A press on the stood line takes it, and pressing alone moves nothing:
+	// the line is read by clicking on it.
+	stood := l.Price
 	tt.Press(400, y)
+	if !l.holding() || l.Placing {
+		t.Fatalf("a press on the stood line took %+v", l)
+	}
 	tt.Release(400, y)
-	if !l.Held {
-		t.Fatal("a press on the stood line did not take it up")
+	tt.Move(400, y-60)
+	if l.holding() {
+		t.Fatal("a click left the line in the pointer's hand")
+	}
+	if !closeEnough(l.Price, stood) {
+		t.Fatalf("a click moved the line to %v, want %v", l.Price, stood)
+	}
+	// The drag is the gesture: it follows while the button is down, and the
+	// release stands it where it was left.
+	tt.Press(400, y)
+	tt.Move(400, y-60)
+	if !l.holding() || closeEnough(l.Price, stood) {
+		t.Fatalf("the drag did not carry the line: %+v", l)
+	}
+	want := mt5LinePrice(s.Spec, a.mapper().sc.at(y-60-a.bounds.Y, a.mapper().ax))
+	tt.Release(400, y-60)
+	if l.holding() {
+		t.Fatal("letting go left the line in the pointer's hand")
+	}
+	if !closeEnough(l.Price, want) {
+		t.Fatalf("the line stands at %v, want the price it was let go at, %v", l.Price, want)
 	}
 	shot(t, tt, "mt5-pend-line-follow")
 }

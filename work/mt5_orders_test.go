@@ -92,6 +92,13 @@ func TestMT5OrderStopsAreDragged(t *testing.T) {
 	o := s.Orders[0]
 	y := a.mapper().y(o.SL) + a.bounds.Y
 	tt.Move(400, y)
+	// A press that does not travel is a click: the line is read, nothing is
+	// carried, and the server is not asked to modify anything.
+	tt.Press(400, y)
+	tt.Release(400, y)
+	if s.OrderCarry != nil || s.Writing {
+		t.Fatalf("a click on the stop carried or sent it: %+v", s.OrderCarry)
+	}
 	tt.Press(400, y)
 	if s.OrderCarry == nil || s.OrderCarry.Ticket != o.Ticket || s.OrderCarry.Which != mt5StopSL {
 		t.Fatalf("the stop was not taken: %+v", s.OrderCarry)

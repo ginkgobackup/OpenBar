@@ -253,11 +253,12 @@ func TestMT5DrawnPairFollowsThePointerUntilPlaced(t *testing.T) {
 	}
 }
 
-// The stop is carried the way the target is, and the way the lines that close
-// a position are: a press within reach takes it, it follows the pointer with
-// no button held, and the next press puts it down. It is the line that says
-// which way the order goes, so it is the one that has to be movable.
-func TestMT5DrawnStopLineIsCarried(t *testing.T) {
+// The stop is moved by a drag, and by nothing less: a press within reach takes
+// it, the pointer travelling with the button down moves it, and the release
+// puts it down. A press that never travels takes the line and no more, so the
+// click that reads a line is not the click that moves it. It is the line that
+// says which way the order goes, so it is the one that has to be movable.
+func TestMT5DrawnStopLineIsMovedByADrag(t *testing.T) {
 	a, tt := mt5TestLine(t)
 	s := a.mt5View()
 	tt.Frame()
@@ -283,27 +284,29 @@ func TestMT5DrawnStopLineIsCarried(t *testing.T) {
 	stood := s.Line.SL
 	m = a.mapper()
 	y = m.y(stood) + a.bounds.Y
-	// A press on the stop takes it, and the button coming up does not put it
-	// down: the line is read while it moves, not while a button is held.
+	// A press on the stop takes it, and the button coming up where it went
+	// down takes nothing further: the line is read by pressing on it.
 	tt.Press(x, y)
 	if s.Line.Drag != mt5LineDragSL {
 		t.Fatalf("a press on the landed stop took %d, want the stop", s.Line.Drag)
 	}
-	tt.Release(x, y)
+	// The pointer has to travel before the line follows it: a hand that
+	// shifts by a pixel while the button is down moves nothing.
+	tt.Move(x, y+2)
+	if !closeEnough(s.Line.SL, stood) {
+		t.Fatalf("the stop moved to %v under a press that did not travel", s.Line.SL)
+	}
 	tt.Move(x, y+40)
 	want := mt5LinePrice(s.Spec, m.sc.at(y+40-a.bounds.Y, m.ax))
 	if math.Abs(s.Line.SL-want) > 1e-9 {
 		t.Fatalf("the stop is at %v, want the price under the pointer, %v", s.Line.SL, want)
 	}
-	if s.Line.Drag != mt5LineDragSL {
-		t.Fatal("the stop went when the button did")
-	}
-	// The next press puts it down, and that press is the line's own.
-	tt.Press(x, y+40)
+	// Letting go puts it down where it was left: one press and one drag are
+	// the whole gesture, and nothing stays in hand afterwards.
 	tt.Release(x, y+40)
 	tt.Frame()
 	if s.Line.carried() {
-		t.Fatal("a press did not put the stop down")
+		t.Fatal("letting go of a dragged stop left it in hand")
 	}
 	if math.Abs(s.Line.SL-want) > 1e-9 {
 		t.Fatalf("the stop is at %v once it was put down, want %v", s.Line.SL, want)
@@ -336,7 +339,6 @@ func TestMT5DrawnLineIsLetGoWithEscape(t *testing.T) {
 	m = a.mapper()
 	y = m.y(stood) + a.bounds.Y
 	tt.Press(x, y)
-	tt.Release(x, y)
 	tt.Move(x, y+60)
 	if closeEnough(s.Line.SL, stood) {
 		t.Fatal("the carried stop did not move, so there is nothing to abandon")
@@ -349,6 +351,13 @@ func TestMT5DrawnLineIsLetGoWithEscape(t *testing.T) {
 	if !closeEnough(s.Line.SL, stood) || !closeEnough(s.Line.TP, stoodTP) {
 		t.Fatalf("Escape left the pair at %v / %v, want %v / %v",
 			s.Line.SL, s.Line.TP, stood, stoodTP)
+	}
+	// The button was still down when Escape came: letting go afterwards is
+	// the end of a gesture that has nothing left to move.
+	tt.Release(x, y+60)
+	tt.Frame()
+	if s.Line.carried() {
+		t.Fatal("the release after Escape took the stop again")
 	}
 }
 
@@ -465,32 +474,30 @@ func mt5TestStoodPair(t *testing.T) (*application, *ui.Tester) {
 // What the trader aims at is the tag on the line, not the pixel the line is
 // drawn on: the tag is 22 tall and passes the pointer through to the line
 // under it. So the band that takes a line is the tag's, and a press anywhere
-// in it takes it — the press that lands in the tag and does nothing reads as
-// a click that was not heard, and is the reason a line used to be taken only
-// after a few of them.
+// in it takes it — and the press on its own moves nothing, whatever it lands
+// on: the price stands until the button has travelled.
 func TestMT5DrawnLineIsTakenAnywhereOnItsTag(t *testing.T) {
 	a, tt := mt5TestStoodPair(t)
 	s := a.mt5View()
 	m := a.mapper()
 	x := m.w - 40 + a.bounds.X
+	stood, stoodTP := s.Line.SL, s.Line.TP
 	for _, off := range []float32{0, -10, 10, -6, 6} {
 		y := m.y(s.Line.SL) + a.bounds.Y + off
 		tt.Press(x, y)
-		took := s.Line.Drag
-		// Letting go where it was pressed is a click: the line is the
-		// pointer's, to be read while it stands.
-		tt.Release(x, y)
-		if s.Line.Drag != took {
-			t.Fatalf("letting go %+.0f from the line put it down", off)
+		if s.Line.Drag != mt5LineDragSL {
+			t.Fatalf("a press %+.0f from the stop's line took %d, want the stop", off, s.Line.Drag)
 		}
-		if took != mt5LineDragSL {
-			t.Fatalf("a press %+.0f from the stop's line took %d, want the stop", off, took)
-		}
-		// Put it down again, for the next press.
-		tt.Press(x, y)
-		tt.Release(x, y)
+		// A press, a hand that shifts by a pixel, and a release: the line is
+		// where it stands, and it is no longer in hand afterwards.
+		tt.Move(x, y+1)
+		tt.Release(x, y+1)
+		tt.Frame()
 		if s.Line.carried() {
-			t.Fatalf("the press %+.0f from the line did not put the stop down", off)
+			t.Fatalf("letting go %+.0f from the line left it in hand", off)
+		}
+		if !closeEnough(s.Line.SL, stood) || !closeEnough(s.Line.TP, stoodTP) {
+			t.Fatalf("a click %+.0f from the line moved the pair to %v / %v", off, s.Line.SL, s.Line.TP)
 		}
 	}
 	// A press clear of both lines is the chart's: the lines are two handles,
@@ -632,11 +639,10 @@ func TestMT5ShortStopTagNamesThePriceTheTerminalHolds(t *testing.T) {
 	}
 }
 
-// The target is carried by a press and follows the pointer with no button
-// held, until the next press puts it down: a trader lets go of the mouse and
-// reads the numbers while the line moves. A target switched off is not there
-// to be taken.
-func TestMT5DrawnTargetLineIsCarried(t *testing.T) {
+// The target is moved the way the stop is: a press within reach takes it, the
+// pointer travels with the button down, and the release puts it down. A target
+// switched off is not there to be taken.
+func TestMT5DrawnTargetLineIsMovedByADrag(t *testing.T) {
 	a, tt := mt5TestLine(t)
 	s := a.mt5View()
 	tt.Frame()
@@ -660,15 +666,16 @@ func TestMT5DrawnTargetLineIsCarried(t *testing.T) {
 	if s.Line.Drag != mt5LineDragTP {
 		t.Fatalf("a press on the target line took %d, want the target", s.Line.Drag)
 	}
-	tt.Release(x, y)
 	tt.Move(x, y+40)
 	want := mt5LinePrice(s.Spec, m.sc.at(y+40-a.bounds.Y, m.ax))
 	if math.Abs(s.Line.TP-want) > 1e-9 {
 		t.Fatalf("the target is at %v, want the price under the pointer, %v", s.Line.TP, want)
 	}
-	tt.Press(x, y+40)
 	tt.Release(x, y+40)
 	tt.Frame()
+	if s.Line.carried() {
+		t.Fatal("letting go of a dragged target left it in hand")
+	}
 	tt.Frame()
 	// Switched off, there is no target line to take hold of.
 	a.mt5LineSetTP(false)
