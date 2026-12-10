@@ -352,6 +352,84 @@ func TestMT5DrawnLineIsLetGoWithEscape(t *testing.T) {
 	}
 }
 
+// Escape takes back a pair that is still following the pointer: it has not
+// been stood anywhere, so there is nothing to put back, and nothing to send —
+// the lines go and the module is left as it was before the button.
+func TestMT5DrawnLineIsCancelledBeforeItIsStood(t *testing.T) {
+	a, tt := mt5TestLine(t)
+	s := a.mt5View()
+	tt.Frame()
+	tt.Frame()
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.toggleMT5LineOrder()
+	tt.Frame()
+	tt.Frame()
+	if s.Line == nil || !s.Line.Placing {
+		t.Fatal("the pair is not following the pointer, so there is nothing to cancel")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if s.Line != nil {
+		t.Fatalf("Escape left the pair at %v / %v", s.Line.SL, s.Line.TP)
+	}
+	if s.Pending != nil {
+		t.Fatal("Escape sent the order the pair stood for")
+	}
+}
+
+// A line dragged and let go stands where it was left, and Escape puts the pair
+// back where it was taken from: the release is where the line was let go, not
+// yet what the trader means, and one Escape says so without taking it again.
+func TestMT5DrawnLineIsPutBackAfterItIsLetGo(t *testing.T) {
+	a, tt := mt5TestStoodPair(t)
+	s := a.mt5View()
+	stood, stoodTP := s.Line.SL, s.Line.TP
+	m := a.mapper()
+	x, y := m.w-40+a.bounds.X, m.y(stood)+a.bounds.Y
+	tt.Press(x, y)
+	tt.Move(x, y+40)
+	tt.Release(x, y+40)
+	tt.Frame()
+	if s.Line.carried() {
+		t.Fatal("letting go of a dragged line left it in hand")
+	}
+	if closeEnough(s.Line.SL, stood) {
+		t.Fatal("the stop was let go where it was taken, so there is nothing to put back")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !closeEnough(s.Line.SL, stood) || !closeEnough(s.Line.TP, stoodTP) {
+		t.Fatalf("Escape left the pair at %v / %v, want %v / %v",
+			s.Line.SL, s.Line.TP, stood, stoodTP)
+	}
+	// One drop, one Escape: the pair is the trader's again, and a second
+	// Escape has nothing left to undo.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if s.Line == nil {
+		t.Fatal("a second Escape took the pair off the chart")
+	}
+	// A line put down by the press rather than by the release is the same
+	// drop: taken, moved, stood with a press where it was left, and Escape
+	// still takes that back.
+	m = a.mapper()
+	y = m.y(stood) + a.bounds.Y
+	tt.Press(x, y)
+	tt.Move(x, y+40)
+	tt.Press(x, y+40)
+	tt.Frame()
+	if s.Line.carried() {
+		t.Fatal("the press did not put the stop down")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !closeEnough(s.Line.SL, stood) || !closeEnough(s.Line.TP, stoodTP) {
+		t.Fatalf("Escape left the pair at %v / %v, want %v / %v",
+			s.Line.SL, s.Line.TP, stood, stoodTP)
+	}
+}
+
 // closeEnough says two drawn prices are the same price, at the market's own
 // digits: the pair is rounded to the tick every time it is put back.
 func closeEnough(got, want float64) bool {

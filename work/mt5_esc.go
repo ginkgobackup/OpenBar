@@ -23,7 +23,11 @@ func (a *application) mt5Escapes(c *ui.Context) {
 	switch {
 	case s.StopCarry != nil:
 		c.OnShortcut(0, ui.KeyEscape, func() { a.afterBuild(a.mt5StopDrop) })
-	case s.Line != nil && s.Line.carried():
+	case s.Line != nil && s.Line.Placing:
+		// A pair still following the pointer has not been stood anywhere:
+		// there is nothing to put back, so Escape takes it away.
+		c.OnShortcut(0, ui.KeyEscape, func() { a.afterBuild(a.mt5LineCancel) })
+	case s.Line != nil && (s.Line.carried() || s.Line.Dropped):
 		c.OnShortcut(0, ui.KeyEscape, func() { a.afterBuild(a.mt5LineDrop) })
 	case s.Reduce.Carry != nil:
 		c.OnShortcut(0, ui.KeyEscape, func() { a.afterBuild(a.mt5ReduceLineDropCarry) })

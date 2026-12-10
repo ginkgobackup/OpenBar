@@ -79,9 +79,17 @@ type mt5LineOrder struct {
 	PressY float32
 
 	// DragSL and DragTP are the pair as it stood when the line was taken.
-	// Escape puts them back: a line dropped returns to where it was, and a
-	// drag that ends in the wrong place costs nothing.
+	// Escape puts them back: a drag that ends in the wrong place costs
+	// nothing until something else is done with the pair.
 	DragSL, DragTP float64
+
+	// Dropped is set when a carried line has been put down — by the release
+	// that ends a drag, or by the press that puts a clicked line down. The
+	// pair then stands where it was left, and Escape is still the way to
+	// take that back: a line let go of a pixel or two from where it was
+	// meant is the same mistake as one dragged there, and the trader should
+	// not have to take it again to undo it. One drop, one Escape.
+	Dropped bool
 
 	// Symbol is the market the lines were drawn for: they stand for one
 	// order in one market, so they go when the chart is another one.
@@ -415,7 +423,7 @@ func (a *application) mt5LineButton(c *ui.Context, t *ui.Theme, k palette, compa
 	}
 	b := ui.ButtonBase(c.Key("mt5-line")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(label).
-		Tooltip(lang.T("在现价上下各画一条线并跟随鼠标，点一下图表落定：止损线在现价下方是买多，在上方是卖空；落定后按住止损线或止盈线拖动即可移动，松手落下（也可以点一下拿起、再点一下放下；Esc 放弃移动），然后按市价下单"))
+		Tooltip(lang.T("在现价上下各画一条线并跟随鼠标，点一下图表落定（Esc 取消）：止损线在现价下方是买多，在上方是卖空；落定后按住止损线或止盈线拖动即可移动，松手落下（也可以点一下拿起、再点一下放下），Esc 把线放回移动前的位置，然后按市价下单"))
 	switch {
 	case on:
 		b.Background(k.chosen).Border(1, k.accent.Alpha(0.5))
@@ -571,6 +579,7 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 			// A line being carried is put down by the next press, and
 			// that press is the line's own: nothing else acts under it.
 			s.Line.Drag = mt5LineDragNone
+			s.Line.Dropped = true
 			return true
 		}
 		// Either line can be taken, and the nearer one is the one meant: two
@@ -616,6 +625,7 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 		s.Line.Drag = take
 		s.Line.DragSL, s.Line.DragTP = s.Line.SL, s.Line.TP
 		s.Line.PressY = ev.Y
+		s.Line.Dropped = false
 		return true
 	case ui.InputPointerMove:
 		if s.Line.Placing {
@@ -663,22 +673,38 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 		// stands, and the next press puts it down.
 		if math.Abs(float64(ev.Y-s.Line.PressY)) > mt5LineTap {
 			s.Line.Drag = mt5LineDragNone
+			s.Line.Dropped = true
 		}
 		return true
 	}
 	return false
 }
 
-// mt5LineDrop puts the carried line back where it was taken from and sends
+// mt5LineDrop puts the pair back where the line was taken from and sends
 // nothing. A line is moved by eye, so the price it is left at is not always
-// the price meant, and Escape is the way to say so.
+// the price meant, and Escape is the way to say so — whether the line is still
+// in hand or has just been put down.
 func (a *application) mt5LineDrop() {
-	l := a.mt5View().Line
-	if l == nil || !l.carried() {
+	s := a.mt5View()
+	l := s.Line
+	if l == nil || (!l.carried() && !l.Dropped) {
 		return
 	}
 	l.SL, l.TP = l.DragSL, l.DragTP
-	l.Drag = mt5LineDragNone
+	l.Ratio = mt5LineRatio(s.Spec, l.SL, l.TP)
+	l.Drag, l.Dropped = mt5LineDragNone, false
+}
+
+// mt5LineCancel takes back a pair that is still following the pointer. It has
+// never been stood on the chart, so there is no price it was taken from and
+// nothing to put back: the lines go, and the module is as it was before the
+// button.
+func (a *application) mt5LineCancel() {
+	s := a.mt5View()
+	if s.Line == nil || !s.Line.Placing {
+		return
+	}
+	s.Line = nil
 }
 
 // drawMT5LineOrder paints the two lines across the plot, in the very frame
@@ -866,7 +892,7 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 		// While the pair is still following the pointer the row says what
 		// a press does, since nothing is the trader's yet.
 		if s.Line.Placing {
-			fixedText(c, ui.Span{Text: lang.T("移动鼠标定位，点击图表落定"), Size: 11, Weight: 400, Color: t.TextMuted})
+			fixedText(c, ui.Span{Text: lang.T("移动鼠标定位，点击图表落定，Esc 取消"), Size: 11, Weight: 400, Color: t.TextMuted})
 		}
 		if s.Line.carried() {
 			fixedText(c, ui.Span{Text: lang.T("再点一下图表，把这条线放下"), Size: 11, Weight: 400, Color: t.TextMuted})
