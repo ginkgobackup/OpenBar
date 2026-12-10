@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"testing"
 
 	"candle/lang"
@@ -37,4 +38,89 @@ func TestMT5TheConfirmDialogFitsItsBox(t *testing.T) {
 		t.Fatalf("the dialog runs off the top of the window: it starts at %.1f", dlg.Y)
 	}
 	shot(t, tt, "mt5-confirm")
+}
+
+// The confirmation is drawn over the chart, and it is a dialog the trader
+// reads against the candles behind it: the pointer moves it out of the way,
+// as it moves the 持仓管理 panel, and it stays where it is put.
+func TestMT5TheConfirmDialogIsDragged(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	a.reviewMT5Entry(mt5trade.Buy)
+	if s.Pending == nil {
+		t.Fatalf("no dialog to drag: %s", s.Message)
+	}
+	tt.Frame()
+	tt.Frame()
+	before, ok := tt.Find(lang.T("确认 MT5 下单"))
+	if !ok {
+		t.Fatalf("the dialog was not drawn: %v", tt.Texts())
+	}
+	x, y := before.X+before.W/2, before.Y+before.H/2
+	const dx, dy = 36.0, 44.0
+	tt.Move(x, y)
+	tt.Frame()
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Move(x+dx, y+dy)
+	tt.Frame()
+	tt.Frame()
+	held, ok := tt.Find(lang.T("确认 MT5 下单"))
+	if !ok {
+		t.Fatalf("the dialog went while it was dragged: %v", tt.Texts())
+	}
+	if gx, gy := float64(held.X-before.X), float64(held.Y-before.Y); math.Abs(gx-dx) > 2 || math.Abs(gy-dy) > 2 {
+		t.Fatalf("the dialog moved (%.1f, %.1f) for a drag of (%.0f, %.0f)", gx, gy, dx, dy)
+	}
+	tt.Release(x+dx, y+dy)
+	tt.Frame()
+	if at := s.ConfirmAt; at.X == 0 && at.Y == 0 {
+		t.Fatal("the dialog did not keep where the pointer put it")
+	}
+	// However far it is taken, it stays where it can be caught again: it
+	// stops at the corner of the plot, and past that the pointer moves
+	// nothing. The steps are kept inside the window, since a move outside it
+	// is a move the window never hears of.
+	const step = 30.0
+	hold := func(px, py float32) {
+		tt.Press(px, py)
+		tt.Frame()
+		for i := 0; i < 12; i++ {
+			px -= step
+			py -= step
+			tt.Move(px, py)
+			tt.Frame()
+			tt.Frame()
+		}
+		tt.Release(px, py)
+		tt.Frame()
+		tt.Frame()
+	}
+	caught, ok := tt.Find(lang.T("确认 MT5 下单"))
+	if !ok {
+		t.Fatalf("the dialog went while it was dragged: %v", tt.Texts())
+	}
+	hold(caught.X+caught.W/2, caught.Y+caught.H/2)
+	at := s.ConfirmAt
+	drawn, ok := tt.Find(lang.T("确认 MT5 下单"))
+	if !ok {
+		t.Fatalf("the dialog was taken away: %v", tt.Texts())
+	}
+	if drawn.X < 0 || drawn.Y < 0 {
+		t.Fatalf("the dialog was taken off the window: %+v (at %+v)", drawn, at)
+	}
+	// Another throw of the same length at the same corner moves nothing.
+	hold(drawn.X+drawn.W/2, drawn.Y+drawn.H/2)
+	if again := s.ConfirmAt; again != at {
+		t.Fatalf("the dialog was still moving at the corner: %+v, then %+v", at, again)
+	}
+	shot(t, tt, "mt5-confirm-dragged")
+	// Its buttons went with it: a cancel found where the dialog now stands is
+	// a cancel that works. A panel moved by a transform would leave the boxes
+	// its buttons were laid out in behind, and the press would land on the
+	// chart.
+	click(t, tt, lang.T("取消"))
+	if s.Pending != nil {
+		t.Fatal("取消 did not close the dialog where it had been dragged to")
+	}
 }

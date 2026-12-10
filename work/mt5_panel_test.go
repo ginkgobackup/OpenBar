@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"math"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -208,6 +210,170 @@ func TestMT5ConfirmSwitchIsKept(t *testing.T) {
 	a.toggleMT5Trade()
 	if !s.On || s.Confirm {
 		t.Fatalf("opening the bar again put the confirmation back: on %v, confirm %v", s.On, s.Confirm)
+	}
+}
+
+// The switch says what the bar will do, and on a demo account it is the
+// trader's own switch: it may be turned off, and it says so when it is. A
+// switch that reads "on" over a bar that sends at once is the one way the
+// question gets lost without anyone noticing.
+func TestMT5DemoConfirmSwitchShowsWhatItDoes(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Open = true
+	tt.Frame()
+	tt.Frame()
+	row, ok := tt.Find(lang.T("开启二次确认"))
+	if !ok {
+		t.Fatalf("no switch in the panel: %v", tt.Texts())
+	}
+	if !s.Account.Demo {
+		t.Fatal("this test is about a demo account")
+	}
+	// The switch is drawn, not read: on and off have to be two pictures.
+	s.Confirm = true
+	on := rowPixels(tt, row)
+	s.Confirm = false
+	off := rowPixels(tt, row)
+	if bytes.Equal(on, off) {
+		t.Fatal("the switch looks the same whether the bar asks or sends at once")
+	}
+	// Off is where it now stands, so a press puts the question back.
+	clickAt(tt, row)
+	if !s.Confirm {
+		t.Fatal("a switch showing off did not turn the confirmation on")
+	}
+	if bytes.Equal(rowPixels(tt, row), off) {
+		t.Fatal("the switch still looks off after the confirmation came back")
+	}
+}
+
+// A real account always asks, and its switch is not the trader's to turn: it
+// reads on whichever way the demo one was left.
+func TestMT5RealConfirmSwitchCannotBeTurnedOff(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Open, s.Confirm = true, false
+	s.Account = mt5trade.Account{Login: 50152895, Server: "TradeMaxGlobal-Live", Currency: "USD", Balance: 2000}
+	tt.Frame()
+	tt.Frame()
+	row, ok := tt.Find(lang.T("开启二次确认"))
+	if !ok {
+		t.Fatalf("no switch in the panel: %v", tt.Texts())
+	}
+	// A demo switch left off reads as off; this one may not.
+	offDemo := rowPixels(tt, row)
+	s.Account = mt5trade.Account{Login: 60150934, Server: "TradeMaxGlobal-Demo", Demo: true, Currency: "USD", Balance: 15156.27}
+	if demo := rowPixels(tt, row); bytes.Equal(offDemo, demo) {
+		t.Fatal("a real account's switch reads off over an account that always asks")
+	}
+	s.Account = mt5trade.Account{Login: 50152895, Server: "TradeMaxGlobal-Live", Currency: "USD", Balance: 2000}
+	tt.Frame()
+	row, ok = tt.Find(lang.T("开启二次确认"))
+	if !ok {
+		t.Fatalf("no switch in the panel: %v", tt.Texts())
+	}
+	clickAt(tt, row)
+	if s.Confirm {
+		t.Fatal("a real account's switch turned the confirmation off")
+	}
+	if !a.mt5AskBeforeSend() {
+		t.Fatal("a real account was left with no confirmation")
+	}
+}
+
+// rowPixels is what a row of the panel was drawn as, the frame it was drawn on
+// settled: the switch is a picture, and this is how a test reads it.
+func rowPixels(tt *ui.Tester, row ui.Rect) []byte {
+	// Two frames: the first lays the row out where it is now, the second draws
+	// it in the state this frame is about.
+	tt.Frame()
+	tt.Frame()
+	img := tt.Image()
+	b := img.Bounds()
+	x0, y0 := max(int(row.X), b.Min.X), max(int(row.Y), b.Min.Y)
+	x1, y1 := min(int(row.X+row.W), b.Max.X), min(int(row.Y+row.H), b.Max.Y)
+	out := make([]byte, 0, max(x1-x0, 0)*max(y1-y0, 0)*3)
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			r, g, bl, _ := img.At(x, y).RGBA()
+			out = append(out, byte(r>>8), byte(g>>8), byte(bl>>8))
+		}
+	}
+	return out
+}
+
+// The account panel sits over the chart, so the pointer moves it out of the
+// way, as it moves the 持仓管理 panel: what it is set to is read off the
+// candles, and a panel that cannot be put aside covers them.
+func TestMT5AccountPanelIsDragged(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Open = true
+	tt.Frame()
+	tt.Frame()
+	// A caption rather than the switch under it: a press on a button is the
+	// button's, and the panel stays where it is. The caption is also what the
+	// move is measured by — the bar carries a button of the same name.
+	grip, ok := tt.Find(lang.T("下单前二次确认"))
+	if !ok {
+		t.Fatalf("the panel's caption was not drawn: %v", tt.Texts())
+	}
+	before := grip
+	x, y := grip.X+grip.W/2, grip.Y+grip.H/2
+	const dx, dy = 41.0, 27.0
+	tt.Move(x, y)
+	tt.Frame()
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Move(x+dx, y+dy)
+	tt.Frame()
+	tt.Frame()
+	held, ok := tt.Find(lang.T("下单前二次确认"))
+	if !ok {
+		t.Fatalf("the panel went while it was dragged: %v", tt.Texts())
+	}
+	if gx, gy := float64(held.X-before.X), float64(held.Y-before.Y); math.Abs(gx-dx) > 2 || math.Abs(gy-dy) > 2 {
+		t.Fatalf("the panel moved (%.1f, %.1f) for a drag of (%.0f, %.0f)", gx, gy, dx, dy)
+	}
+	tt.Release(x+dx, y+dy)
+	tt.Frame()
+	if at := s.AccountAt; at.X == 0 && at.Y == 0 {
+		t.Fatal("the panel did not keep where the pointer put it")
+	}
+	// However far it is taken, it stays where it can be caught again: the
+	// corner of the plot is as far as it goes, and past that the pointer
+	// moves nothing. The steps are kept inside the window, since a move
+	// outside it is a move the window never hears of.
+	const step = 30.0
+	hold := func(px, py float32) {
+		tt.Press(px, py)
+		tt.Frame()
+		for i := 0; i < 12; i++ {
+			px -= step
+			py -= step
+			tt.Move(px, py)
+			tt.Frame()
+			tt.Frame()
+		}
+		tt.Release(px, py)
+		tt.Frame()
+		tt.Frame()
+	}
+	caught, ok := tt.Find(lang.T("下单前二次确认"))
+	if !ok {
+		t.Fatalf("the panel went while it was dragged: %v", tt.Texts())
+	}
+	hold(caught.X+caught.W/2, caught.Y+caught.H/2)
+	at := s.AccountAt
+	if x+at.X < 8-0.5 || 60+at.Y < 8-0.5 {
+		t.Fatalf("the panel left the plot: at %+v, from %+v", at, ui.Point{X: x, Y: 60})
+	}
+	// Another throw of the same length at the same corner moves nothing.
+	corner, _ := tt.Find(lang.T("下单前二次确认"))
+	hold(corner.X+corner.W/2, corner.Y+corner.H/2)
+	if again := s.AccountAt; again != at {
+		t.Fatalf("the panel was still moving at the corner: %+v, then %+v", at, again)
 	}
 }
 

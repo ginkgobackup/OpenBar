@@ -576,6 +576,28 @@ func (a *application) mt5OrderControls(c *ui.Context, t *ui.Theme, k palette, l 
 	}
 }
 
+// mt5PanelDrag is a panel of the chart's moved by the pointer: at is where it
+// has been dragged to from the place the layout gives it, and x and top are
+// that place. w and h are the panel's size as the frame before this one drew
+// it — nothing for a panel being drawn for the first time, whose bounds are
+// then held across only. It answers where the panel goes now, kept inside the
+// plot: a panel dragged past the edge is a panel whose title cannot be
+// reached again.
+//
+// The offsets are what move the panel, not the transform the runtime puts on
+// a Draggable as it paints: a tip is anchored to the box its button was laid
+// out in, and a transform moves the button without moving that box.
+func mt5PanelDrag(panel ui.Element, at *ui.Point, x, top, w, h, plotW, plotH float32) (float32, float32) {
+	if dx, dy, ok := panel.Dragged(); ok {
+		at.X, at.Y = at.X+dx, at.Y+dy
+	}
+	at.X = min(max(at.X, 8-x), max(plotW-8-w-x, 0))
+	if h > 0 {
+		at.Y = min(max(at.Y, 8-top), max(plotH-8-h-top, 0))
+	}
+	return x + at.X, top + at.Y
+}
+
 // mt5ConfirmDialog asks before an order is sent, with every field the server
 // will be told. Confirm can be switched off in the panel; it is on by default.
 // It is the bar's orders that are asked about: a position is closed from its
@@ -588,16 +610,27 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 	p := s.Pending
 	title, sendLabel := lang.T("确认 MT5 下单"), lang.T("确认下单")
 	w := float32(340)
-	x := (a.plotW - w) / 2
+	x := max((a.plotW-w)/2, 8)
 	// Anchored to the bar's own top rather than to the plot's middle: the
 	// dialog grew a row when the money joined it, and a dialog placed by a
 	// guess at its height is a dialog that runs under the bar the moment a
 	// row is added. From the bottom it can only grow upwards.
+	//
+	// The pointer moves it, and its drag is an offset on that same bottom
+	// edge for the same reason: the frame that draws it has no height yet,
+	// and one guessed to place it from the top is the guess this anchoring
+	// exists to avoid.
 	_, barY := a.mt5BarAt()
-	ui.Column(c.Key("mt5-confirm")).Absolute().Left(max(x, 8)).
-		Bottom(a.plotH-barY+float32(timeH)+6).Width(w).Padding(16).Gap(6).Radius(10).
+	bottom := a.plotH - barY + float32(timeH) + 6
+	panel := ui.Column(c.Key("mt5-confirm")).Absolute().Left(x+s.ConfirmAt.X).
+		Bottom(bottom-s.ConfirmAt.Y).Width(w).Padding(16).Gap(6).Radius(10).
 		Background(k.field).Border(1, k.accent.Alpha(0.7)).
-		Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.32)).Label(title).Children(func() {
+		Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.32)).Label(title)
+	// Its height is the previous frame's, which is what the drag's bounds are
+	// held with: where it is drawn from follows the bottom edge either way.
+	h := panel.Bounds().H
+	left, _ := mt5PanelDrag(panel, &s.ConfirmAt, x, a.plotH-bottom-h, w, h, a.plotW, a.plotH)
+	panel.Left(left).Bottom(bottom - s.ConfirmAt.Y).Children(func() {
 		ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(t.Text)
 		// The dialog is where the press happens, so it is where the account
 		// has to be named for what it is: "（MT5 模拟）" over a real login is
@@ -665,6 +698,14 @@ func mt5AccountBadge(acct mt5trade.Account) string {
 	return lang.T("MT5 实盘")
 }
 
+// mt5AccountIsReal is whether an order goes to an account that spends money,
+// and so always asks first. An account not yet read is not one: there is
+// nothing to be careful about until the terminal has answered, and the write
+// guards hold a send until it has.
+func mt5AccountIsReal(acct mt5trade.Account) bool {
+	return acct.Login != 0 && !acct.Demo
+}
+
 // mt5OrderPriceText is the price the confirmation shows: the quote's for a
 // market order, the typed one otherwise.
 func mt5OrderPriceText(p *mt5Pending) string {
@@ -695,9 +736,13 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	w := float32(380)
 	x := min(float32(60), a.plotW-w-10)
-	ui.Column(c.Key("mt5-account-panel")).Absolute().Left(max(x, 8)).Top(60).Width(w).Padding(14).Gap(8).Radius(10).
+	panel := ui.Column(c.Key("mt5-account-panel")).Absolute().Width(w).Padding(14).Gap(8).Radius(10).
 		Background(k.field).Border(1, k.line).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.3)).
-		Label(lang.T("MT5 账户")).Children(func() {
+		Label(lang.T("MT5 账户"))
+	// The panel stands over the candles it is set against, so the pointer
+	// moves it, as it moves the 持仓管理 panel.
+	left, top := mt5PanelDrag(panel, &s.AccountAt, max(x, 8), 60, w, panel.Bounds().H, a.plotW, a.plotH)
+	panel.Left(left).Top(top).Children(func() {
 		ui.Row(c).FillWidth().Children(func() {
 			ui.Text(c, lang.T("MT5 账户")).FontSize(14).FontWeight(600).TextColor(t.Text).Grow(1)
 			if a.replayIconButton(c, t, k, "mt5-acct-close", "关闭", "关闭 MT5 账户面板", clearIcon, false, true) {
@@ -753,8 +798,8 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 		// A real account always asks. The switch may take the question off a
 		// demo account, where a mistake costs the lesson and nothing else;
 		// it may not take it off the one that spends money.
-		real := s.Account.Login != 0 && !s.Account.Demo
-		if paperChoice(c, t, k, "mt5-confirm-toggle", lang.T("开启二次确认"), !real || s.Confirm, real) {
+		real := mt5AccountIsReal(s.Account)
+		if paperChoice(c, t, k, "mt5-confirm-toggle", lang.T("开启二次确认"), real || s.Confirm, real) {
 			s.Confirm = !s.Confirm
 			a.afterBuild(func() { a.mt5SetConfirm(s.Confirm) })
 		}

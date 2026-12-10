@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"candle/lang"
 	"candle/market"
 	"candle/mt5trade"
@@ -77,6 +79,13 @@ type mt5TradeState struct {
 	Pending    *mt5Pending
 	Confirm    bool // ask before the bar sends, on by default; the pill asks in its own way
 	ReportOpen bool
+
+	// AccountAt and ConfirmAt are where the pointer has dragged the account
+	// panel and the confirmation to, from the place the layout gives them.
+	// Both stand over the chart: one is set by reading the candles behind it,
+	// the other is answered against them, so both have to be moved aside.
+	AccountAt ui.Point
+	ConfirmAt ui.Point
 
 	// LiveAsk is the account panel asking whether this real account may be
 	// traded. Nothing is written to a real account until that question is
@@ -301,7 +310,7 @@ func (a *application) mt5LockLive(acct mt5trade.Account) {
 // the place to learn it.
 func (a *application) mt5AskBeforeSend() bool {
 	s := a.mt5View()
-	return s.Confirm || (s.Account.Login != 0 && !s.Account.Demo)
+	return s.Confirm || mt5AccountIsReal(s.Account)
 }
 
 // mt5TerminalsOf is where the panel's list of terminals comes from. A test
