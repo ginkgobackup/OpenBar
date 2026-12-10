@@ -52,9 +52,9 @@ type mt5PosStop struct {
 	Price  float64
 	Pos    mt5trade.Position
 
-	// Y is where the last frame drew it, which is what the tag sits on; Off
-	// is where the line is when its price is not on the chart: -1 above the
-	// pane, 1 below it, 0 drawn across it.
+	// Y is where the line is across the pane, held inside it, and what the
+	// tag is laid out from; Off is where the line is when its price is not
+	// on the chart: -1 above the pane, 1 below it, 0 drawn across it.
 	Y   float32
 	Off int
 }
@@ -318,10 +318,48 @@ func (a *application) drawMT5PosStops(p *ui.Painter, plot ui.Rect, y func(float6
 	s.StopLevels = levels
 }
 
+// mt5StopTagH is how tall a stop's tag is, and how far the pointer may be
+// from its middle and still be pressing it: the tag is the handle, and the
+// handle is the row as it was drawn, wherever the layout put it.
+const mt5StopTagH = 19
+
+// mt5StopTagYs is where each stop's tag is drawn, in the frame the rows are
+// laid out in: on its line and held inside the pane, then stepped aside from
+// the pills and from the tags laid out before it, so that no tag prints over
+// the buttons that shut a position. A negative y is a tag that is not drawn:
+// a stop the server does not hold, or one whose price is off the pane.
+//
+// The layout is one function read twice — by the build that draws the rows and
+// by the press that takes the line under one — because a press has to land on
+// the tag that was drawn. Laid out separately, the second reader would have to
+// repeat the stepping aside, and a tag moved to make room would take nothing
+// where it stands.
+func (a *application) mt5StopTagYs(levels []mt5PosStop) []float32 {
+	ys := make([]float32, len(levels))
+	// The pills come first, and a tag steps aside from them.
+	used := append([]float32{}, a.mt5View().TagYs...)
+	for i, lv := range levels {
+		ys[i] = -1
+		if lv.Price <= 0 || lv.Off != 0 {
+			continue
+		}
+		y := lv.Y
+		for _, previous := range used {
+			if math.Abs(float64(y-previous)) < 25 {
+				y = previous + 26
+			}
+		}
+		used = append(used, y)
+		ys[i] = y
+	}
+	return ys
+}
+
 // mt5PosStopsOverlay is what each stop says: a grip, which stop it is, and the
-// price it acts at. The tag is the handle — a press on it takes the line, as a
-// press on the line does — and its ✕ takes the stop off the server, which used
-// to mean taking the line in hand and then pressing another button.
+// price it acts at. The tag names the line and stands on it, so a press on the
+// number is a press on the line — the line is what is taken, and dragging it is
+// what moves it. Its ✕ takes the stop off the server, which used to mean taking
+// the line in hand and then pressing another button.
 func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) {
 	if !a.mt5ChartVisible() {
 		return
@@ -340,34 +378,17 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 	named := mt5Named(s)
 	was := s.HoverStop
 	s.HoverStop = 0
-	// A tag steps aside from a position's, so that it never prints over the
-	// buttons that shut the position.
-	used := append([]float32{}, s.TagYs...)
-	place := func(y float32) float32 {
-		for _, previous := range used {
-			if math.Abs(float64(y-previous)) < 25 {
-				y = previous + 26
-			}
-		}
-		used = append(used, y)
-		return y
-	}
+	ys := a.mt5StopTagYs(s.StopLevels)
 	for i := range s.StopLevels {
 		lv := s.StopLevels[i]
-		if lv.Price <= 0 {
-			continue
-		}
-		// A line the pane does not show has no tag: a row held at the edge of
-		// the chart would name a price that is nowhere on it.
-		if lv.Off != 0 {
-			continue
+		if ys[i] < 0 {
+			continue // a line the pane does not show has no tag
 		}
 		col := k.down
 		if lv.Which == mt5StopTP {
 			col = k.up
 		}
 		carried := s.StopCarry != nil && s.StopCarry.Ticket == lv.Ticket && s.StopCarry.Which == lv.Which
-		tip := lang.T("按住标签或这条线拖动它，松手就落定")
 		hint, ink := "", col
 		if carried {
 			// A line in hand says what letting go does, and says so in red
@@ -375,20 +396,28 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 			// is read while the line moves, not after it is down.
 			hint = lang.T("松开落定，Esc 放弃")
 			if why := a.mt5StopRefusal(lv.Pos, lv.Which, lv.Price); why != "" {
-				hint, tip, ink = lang.T("这里不能放"), why, k.down
+				hint, ink = lang.T("这里不能放"), k.down
 			}
 		}
-		// The tag keeps where it was put: one stepped aside from a pill sits
-		// where it is drawn, not where its line is.
-		lv.Y = place(lv.Y)
-		s.StopLevels[i].Y = lv.Y
-		row := ui.Row(c.Key(lv.Key)).Absolute().Right(axisW+8).Top(lv.Y).Height(19).
+		// The tag keeps where it was put, which is where the layout put it:
+		// one stepped aside from a pill sits where it is drawn, not where its
+		// line is.
+		tagY := ys[i]
+		// The tag takes no pointer of its own: it is laid over the market,
+		// and the line it names runs under it. A tag that took the pointer
+		// wherever it is painted turned a click on the number into a line in
+		// hand — and a line in hand follows the pointer, so reading a price
+		// moved the stop. So the row passes the pointer down to the chart,
+		// where the line is what is taken and a drag is what moves it, and
+		// the hover the tag lights on is read from where the pointer is
+		// rather than from what it is over.
+		row := ui.Row(c.Key(lv.Key)).Absolute().Right(axisW+8).Top(tagY).Height(mt5StopTagH).
 			Padding(0, 6).Gap(5).AlignItems(ui.Center).Radius(4).Background(k.field).
-			Border(1, k.line).Cursor(ui.CursorPointer).Tooltip(tip).
+			Border(1, k.line).PassThrough().
 			// The name says whose stop it is, and which: the tag itself has
 			// room for two letters and a price.
 			Label(lang.F("%s #%d %s", mt5StopName(lv.Which), lv.Ticket, mt5PriceText(lv.Price, s.Spec.Digits)))
-		hover := row.Hovered()
+		_, _, hover := row.PointerPosition()
 		if hover {
 			// A pointer on it means this position is the one being read,
 			// whatever the last frame said: its pill and its other stop
@@ -417,48 +446,36 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		if hover {
 			row.Background(k.chip)
 		}
-		// The tag is the handle: a press takes the line, and the next press
-		// — on the tag or on the chart, wherever the pointer is — puts it
-		// down. A press on the ✕ is not a press on the tag: the stop is
-		// taken off the server, not moved.
-		take := row.Pressed()
+		// The tag is a read-out, not a button: the line under it is what the
+		// pointer takes, and the tag says which line that is. Nothing here
+		// takes a pointer of its own, not even a number with an estimate
+		// behind its tip — only the ✕ does, and it takes the stop off the
+		// server rather than taking the line.
 		row.Children(func() {
-			ui.Icon(c, gripIcon).Size(9, 9).TextColor(col.Alpha(0.5))
-			fixedText(c, span(mt5StopShort(lv.Which), 10.5, col, 650))
-			fixedText(c, span(mt5PriceText(lv.Price, s.Spec.Digits), 11, mt5Dim(dim, t.Text), 400))
+			ui.Icon(c, gripIcon).Size(9, 9).TextColor(col.Alpha(0.5)).PassThrough()
+			fixedText(c, span(mt5StopShort(lv.Which), 10.5, col, 650)).PassThrough()
+			fixedText(c, span(mt5PriceText(lv.Price, s.Spec.Digits), 11, mt5Dim(dim, t.Text), 400)).PassThrough()
 			// What the stop is worth if it is the price that closes the
 			// position: the number the line is placed for, and the one that
-			// changes while it is being dragged.
+			// changes while it is being dragged. It carries no tip of its
+			// own: a number that took the pointer would be a dead spot in
+			// the middle of the handle.
 			if est, ok := mt5ProfitAt(s.Spec, lv.Pos, lv.Price); ok {
-				fixedText(c, span(mt5SignedMoney(est, s.Account.Currency), 10.5, mt5Dim(dim, k.move(est)), 500)).
-					Tooltip(lang.T("按开仓价与每点价值估算，不含隔夜利息和手续费"))
+				fixedText(c, span(mt5SignedMoney(est, s.Account.Currency), 10.5, mt5Dim(dim, k.move(est)), 500)).PassThrough()
 			}
 			if hint != "" {
-				fixedText(c, span(hint, 10.5, ink, 600))
+				fixedText(c, span(hint, 10.5, ink, 600)).PassThrough()
 			}
 			if hover && !carried {
 				b := mt5PillButton(c, k, lv.Key+"-off",
 					lang.F("把 #%d 的%s从服务器上删掉", lv.Ticket, mt5StopName(lv.Which)),
 					clearIcon, k.down, false, !a.mt5CanWrite())
-				if b.Pressed() {
-					take = false
-				}
 				if b.Clicked() {
 					target, which := lv.Pos, lv.Which
 					a.afterBuild(func() { a.mt5StopRemoveAt(target, which) })
 				}
 			}
 		})
-		if take {
-			if carried {
-				// The line already in hand is put down by the press, the
-				// same one the chart would take anywhere else.
-				a.afterBuild(a.mt5StopCommit)
-			} else {
-				target, which := lv.Pos, lv.Which
-				a.afterBuild(func() { a.mt5StopStart(target, which) })
-			}
-		}
 	}
 	// The pills were built before these, so one of them lighting from a tag
 	// takes the frame after this one: a pointer that comes to rest on a tag is
@@ -570,23 +587,49 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 			}
 			return true
 		}
-		for _, lv := range s.StopLevels {
+		// The line is the first handle, and the nearest one is the one meant,
+		// since a position's two stops are often a few points apart.
+		take, gap := -1, float32(hitTolerance)
+		for i := range s.StopLevels {
 			// A stop the pane does not show is not drawn, and it is not
 			// taken either: a handle on the edge would grab a price that is
 			// not on the chart.
-			yy := m.y(lv.Price)
+			yy := m.y(s.StopLevels[i].Price)
 			if yy < 0 || yy > a.plotH {
 				continue
 			}
-			if math.Abs(float64(yy-ev.Y)) <= hitTolerance {
-				s.StopCarry = &mt5StopCarry{
-					Ticket: lv.Ticket, Which: lv.Which, Price: lv.Price,
-					From: lv.Price, Symbol: lv.Pos.Symbol, PressY: ev.Y,
-				}
-				return true
+			if d := float32(math.Abs(float64(yy - ev.Y))); d <= gap {
+				take, gap = i, d
 			}
 		}
-		return false
+		// The tag that names it is the second, and it is taken as it was
+		// drawn: one the layout stepped aside from a pill names a line that
+		// is not under it, and a press on the number is still a press on the
+		// line it names.
+		if take < 0 {
+			ys := a.mt5StopTagYs(s.StopLevels)
+			gap = mt5StopTagH
+			for i := range s.StopLevels {
+				if ys[i] < 0 || ev.Y < ys[i] || ev.Y > ys[i]+mt5StopTagH {
+					continue
+				}
+				if d := float32(math.Abs(float64(ys[i] + mt5StopTagH/2 - ev.Y))); d < gap {
+					take, gap = i, d
+				}
+			}
+		}
+		if take < 0 {
+			return false
+		}
+		lv := s.StopLevels[take]
+		// Where the press fell is kept with the line: it does not follow
+		// until the pointer has travelled grabSlop away from it, so a press
+		// that never moves takes nothing.
+		s.StopCarry = &mt5StopCarry{
+			Ticket: lv.Ticket, Which: lv.Which, Price: lv.Price,
+			From: lv.Price, Symbol: lv.Pos.Symbol, PressY: ev.Y,
+		}
+		return true
 	case ui.InputPointerMove:
 		if s.StopCarry == nil {
 			return false
@@ -704,48 +747,6 @@ func (a *application) mt5StopCommit() {
 			mt5PriceText(c.Price, s.Spec.Digits))
 	}
 	a.mt5SendStops(p, sl, tp, msg)
-}
-
-// mt5StopStart takes one of a position's protective prices in the pointer's
-// hand, from the tag drawn for it: a stop it already carries is taken where it
-// stands, and one it does not carry is drawn from a price the chart can show
-// and the server would accept. Nothing is sent until the line is put down.
-func (a *application) mt5StopStart(p mt5trade.Position, which int) {
-	s := a.mt5View()
-	if !a.mt5ChartVisible() || !a.mapReady() {
-		s.Message = lang.T("MT5 下单只能在 MetaTrader 5 的品种图上")
-		return
-	}
-	// Taking a line sends nothing, so a send already on its way is no reason
-	// to refuse the hand: that gate is what made a stop need several presses
-	// to be taken again, since the modify that put it down was still out. What
-	// the account itself refuses — no terminal, not unlocked, no rules read —
-	// still stops it here, where the pointer is on the tag that says why.
-	if blocked := a.mt5WriteBlocked(); blocked != "" && !s.Writing && !s.Querying {
-		s.Message = blocked
-		return
-	}
-	if s.Line != nil && s.Line.inHand() {
-		// Two lines in one hand is no line in hand.
-		s.Message = lang.T("先点一下图表，把画线下单的线放下")
-		return
-	}
-	from := mt5ChartPrice(s.Spec, p, p.SL)
-	if which == mt5StopTP {
-		from = mt5ChartPrice(s.Spec, p, p.TP)
-	}
-	price := from
-	if price <= 0 {
-		price = a.mt5StopStartPrice(p, which)
-	}
-	if price <= 0 {
-		s.Message = lang.T("还没有行情报价，无法画线")
-		return
-	}
-	s.StopCarry = &mt5StopCarry{
-		Ticket: p.Ticket, Which: which, Price: price, From: from, Symbol: p.Symbol,
-	}
-	s.Message = ""
 }
 
 // mt5StopPlace draws a line for a position out of nothing. It is the pill's
@@ -885,6 +886,12 @@ func (a *application) mt5StopRemoveAt(p mt5trade.Position, which int) {
 	if blocked := a.mt5WriteBlocked(); blocked != "" {
 		s.Message = blocked
 		return
+	}
+	// The line in hand is the line being deleted: left there, the drag that
+	// follows the ✕ would carry a price the server no longer holds and put it
+	// back with a modify nobody asked for.
+	if c := s.StopCarry; c != nil && c.Ticket == p.Ticket && c.Which == which {
+		s.StopCarry = nil
 	}
 	sl, tp := p.SL, p.TP
 	if which == mt5StopSL {

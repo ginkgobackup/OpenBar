@@ -269,11 +269,10 @@ func init() {
 		"止盈开关：关掉后只发止损，不设止盈；再打开时止盈回到按盈亏比算的位置": "Target switch: off, only the stop is sent and no target is set; on again, the target comes back where the reward-to-risk ratio puts it",
 		"先松开鼠标，把这条线放下":   "Let go of the mouse first, to put this line down",
 		"松手就落定，Esc 放回原位": "Let go and it stands; Escape puts it back",
-		// A position's own stops: a tag is the handle, the pointer drags the
-		// line, and letting go of the button is what sends it. A stop the
+		// A position's own stops: the line is the handle, the pointer drags
+		// it, and letting go of the button is what sends it. A stop the
 		// position does not carry is drawn from the pill's mark, and a press
 		// is what puts that one down.
-		"按住标签或这条线拖动它，松手就落定":     "Hold the tag or the line and drag it; it stands where it is let go",
 		"松开落定，Esc 放弃":           "Release to stand it, Escape to abandon the move",
 		"画一条线：落在开仓价上方是%s，下方是%s": "Draws a line: over the entry price it becomes %s, under it %s",
 		"把%s放在这里，点一下图表放下":       "Puts the %s here; click the chart to put it down",
