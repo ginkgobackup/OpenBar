@@ -566,6 +566,12 @@ func (a *application) mt5ReduceChips(c *ui.Context, t *ui.Theme, k palette, tick
 				text = lang.F("%s %s @ %s", mt5ReduceLineName(line), size,
 					mt5PriceText(line.Price, s.Spec.Digits))
 			}
+			// A line drawn on another bar size is not on this chart, and the
+			// size is why: the list names it, so a line the chart cannot show
+			// is still read here as a line on another size rather than lost.
+			if line.Interval != "" && line.Interval != a.interval {
+				text += " · " + line.Interval
+			}
 			if line.Dead != "" {
 				text += lang.T("（不会触发）")
 			} else if line.Armed {

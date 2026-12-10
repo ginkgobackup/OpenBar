@@ -39,6 +39,21 @@ func mt5TestLines(t *testing.T) (*application, *ui.Tester, mt5trade.Position) {
 	return a, tt, own
 }
 
+// mt5TestShow puts the same market on another bar size, with bars of the same
+// prices: the scale is the one the chart had, so a test can press on a price
+// it pressed on before.
+func mt5TestShow(t *testing.T, a *application, tt *ui.Tester, size string) {
+	t.Helper()
+	a.open("MT5:XAUUSD", size)
+	iv, ok := intervalOf(size)
+	if !ok {
+		t.Fatalf("%q is not a bar size the chart knows", size)
+	}
+	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(300, iv.ms), true, live
+	tt.Frame()
+	tt.Frame()
+}
+
 // A line is drawn from the panel, follows the pointer, and is stood on the
 // chart by the next press: nothing is watched until it is put down.
 func TestMT5ReduceLineIsDrawnAndStoodOnTheChart(t *testing.T) {
@@ -581,5 +596,68 @@ func TestMT5AReduceLineOffTheChartIsNotDrawnOrTaken(t *testing.T) {
 	if want := lang.F("%s %s @ %s", lang.T("减仓"), mt5Num2(50)+"%",
 		mt5PriceText(line.Price, s.Spec.Digits)); !tt.HasText(want) {
 		t.Fatalf("the panel does not list the line the chart cannot show: %v", tt.Texts())
+	}
+}
+
+// A line belongs to the chart it was put down on: the same market on another
+// bar size does not draw it, tag it or take it, and going back to the size it
+// was drawn on brings it back where it was left. The other size is not a
+// conflict of its own — a line that waits for a close is judged on its own
+// bars, whichever chart is in front — but a line read against bars nobody
+// drew it to says the wrong thing, and one taken by a press on another size's
+// scale lands at a price nobody meant.
+func TestMT5AReduceLineBelongsToTheChartItWasDrawnOn(t *testing.T) {
+	a, tt, p := mt5TestLines(t)
+	s := a.mt5View()
+	a.mt5ReduceLineStart(p.Ticket, false)
+	tt.Move(100, 220)
+	tt.Press(100, 220)
+	tt.Release(100, 220)
+	tt.Frame()
+	tt.Frame()
+	if len(s.Reduce.Lines) != 1 {
+		t.Fatalf("%d lines are watched, want the one that was put down", len(s.Reduce.Lines))
+	}
+	l := s.Reduce.Lines[0]
+	if l.Interval != "1h" {
+		t.Fatalf("the line is kept on %q, want the size of the chart it was put down on", l.Interval)
+	}
+	tag := lang.F("%s #%d %s", mt5ReduceLineName(l), l.Ticket, mt5PriceText(l.Price, s.Spec.Digits))
+	// grabbable presses on the line's price and reports whether the press
+	// took it. A line the test cannot reach is a test that proves nothing, so
+	// an off-pane price fails rather than passing quietly.
+	grabbable := func(what string) bool {
+		m := a.mapper()
+		y := m.y(l.Price) + a.bounds.Y
+		if y < a.bounds.Y || y > a.bounds.Y+a.plotH {
+			t.Fatalf("%s: the line at %v is off the pane, so the press proves nothing", what, l.Price)
+		}
+		tt.Press(100, y)
+		tt.Release(100, y)
+		took := s.Reduce.Carry != nil
+		s.Reduce.Carry = nil
+		return took
+	}
+	if !tt.HasText(tag) {
+		t.Fatalf("the line has no tag on the chart it was drawn on: %v", tt.Texts())
+	}
+	if !grabbable("1h") {
+		t.Fatal("a press on the line did not take it on the chart it was drawn on")
+	}
+
+	mt5TestShow(t, a, tt, "5m")
+	if tt.HasText(tag) {
+		t.Fatalf("a line drawn on 1h still has a tag on the 5m chart: %q", tag)
+	}
+	if grabbable("5m") {
+		t.Fatal("a press on the 5m chart took a line drawn on 1h")
+	}
+
+	mt5TestShow(t, a, tt, "1h")
+	if !tt.HasText(tag) {
+		t.Fatalf("the line did not come back on the chart it was drawn on: %v", tt.Texts())
+	}
+	if !grabbable("1h again") {
+		t.Fatal("the line was not taken again on its own chart")
 	}
 }

@@ -312,6 +312,12 @@ func (a *application) mt5ReduceLineCommit() {
 			}
 			l.Price, l.Above = price, above
 			l.Armed, l.Extreme, l.BarT = false, 0, 0
+			// Put down again on this chart, it is this chart's line: one from
+			// a file older than the size was kept with the line learns the
+			// size here, and stops standing on every chart.
+			if l.Interval == "" {
+				l.Interval = a.interval
+			}
 			a.mt5ReduceLinesSave()
 			return
 		}
@@ -858,6 +864,25 @@ func (a *application) mt5ReduceKill(key, why string) {
 	a.mt5ReduceLinesSave()
 }
 
+// mt5ReduceShownOn says whether a line belongs on the chart being drawn: the
+// chart's market, and the bar size the line was put down on. A line of
+// another size is not drawn, not tagged and not taken here. The size is what
+// the line means — a line that waits for a close is judged on its own bars,
+// so read against the bars of another size it would say the wrong thing, and
+// taken by a press on another size's scale it would land at a price nobody
+// meant. A line that carries no size comes from a file older than the size
+// was kept with the line, and stands on every size, which is how it was
+// drawn until it is drawn again. The panel lists a position's lines whatever
+// the chart shows, and that is where a line of another size is read, moved
+// and cancelled.
+func (a *application) mt5ReduceShownOn(l mt5ReduceLine) bool {
+	code, ok := mt5SymbolOf(a.symbol)
+	if !ok || l.Symbol != code {
+		return false
+	}
+	return l.Interval == "" || l.Interval == a.interval
+}
+
 // mt5ReduceLineInput takes the pointer for the lines, before the drawings and
 // before the chart pans: a press within reach of a line takes it, and from
 // then on it follows the pointer with no button held until the next press puts
@@ -888,10 +913,9 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 			a.mt5ReduceLineCommit()
 			return true
 		}
-		code, _ := mt5SymbolOf(a.symbol)
 		for i := range r.Lines {
 			l := &r.Lines[i]
-			if l.Symbol != code {
+			if !a.mt5ReduceShownOn(*l) {
 				continue
 			}
 			// A line the pane does not show is not drawn, and it is not
@@ -971,7 +995,7 @@ func (a *application) drawMT5ReduceLines(p *ui.Painter, plot ui.Rect, y func(flo
 	}
 	for i := range r.Lines {
 		l := &r.Lines[i]
-		if l.Symbol != code {
+		if !a.mt5ReduceShownOn(*l) {
 			continue
 		}
 		col := k.amber
@@ -1086,7 +1110,7 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 	}
 	for i := range r.Lines {
 		l := r.Lines[i]
-		if l.Symbol != code {
+		if !a.mt5ReduceShownOn(l) {
 			continue
 		}
 		col := k.amber
