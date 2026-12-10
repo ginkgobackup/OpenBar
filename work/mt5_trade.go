@@ -171,6 +171,13 @@ type mt5TradeState struct {
 	// back to that chart does not open it again: a bar closed on purpose is
 	// not one to keep putting back, and the button is still there.
 	closedOn string
+
+	// BarHidden puts the bar away behind a handle in the chart's corner. It
+	// is not the bar's off switch: the terminal stays bound, the positions
+	// stay read, and the order keeps what was typed in it. It is not a
+	// setting either, so it is not written down — a bar opens again with the
+	// app, and a handle nobody was told about is a bar nobody can find.
+	BarHidden bool
 }
 
 // mt5Pending is an order as the confirmation dialog shows it: everything the
@@ -412,6 +419,7 @@ func (a *application) toggleMT5Trade() {
 	s := a.mt5View()
 	if s.On {
 		s.On = false
+		s.BarHidden = false
 		s.Pending = nil
 		s.Recall = false
 		s.closedOn = a.symbol
@@ -426,6 +434,20 @@ func (a *application) toggleMT5Trade() {
 	a.mt5Show()
 }
 
+// mt5HideBar puts the bar away behind its handle, which is where it is brought
+// back. The order it was typing goes with it as it stands: this is a bar put
+// out of sight, not a bar undone. Its menus are shut, since a popover opened
+// from a bar that is no longer drawn would hang over nothing.
+func (a *application) mt5HideBar() {
+	s := a.mt5View()
+	s.BarHidden = true
+	s.Kinds, s.Sizes, s.Stops, s.Recall = false, false, false, false
+}
+
+// mt5UnhideBar brings the bar back as it was left: the handle is the one
+// thing that can be done to a hidden bar, and this is what it does.
+func (a *application) mt5UnhideBar() { a.mt5View().BarHidden = false }
+
 // mt5Show brings the bar up on the chart that is showing. What it is set to is
 // what it was last set to, not what it starts with: the switch, the sizes and
 // the terminal are the trader's choices, and opening a bar again does not
@@ -437,6 +459,7 @@ func (a *application) toggleMT5Trade() {
 func (a *application) mt5Show() {
 	s := a.mt5View()
 	s.On = true
+	s.BarHidden = false
 	s.closedOn = ""
 	s.Kind, s.Side = mt5trade.Market, mt5trade.Buy
 	// The fields start at the numbers last used in them: the bar remembers

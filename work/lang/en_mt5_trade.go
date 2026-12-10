@@ -15,6 +15,11 @@ func init() {
 		"净值 %s · 可用 %s · 点这里看账户与设置": "Equity %s · free %s · click for the account and its settings",
 		"关闭 MT5 下单":    "Close MT5 ordering",
 		"关闭 MT5 下单工具栏": "Close the MT5 order toolbar",
+		// The eye and the handle are one pair: the bar put away, and the way
+		// back to it. Each names what it does to the bar, not the bar.
+		"隐藏工具条":   "Hide the toolbar",
+		"隐藏 MT5 下单工具栏：左下角的小图标会把它带回来": "Hide the MT5 order toolbar: the small icon in the chart's corner brings it back",
+		"显示 MT5 下单工具栏": "Show the MT5 order toolbar",
 		"持仓线":          "The position on the chart",
 		"隐藏持仓线、止损止盈线和信息条": "Hide the position: lines, stops and its row",
 		"显示持仓线、止损止盈线和信息条": "Show the position: lines, stops and its row",

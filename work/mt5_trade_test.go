@@ -18,10 +18,18 @@ import (
 // reaching a terminal: it is the frame the tests lay out, not a trade.
 func mt5TestOpen(t *testing.T) (*application, *ui.Tester) {
 	t.Helper()
+	return mt5TestOpenIn(t, 1320, 820)
+}
+
+// mt5TestOpenIn is the same panel in a window of the size given: the bar is
+// read at the room it has, so a test of how it holds its controls needs the
+// window that leaves it that much.
+func mt5TestOpenIn(t *testing.T, w, h int) (*application, *ui.Tester) {
+	t.Helper()
 	a := testApp()
 	a.open("MT5:XAUUSD", "1h")
 	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(300, 3_600_000), true, live
-	tt := newTester(a, false)
+	tt := newTesterSize(a, w, h, false)
 	s := a.mt5View()
 	// The panel is one state for the whole process, so what a test left in
 	// it reaches the next: a message written under one language is still

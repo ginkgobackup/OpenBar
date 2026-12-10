@@ -18,10 +18,11 @@ import (
 
 var (
 	// The pair a position carries apart from its entry: a target over the
-	// price, a stop under it. Two lines say "the position's lines" where one
-	// says "the chart's last price", which the settings page already has.
-	posLinesIcon    = svg("<path d='M2 5.6h9'/><path d='M2 10.4h9' stroke-dasharray='2 1.7'/>")
-	posLinesOffIcon = svg("<path d='M2 5.6h9' stroke-opacity='.5'/><path d='M2 10.4h9' stroke-dasharray='2 1.7' stroke-opacity='.5'/><path d='M3 3.1 13 13.1'/>")
+	// price, a stop under it — and the tag the bar writes beside it. A level
+	// with its label is not the pair of lines that draws an order, which
+	// stands two controls away on the same bar.
+	posLinesIcon    = svg("<path d='M2 8h6.2'/><path d='M9.4 5.6h4.4v4.8H9.4z' stroke-linejoin='round'/>")
+	posLinesOffIcon = svg("<path d='M2 8h6.2' stroke-opacity='.5'/><path d='M9.4 5.6h4.4v4.8H9.4z' stroke-opacity='.5' stroke-linejoin='round'/><path d='M3 3.1 13 13.1'/>")
 )
 
 // togglePosLines puts everything a position draws away or brings it back, and
@@ -49,18 +50,19 @@ func (a *application) mt5PosLinesToggle(c *ui.Context, t *ui.Theme, k palette) {
 	if hidden {
 		tip, icon = lang.T("显示持仓线、止损止盈线和信息条"), posLinesOffIcon
 	}
-	b := ui.ButtonBase(c.Key("mt5-poslines")).Size(26, 30).Shrink(0).Center().Radius(6).
+	b := ui.ButtonBase(c.Key("mt5-poslines")).Size(28, 28).Shrink(0).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(lang.T("持仓线")).Tooltip(mt5KeyTip(tip, "H"))
-	ink := t.Text
+	ink := t.TextMuted
 	switch {
 	case hidden:
-		b.Background(k.accent.Alpha(0.14)).Border(1, k.accent.Alpha(0.35))
+		b.Background(k.accent.Alpha(0.14)).Border(1, k.accent.Alpha(0.4))
 		ink = k.accent
 	case b.Hovered():
 		b.Background(k.hover)
+		ink = t.Text
 	}
 	if b.Children(func() {
-		ui.Icon(c, icon).Size(16, 16).TextColor(ink)
+		ui.Icon(c, icon).Size(15, 15).TextColor(ink)
 	}).Clicked() {
 		a.afterBuild(a.togglePosLines)
 	}

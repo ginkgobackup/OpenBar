@@ -89,7 +89,13 @@ func testAppFrom(set settings) *application {
 func chartLeft(a *application) float32 { return 1320 - watchW - axisW - a.plotW }
 
 func newTester(a *application, dark bool) *ui.Tester {
-	tt := ui.NewTester(a.render, 1320, 820)
+	return newTesterSize(a, 1320, 820, dark)
+}
+
+// newTesterSize is the same window at another size: a bar that answers the
+// room it has needs a window of more than one width to be read.
+func newTesterSize(a *application, w, h int, dark bool) *ui.Tester {
+	tt := ui.NewTester(a.render, w, h)
 	tt.SetTitleBar(ui.TitleBar{Height: tabBarHeight, Right: 138})
 	tt.SetDark(dark)
 	tt.Frame()

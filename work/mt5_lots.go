@@ -164,8 +164,12 @@ var mt5RecallIcon = svg("<path d='M4.4 6.3 8 9.9l3.6-3.6'/>")
 
 // mt5Recall is the caret beside the size field and the numbers behind it. It
 // is the whole of the preset: nothing is typed here, and the menu is what the
-// field has been set to, in the order it was last used.
-func (a *application) mt5Recall(c *ui.Context, t *ui.Theme, k palette, p mt5Preset, width float32) {
+// field has been set to, in the order it was last used. A brief bar gives the
+// caret up rather than the field: the numbers are on the field's own menu.
+func (a *application) mt5Recall(c *ui.Context, t *ui.Theme, k palette, p mt5Preset, width float32, l mt5BarLayout) {
+	if l.Brief {
+		return
+	}
 	s := a.mt5View()
 	b := ui.ButtonBase(c.Key("mt5-recall")).Width(width).Height(28).Shrink(0).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(lang.F("最近用过的%s", lang.T(p.label))).

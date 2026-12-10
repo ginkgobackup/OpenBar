@@ -585,7 +585,7 @@ func (a *application) mt5PendStopChip(c *ui.Context, t *ui.Theme, k palette, l *
 
 // mt5PendLineButton is the bar's way into the draft: one press puts a line
 // where a stop order is usually wanted, another takes it away.
-func (a *application) mt5PendLineButton(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5PendLineButton(c *ui.Context, t *ui.Theme, k palette, compact bool) {
 	s := a.mt5View()
 	on := s.PendLine != nil
 	label := lang.T("画线挂单")
@@ -593,20 +593,25 @@ func (a *application) mt5PendLineButton(c *ui.Context, t *ui.Theme, k palette) {
 		label = lang.T("取消挂单")
 	}
 	col := t.Text
-	b := ui.ButtonBase(c.Key("mt5-pend-line-toggle")).Height(28).PaddingX(9).Shrink(0).Center().Radius(6).
+	padX := float32(9)
+	if compact {
+		padX = 6
+	}
+	b := ui.ButtonBase(c.Key("mt5-pend-line-toggle")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(label).
 		Tooltip(mt5KeyTip(lang.T("在现价之外画一条线：线跟随鼠标，点一下图表落定；落下后点线还能再拖，买/卖在标签上切换，价格越过现价是止损单、不到是限价单；发出后由服务器持有，程序关着也会成交"), "P"))
 	switch {
 	case on:
-		b.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
+		b.Background(k.chosen).Border(1, k.accent.Alpha(0.5))
 		col = k.accent
 	case b.Hovered():
-		b.Background(k.hover).Border(1, k.line)
-	default:
-		b.Background(k.bg.Alpha(0.5)).Border(1, k.line)
+		b.Background(k.hover)
 	}
 	if b.Children(func() {
-		fixedText(c, ui.Span{Text: label, Size: 12.5, Weight: 600, Color: col})
+		ui.Icon(c, mt5PendIcon).Size(14, 14).TextColor(col)
+		if !compact {
+			fixedText(c, ui.Span{Text: label, Size: 12.5, Weight: 600, Color: col}).MarginLeft(5)
+		}
 	}).Clicked() {
 		a.afterBuild(a.toggleMT5PendLine)
 	}

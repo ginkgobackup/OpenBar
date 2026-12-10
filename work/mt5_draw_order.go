@@ -357,7 +357,7 @@ func (a *application) reviewMT5LineOrder() {
 // stop and the target either side of the price, another takes them away. It
 // stands where the typed stops used to, since a stop drawn on the chart says
 // what a stop typed in a box could not — which way the trade goes.
-func (a *application) mt5LineButton(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5LineButton(c *ui.Context, t *ui.Theme, k palette, compact bool) {
 	s := a.mt5View()
 	on := s.Line != nil
 	label := lang.T("画线下单")
@@ -365,20 +365,25 @@ func (a *application) mt5LineButton(c *ui.Context, t *ui.Theme, k palette) {
 		label = lang.T("取消画线")
 	}
 	col := t.Text
-	b := ui.ButtonBase(c.Key("mt5-line")).Height(28).PaddingX(9).Shrink(0).Center().Radius(6).
+	padX := float32(9)
+	if compact {
+		padX = 6
+	}
+	b := ui.ButtonBase(c.Key("mt5-line")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(label).
 		Tooltip(mt5KeyTip(lang.T("在现价上下各画一条线并跟随鼠标，点一下图表落定：止损线在现价下方是买多，在上方是卖空；落定后止损固定、止盈还能再移动，要改止损请取消画线重画，然后按市价下单"), "L"))
 	switch {
 	case on:
-		b.Background(k.chosen).Border(1, k.accent.Alpha(0.6))
+		b.Background(k.chosen).Border(1, k.accent.Alpha(0.5))
 		col = k.accent
 	case b.Hovered():
-		b.Background(k.hover).Border(1, k.line)
-	default:
-		b.Background(k.bg.Alpha(0.5)).Border(1, k.line)
+		b.Background(k.hover)
 	}
 	if b.Children(func() {
-		fixedText(c, ui.Span{Text: label, Size: 12.5, Weight: 600, Color: col, Features: "tnum"})
+		ui.Icon(c, mt5LineIcon).Size(14, 14).TextColor(col)
+		if !compact {
+			fixedText(c, ui.Span{Text: label, Size: 12.5, Weight: 600, Color: col}).MarginLeft(5)
+		}
 	}).Clicked() {
 		a.afterBuild(a.toggleMT5LineOrder)
 	}
