@@ -69,8 +69,8 @@ func init() {
 		"按画线下单":          "Send the drawn order",
 		"还没有行情报价，无法画线":   "No quote yet, so there is nothing to draw the lines around",
 		"还没有画线：先点「画线下单」": "No lines drawn yet: press \"Draw order lines\" first",
-		"止损线正落在现价上：取消画线，重画时把它放在现价的上方或下方":      "The stop line sits exactly on the price: cancel the lines and draw them again with the stop above or below it",
-		"止损线：落定后固定，要改请取消画线重画；在现价下方是买多，在上方是卖空": "Stop line: fixed where the lines were stood; to move it, cancel the lines and draw them again. Under the price it is a long, over it a short",
+		"止损线要拖到现价的上方或下方": "Drag the stop line above or below the price",
+		"止损线：点一下跟随鼠标，再点一下放下；在现价下方是买多，在上方是卖空": "Stop line: click it to have it follow the pointer, click again to put it down; under the price it is a long, over it a short",
 		"止盈线：点一下跟随鼠标，再点一下放下；要在现价的另一侧":         "Target line: click it to have it follow the pointer, click again to put it down; it belongs on the other side of the price",
 		"止损 %s":    "Stop %s",
 		"止盈 %s":    "Target %s",
@@ -256,9 +256,9 @@ func init() {
 		"终端不允许交易":   "The terminal does not allow trading",
 
 		// 画线下单: the pair drawn on the chart for the next order.
-		"在现价上下各画一条线并跟随鼠标，点一下图表落定：止损线在现价下方是买多，在上方是卖空；落定后止损固定、止盈还能再移动，要改止损请取消画线重画，然后按市价下单": "Puts a line either side of the price and follows the pointer until a click on the chart stands them: a stop under the price is a long, a stop over it is a short; once placed the stop is fixed and only the target can still be moved — to change the stop, cancel the lines and draw them again — then send at market",
+		"在现价上下各画一条线并跟随鼠标，点一下图表落定：止损线在现价下方是买多，在上方是卖空；落定后点一下止损线或止盈线可以再移动，再点一下放下（Esc 放弃移动），然后按市价下单": "Puts a line either side of the price and follows the pointer until a click on the chart stands them: a stop under the price is a long, a stop over it is a short; once placed, click the stop or the target to move it again, click once more to put it down (Escape abandons the move), then send at market",
 		"移动鼠标定位，点击图表落定": "Move the pointer to place them, click the chart to stand them",
-		"已固定": "Fixed",
+		"再点一下放下，Esc 放弃":   "Click again to put it down, Escape to abandon the move",
 		// The price the terminal will hold for a short's stop: the line plus
 		// the spread the ask reaches it by.
 		"终端 %s": "Terminal %s",
@@ -274,8 +274,8 @@ func init() {
 		// line, and letting go of the button is what sends it. A stop the
 		// position does not carry is drawn from the pill's mark, and a press
 		// is what puts that one down.
-		"按住标签拖动这条线，松开落定":        "Hold the tag and drag this line, let go to put it down",
-		"松开落定，Esc 放弃":           "Let go to put it down, Escape to abandon it",
+		"按住标签或这条线拖动它，再点一下图表落定": "Hold the tag or the line and drag it, then click the chart to put it down",
+		"再点一下落定，Esc 放弃":          "Click again to put it down, Escape to abandon it",
 		"画一条线：落在开仓价上方是%s，下方是%s": "Draws a line: over the entry price it becomes %s, under it %s",
 		"把%s放在这里，点一下图表放下":       "Puts the %s here; click the chart to put it down",
 		"放弃这条线，什么都不发":           "Abandon this line, sending nothing",

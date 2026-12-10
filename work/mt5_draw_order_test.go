@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"candle/lang"
 	"candle/mt5trade"
 )
@@ -240,7 +242,7 @@ func TestMT5DrawnPairFollowsThePointerUntilPlaced(t *testing.T) {
 	if s.Line.Placing {
 		t.Fatal("a press on the chart did not stand the pair")
 	}
-	if s.Line.Dragging {
+	if s.Line.carried() {
 		t.Fatal("the press that placed the pair also took a line")
 	}
 	tt.Release(x, y-60)
@@ -251,11 +253,11 @@ func TestMT5DrawnPairFollowsThePointerUntilPlaced(t *testing.T) {
 	}
 }
 
-// The stop is fixed where the pair was stood: it is the line that says which
-// way the order goes and what it risks, so a press within reach of it is the
-// chart's and not the line's. A stop put in the wrong place is a pair
-// cancelled and drawn again, and the stop's tag says it is fixed.
-func TestMT5DrawnStopStaysWhereItWasStood(t *testing.T) {
+// The stop is carried the way the target is, and the way the lines that close
+// a position are: a press within reach takes it, it follows the pointer with
+// no button held, and the next press puts it down. It is the line that says
+// which way the order goes, so it is the one that has to be movable.
+func TestMT5DrawnStopLineIsCarried(t *testing.T) {
 	a, tt := mt5TestLine(t)
 	s := a.mt5View()
 	tt.Frame()
@@ -278,30 +280,82 @@ func TestMT5DrawnStopStaysWhereItWasStood(t *testing.T) {
 	if s.Line.Placing {
 		t.Fatal("the pair is still following the pointer")
 	}
-	// The stop's tag says the line is not to be taken: the rule is on the
-	// chart, where the trader reaches for it, rather than in a message that
-	// the tray has no room to finish.
-	if !tt.HasText(lang.T("已固定")) {
-		t.Fatalf("the stop's tag does not say it is fixed: %v", tt.Texts())
-	}
-	shot(t, tt, "mt5-draw-order-stood")
 	stood := s.Line.SL
-	// A press on the stop takes nothing, and the stop does not follow the
-	// pointer away from where it was stood.
+	m = a.mapper()
+	y = m.y(stood) + a.bounds.Y
+	// A press on the stop takes it, and the button coming up does not put it
+	// down: the line is read while it moves, not while a button is held.
+	tt.Press(x, y)
+	if s.Line.Drag != mt5LineDragSL {
+		t.Fatalf("a press on the landed stop took %d, want the stop", s.Line.Drag)
+	}
+	tt.Release(x, y)
+	tt.Move(x, y+40)
+	want := mt5LinePrice(s.Spec, m.sc.at(y+40-a.bounds.Y, m.ax))
+	if math.Abs(s.Line.SL-want) > 1e-9 {
+		t.Fatalf("the stop is at %v, want the price under the pointer, %v", s.Line.SL, want)
+	}
+	if s.Line.Drag != mt5LineDragSL {
+		t.Fatal("the stop went when the button did")
+	}
+	// The next press puts it down, and that press is the line's own.
+	tt.Press(x, y+40)
+	tt.Release(x, y+40)
+	tt.Frame()
+	if s.Line.carried() {
+		t.Fatal("a press did not put the stop down")
+	}
+	if math.Abs(s.Line.SL-want) > 1e-9 {
+		t.Fatalf("the stop is at %v once it was put down, want %v", s.Line.SL, want)
+	}
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-draw-order-stood")
+}
+
+// Escape lets a carried line go back to where it was taken from: a price moved
+// by eye is not always the price meant, and a move abandoned must leave the
+// pair as it stood — nothing sent, neither line moved.
+func TestMT5DrawnLineIsLetGoWithEscape(t *testing.T) {
+	a, tt := mt5TestLine(t)
+	s := a.mt5View()
+	tt.Frame()
+	tt.Frame()
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.toggleMT5LineOrder()
+	tt.Frame()
+	tt.Frame()
+	m := a.mapper()
+	x, y := m.w-40+a.bounds.X, m.y(s.Line.SL)+a.bounds.Y
+	tt.Press(x, y)
+	tt.Release(x, y)
+	tt.Frame()
+	tt.Frame()
+	stood, stoodTP := s.Line.SL, s.Line.TP
 	m = a.mapper()
 	y = m.y(stood) + a.bounds.Y
 	tt.Press(x, y)
-	if s.Line.Dragging {
-		t.Fatal("a press on the landed stop took it")
+	tt.Release(x, y)
+	tt.Move(x, y+60)
+	if closeEnough(s.Line.SL, stood) {
+		t.Fatal("the carried stop did not move, so there is nothing to abandon")
 	}
-	tt.Move(x, y-60)
-	tt.Move(x, y-90)
-	tt.Release(x, y-90)
+	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	tt.Frame()
-	if s.Line.SL != stood {
-		t.Fatalf("the stop moved to %v, want it where it was stood, %v", s.Line.SL, stood)
+	if s.Line.carried() {
+		t.Fatalf("Escape left line %d in hand", s.Line.Drag)
 	}
+	if !closeEnough(s.Line.SL, stood) || !closeEnough(s.Line.TP, stoodTP) {
+		t.Fatalf("Escape left the pair at %v / %v, want %v / %v",
+			s.Line.SL, s.Line.TP, stood, stoodTP)
+	}
+}
+
+// closeEnough says two drawn prices are the same price, at the market's own
+// digits: the pair is rounded to the tick every time it is put back.
+func closeEnough(got, want float64) bool {
+	return math.Abs(got-want) <= 1e-6
 }
 
 // A short's stop is carried a spread above the line, since the ask is what
@@ -361,8 +415,8 @@ func TestMT5DrawnTargetLineIsCarried(t *testing.T) {
 	m = a.mapper()
 	y = m.y(s.Line.TP) + a.bounds.Y
 	tt.Press(x, y)
-	if !s.Line.Dragging {
-		t.Fatal("a press on the target line did not take it")
+	if s.Line.Drag != mt5LineDragTP {
+		t.Fatalf("a press on the target line took %d, want the target", s.Line.Drag)
 	}
 	tt.Release(x, y)
 	tt.Move(x, y+40)
@@ -381,7 +435,7 @@ func TestMT5DrawnTargetLineIsCarried(t *testing.T) {
 	m = a.mapper()
 	y = m.y(s.Line.TP) + a.bounds.Y
 	tt.Press(x, y)
-	if s.Line.Dragging {
+	if s.Line.carried() {
 		t.Fatal("a target that is switched off was taken")
 	}
 	tt.Release(x, y)

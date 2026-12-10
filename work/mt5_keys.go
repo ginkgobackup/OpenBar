@@ -30,11 +30,19 @@ func (a *application) mt5Shortcuts(c *ui.Context) {
 	if s.Pending != nil {
 		return
 	}
-	// A stop in the pointer's hand is let go with Escape: a press is what puts
-	// it down, and a press is what sends it, so there has to be a way out that
-	// sends nothing.
-	if s.StopCarry != nil {
+	// A line in the pointer's hand is let go with Escape: a press is what puts
+	// it down, and for a position's stop that press also sends it, so there
+	// has to be a way out that sends nothing. One line is in hand at a time —
+	// each takes the pointer only when the others are empty-handed — so one
+	// Escape is enough: the position's own stop, then the pair drawn for the
+	// next order, then the line that closes a position.
+	switch {
+	case s.StopCarry != nil:
 		c.OnShortcut(0, ui.KeyEscape, func() { a.afterBuild(a.mt5StopDrop) })
+	case s.Line != nil && s.Line.carried():
+		c.OnShortcut(0, ui.KeyEscape, func() { a.afterBuild(a.mt5LineDrop) })
+	case s.Reduce.Carry != nil:
+		c.OnShortcut(0, ui.KeyEscape, func() { a.afterBuild(a.mt5ReduceLineDropCarry) })
 	}
 	if s.Line == nil {
 		c.OnWindowShortcut(ui.Cmd, ui.KeyB, func() {
@@ -108,7 +116,7 @@ func (a *application) mt5KeyLineOrder() {
 	case s.Line.Placing:
 		s.Message = lang.T("先在图表上点击一下，把两条线落定")
 		return
-	case s.Line.Dragging:
+	case s.Line.carried():
 		s.Message = lang.T("先点一下图表，把这条线放下")
 		return
 	}

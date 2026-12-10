@@ -332,7 +332,7 @@ func (a *application) mt5PendLineInput(ev ui.InputEvent, inPlot bool) bool {
 		// One line in one hand: the stops and the pair of the next order are
 		// not taken while another line is being placed.
 		if s.StopCarry != nil || s.Reduce.Carry != nil ||
-			(s.Line != nil && (s.Line.Placing || s.Line.Dragging)) {
+			(s.Line != nil && s.Line.inHand()) {
 			return false
 		}
 		switch {

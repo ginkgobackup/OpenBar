@@ -193,11 +193,11 @@ func saysExactly(tt *ui.Tester, want string) bool {
 	return false
 }
 
-// A press within reach of a stop takes it, the line follows the pointer, and
-// letting go puts it down: the drag is the whole gesture. A press that never
+// A press within reach of a stop takes it, the line follows the pointer with no
+// button held, and the next press puts it down and sends it. A press that never
 // moves puts the line back and sends nothing — a round trip that changes
 // nothing can still fail.
-func TestMT5StopLineIsDraggedAndPutDown(t *testing.T) {
+func TestMT5StopLineIsCarriedAndPutDown(t *testing.T) {
 	a, tt, p := mt5TestStopLines(t)
 	s := a.mt5View()
 	s.Spec.StopsLevel = 0
@@ -212,25 +212,40 @@ func TestMT5StopLineIsDraggedAndPutDown(t *testing.T) {
 	if math.Abs(s.StopCarry.Price-want) > 1e-9 {
 		t.Fatalf("the stop is at %v, want the price under the pointer, %v", s.StopCarry.Price, want)
 	}
-	// A line in hand says what letting go does.
+	// A line in hand says how the next press puts it down, and how to let go
+	// of it instead.
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(lang.T("松开落定，Esc 放弃")) {
-		t.Fatalf("the tag does not say what letting go does: %v", tt.Texts())
+	if !tt.HasText(lang.T("再点一下落定，Esc 放弃")) {
+		t.Fatalf("the tag does not say what the next press does: %v", tt.Texts())
 	}
-	s.Writing = false
+	// Letting go of the button puts nothing down: the drag is what keeps the
+	// line moving, not the gesture that ends it. The trader can leave the
+	// mouse alone and read the numbers before committing.
 	tt.Release(x, y+40)
+	if s.StopCarry == nil {
+		t.Fatal("letting go of the button dropped the stop")
+	}
+	if s.Writing {
+		t.Fatal("letting go of the button sent the stop")
+	}
+	// The press that follows puts it down, at the price the pointer left it.
+	held := s.StopCarry.Price
+	tt.Press(x, y+40)
 	if s.StopCarry != nil {
-		t.Fatal("letting go of the button left the stop in hand")
+		t.Fatal("the press that put the line down left it in hand")
 	}
 	if !s.Writing {
-		t.Fatal("a stop dragged to a new price was not sent")
+		t.Fatalf("a stop carried to %v was not sent", held)
 	}
 	// A press that never moves changes nothing, and sends nothing.
 	s.Writing, s.Message = false, ""
-	s.StopCarry = nil
 	tt.Press(x, y)
+	if s.StopCarry == nil {
+		t.Fatalf("a press on the stop line took %+v", s.StopCarry)
+	}
 	tt.Release(x, y)
+	tt.Press(x, y)
 	if s.StopCarry != nil {
 		t.Fatal("a press that never moved left the line in hand")
 	}
@@ -374,12 +389,12 @@ func TestMT5StopButtonDrawsALine(t *testing.T) {
 	if math.Abs(s.StopCarry.Price-want) > 1e-9 {
 		t.Fatalf("the stop is at %v, want the price under the pointer, %v", s.StopCarry.Price, want)
 	}
-	// A line in hand says how it is put down, and how it is let go: letting go
-	// of the button is what sends it, so there has to be a way out that sends
-	// nothing.
+	// A line in hand says how it is put down, and how it is let go: the press
+	// that stands it is also the press that sends, so there has to be a way
+	// out that sends nothing.
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(lang.T("松开落定，Esc 放弃")) {
+	if !tt.HasText(lang.T("再点一下落定，Esc 放弃")) {
 		t.Fatalf("the tag does not say how a line in hand is put down: %v", tt.Texts())
 	}
 }

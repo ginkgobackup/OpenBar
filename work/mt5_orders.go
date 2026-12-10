@@ -312,7 +312,7 @@ func (a *application) mt5OrderStopInput(ev ui.InputEvent, inPlot bool) bool {
 	// One line in one hand: what a position or the next order holds is not
 	// taken while it is held.
 	if s.StopCarry != nil || s.Reduce.Carry != nil || s.PendLine != nil ||
-		(s.Line != nil && (s.Line.Placing || s.Line.Dragging)) {
+		(s.Line != nil && s.Line.inHand()) {
 		return false
 	}
 	for _, lv := range s.OrderLevels {
