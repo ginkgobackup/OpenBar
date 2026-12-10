@@ -358,6 +358,170 @@ func closeEnough(got, want float64) bool {
 	return math.Abs(got-want) <= 1e-6
 }
 
+// mt5TestStoodPair draws the pair and stands it where the quote is, which is
+// what every test of taking a line has to get past first: a fresh pair follows
+// the pointer, and the press that stands it is not the press that takes it.
+func mt5TestStoodPair(t *testing.T) (*application, *ui.Tester) {
+	t.Helper()
+	a, tt := mt5TestLine(t)
+	s := a.mt5View()
+	tt.Frame()
+	tt.Frame()
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.toggleMT5LineOrder()
+	tt.Frame()
+	tt.Frame()
+	m := a.mapper()
+	x, y := m.w-40+a.bounds.X, m.y(s.Line.SL)+a.bounds.Y
+	tt.Press(x, y)
+	tt.Release(x, y)
+	tt.Frame()
+	tt.Frame()
+	if s.Line.Placing {
+		t.Fatal("the pair is still following the pointer")
+	}
+	return a, tt
+}
+
+// What the trader aims at is the tag on the line, not the pixel the line is
+// drawn on: the tag is 22 tall and passes the pointer through to the line
+// under it. So the band that takes a line is the tag's, and a press anywhere
+// in it takes it — the press that lands in the tag and does nothing reads as
+// a click that was not heard, and is the reason a line used to be taken only
+// after a few of them.
+func TestMT5DrawnLineIsTakenAnywhereOnItsTag(t *testing.T) {
+	a, tt := mt5TestStoodPair(t)
+	s := a.mt5View()
+	m := a.mapper()
+	x := m.w - 40 + a.bounds.X
+	for _, off := range []float32{0, -10, 10, -6, 6} {
+		y := m.y(s.Line.SL) + a.bounds.Y + off
+		tt.Press(x, y)
+		took := s.Line.Drag
+		// Letting go where it was pressed is a click: the line is the
+		// pointer's, to be read while it stands.
+		tt.Release(x, y)
+		if s.Line.Drag != took {
+			t.Fatalf("letting go %+.0f from the line put it down", off)
+		}
+		if took != mt5LineDragSL {
+			t.Fatalf("a press %+.0f from the stop's line took %d, want the stop", off, took)
+		}
+		// Put it down again, for the next press.
+		tt.Press(x, y)
+		tt.Release(x, y)
+		if s.Line.carried() {
+			t.Fatalf("the press %+.0f from the line did not put the stop down", off)
+		}
+	}
+	// A press clear of both lines is the chart's: the lines are two handles,
+	// not a floor the whole pane stands on.
+	m = a.mapper()
+	y := m.y(s.Line.SL) + a.bounds.Y + 60
+	tt.Press(x, y)
+	if s.Line.carried() {
+		t.Fatal("a press 60 below the stop took a line")
+	}
+	tt.Release(x, y)
+	shot(t, tt, "mt5-draw-line-tag")
+}
+
+// Pressed, dragged and let go is one gesture that moves a line: the release
+// puts it down where it was left. It is not a second press, so a line can be
+// moved twice without being taken again — the click is what stays in hand.
+func TestMT5DrawnLineIsDraggedInOneGesture(t *testing.T) {
+	a, tt := mt5TestStoodPair(t)
+	s := a.mt5View()
+	m := a.mapper()
+	x, down := m.w-40+a.bounds.X, m.y(s.Line.SL)+a.bounds.Y+40
+	tt.Press(x, m.y(s.Line.SL)+a.bounds.Y)
+	if s.Line.Drag != mt5LineDragSL {
+		t.Fatalf("a press on the stop took %d, want the stop", s.Line.Drag)
+	}
+	tt.Move(x, down)
+	want := mt5LinePrice(s.Spec, m.sc.at(down-a.bounds.Y, m.ax))
+	tt.Release(x, down)
+	if s.Line.carried() {
+		t.Fatal("letting go of a dragged line left it in hand")
+	}
+	if math.Abs(s.Line.SL-want) > 1e-9 {
+		t.Fatalf("the stop landed at %v, want the price it was let go at, %v", s.Line.SL, want)
+	}
+	// The same line is taken again by the next press: one press a move.
+	tt.Frame()
+	tt.Frame()
+	m = a.mapper()
+	y := m.y(s.Line.SL) + a.bounds.Y
+	tt.Press(x, y)
+	if s.Line.Drag != mt5LineDragSL {
+		t.Fatalf("a press after the drag took %d, want the stop again", s.Line.Drag)
+	}
+	tt.Release(x, y)
+}
+
+// Two lines a few points apart are two handles with a gap between them: the
+// press takes the one it is nearest, not the first of the pair.
+func TestMT5DrawnLineNearestToThePressIsTheOneTaken(t *testing.T) {
+	a, tt := mt5TestStoodPair(t)
+	s := a.mt5View()
+	m := a.mapper()
+	// A stop and a target eight pixels apart, the target below, both inside
+	// the one band a press can reach. The pixel is the unit; the price is
+	// whatever the pane's own scale puts there, so the gap is measured back
+	// from the mapper rather than assumed.
+	s.Line.SL = mt5LinePrice(s.Spec, (a.shown.hi+a.shown.lo)/2)
+	s.Line.TP = mt5LinePrice(s.Spec, m.sc.at(m.y(s.Line.SL)+8, m.ax))
+	tt.Frame()
+	tt.Frame()
+	m = a.mapper()
+	slY, tpY := m.y(s.Line.SL), m.y(s.Line.TP)
+	gap := tpY - slY // pixels run down the pane, so the target below is the larger
+	if gap <= 4 || gap >= 11 {
+		t.Fatalf("the lines are %v apart, want about eight pixels", gap)
+	}
+	// A press a quarter of the way from the target back up to the stop is
+	// nearer the target, and still inside the stop's own reach: the press
+	// has two candidates and one of them is the line it is on.
+	x := m.w - 40 + a.bounds.X
+	y := tpY + (slY-tpY)/4 + a.bounds.Y
+	tt.Press(x, y)
+	if s.Line.Drag != mt5LineDragTP {
+		t.Fatalf("a press nearer the target took %d, want the target", s.Line.Drag)
+	}
+	tt.Release(x, y)
+}
+
+// A line near the floor of the pane has its tag pushed up to stay on the
+// chart, so the tag no longer sits centred on the line. The handle is the tag
+// as it was drawn: a press in it takes the line, even where the line itself is
+// further away than half a tag.
+func TestMT5DrawnLineAtThePaneEdgeIsTakenByItsTag(t *testing.T) {
+	a, tt := mt5TestStoodPair(t)
+	s := a.mt5View()
+	m := a.mapper()
+	s.Line.SL = mt5LinePrice(s.Spec, m.sc.at(a.plotH-4, m.ax))
+	tt.Frame()
+	tt.Frame()
+	m = a.mapper()
+	lineY := m.y(s.Line.SL)
+	if lineY < a.plotH-8 {
+		t.Fatalf("the stop is drawn at %v, want it at the floor of the pane", lineY)
+	}
+	// The tag is held inside the pane, so it spans the last mt5LineTagH
+	// pixels, and the line is nearer its bottom edge than its middle.
+	x := m.w - 40 + a.bounds.X
+	y := lineY - (mt5LineTagH/2 + 4)
+	if d := float64(lineY - y); d <= mt5LineTagH/2 {
+		t.Fatalf("the press is %v from the line, and would be taken anyway", d)
+	}
+	tt.Press(x, y+a.bounds.Y)
+	if s.Line.Drag != mt5LineDragSL {
+		t.Fatalf("a press in the tag took %d, want the stop", s.Line.Drag)
+	}
+	tt.Release(x, y+a.bounds.Y)
+}
+
 // A short's stop is carried a spread above the line, since the ask is what
 // reaches it, so the price the terminal will hold is not the price drawn. The
 // tag says both: the line the trader put down, and the price the terminal is

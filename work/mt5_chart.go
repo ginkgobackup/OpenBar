@@ -147,9 +147,11 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 // inside the plot — a tag for a line at the very edge of the pane would print
 // over the chart's header or its time axis, which is not a price either. The
 // line is a tag's height from where its tag is drawn at worst, and a line the
-// pane does not show has no tag at all.
+// pane does not show has no tag at all. The height is mt5LineTagH, which is
+// also the reach a press has on a line: the tag is what a trader aims at, so
+// the two are one number.
 func (a *application) mt5TagTop(y float32) float32 {
-	return max(0, min(y, max(a.plotH-22, 0)))
+	return max(0, min(y, max(a.plotH-mt5LineTagH, 0)))
 }
 
 // mt5SteadyText is a figure that changes with every tick, in a box that does

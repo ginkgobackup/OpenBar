@@ -76,7 +76,7 @@ func (a *application) mt5PosLinesToggle(c *ui.Context, t *ui.Theme, k palette) {
 		tip, icon = lang.T("显示 MT5 的所有画线（持仓、止损止盈、挂单、减仓线和全平线）"), posLinesOffIcon
 	}
 	b := ui.ButtonBase(c.Key("mt5-poslines")).Size(28, 28).Shrink(0).Center().Radius(6).
-		Cursor(ui.CursorPointer).Label(lang.T("MT5 画线")).Tooltip(mt5KeyTip(tip, "H"))
+		Cursor(ui.CursorPointer).Label(lang.T("MT5 画线")).Tooltip(tip)
 	ink := t.TextMuted
 	switch {
 	case hidden:
@@ -91,14 +91,4 @@ func (a *application) mt5PosLinesToggle(c *ui.Context, t *ui.Theme, k palette) {
 	}).Clicked() {
 		a.afterBuild(a.togglePosLines)
 	}
-}
-
-// posLinesShortcut is the switch's key. It answers on MT5 charts only, where
-// there is a position to have lines, and stays out of the way of a dialog, of
-// text being typed, and of a drawing being made or moved.
-func (a *application) posLinesShortcut(c *ui.Context) {
-	if a.modalOpen() || a.typing() || a.sel != 0 || a.creating != nil || a.drag != dragNone || !a.mt5ChartVisible() {
-		return
-	}
-	c.OnWindowShortcut(ui.Cmd, ui.KeyH, func() { a.afterBuild(a.togglePosLines) })
 }

@@ -605,7 +605,7 @@ func (a *application) mt5PendLineButton(c *ui.Context, t *ui.Theme, k palette, c
 	}
 	b := ui.ButtonBase(c.Key("mt5-pend-line-toggle")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(label).
-		Tooltip(mt5KeyTip(lang.T("在现价之外画一条线：线跟随鼠标，点一下图表落定；落下后点线还能再拖，买/卖在标签上切换，价格越过现价是止损单、不到是限价单；发出后由服务器持有，程序关着也会成交"), "P"))
+		Tooltip(lang.T("在现价之外画一条线：线跟随鼠标，点一下图表落定；落下后点线还能再拖，买/卖在标签上切换，价格越过现价是止损单、不到是限价单；发出后由服务器持有，程序关着也会成交"))
 	switch {
 	case on:
 		b.Background(k.chosen).Border(1, k.accent.Alpha(0.5))

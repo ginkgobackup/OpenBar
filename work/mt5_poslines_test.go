@@ -384,8 +384,9 @@ func TestMT5AClearedChartStillListsItsLines(t *testing.T) {
 	}
 }
 
-// The key is the switch, on an MT5 chart.
-func TestPosLinesKeyTogglesTheSameThing(t *testing.T) {
+// The switch is the button's alone: it has no key, so Ctrl+H leaves the chart
+// as it stands.
+func TestPosLinesKeyLeavesTheChartAlone(t *testing.T) {
 	a, tt, _ := mt5TestStopLines(t)
 	s := a.mt5View()
 	tt.Frame()
@@ -393,13 +394,7 @@ func TestPosLinesKeyTogglesTheSameThing(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyH)
 	tt.Frame()
 	tt.Frame()
-	if !s.HideLines {
-		t.Fatal("the key did not clear the chart")
-	}
-	tt.Key(ui.Cmd, ui.KeyH)
-	tt.Frame()
-	tt.Frame()
 	if s.HideLines {
-		t.Fatal("the key did not bring the chart back")
+		t.Fatal("Ctrl+H cleared the chart, and the switch has no key")
 	}
 }

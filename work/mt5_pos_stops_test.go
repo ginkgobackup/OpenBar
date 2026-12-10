@@ -452,6 +452,7 @@ func TestMT5StopButtonDrawsALine(t *testing.T) {
 	if math.Abs(s.StopCarry.Price-want) > 1e-9 {
 		t.Fatalf("the stop is at %v, want the price under the pointer, %v", s.StopCarry.Price, want)
 	}
+	// A line in hand says how it is put down: the press that stands it.
 	// A line in hand says how it is put down, and how it is let go: the press
 	// that stands it is also the press that sends, so there has to be a way
 	// out that sends nothing.

@@ -749,3 +749,25 @@ func TestMT5APendingOrderSaysPlacedNotFilled(t *testing.T) {
 		t.Fatalf("a pending order was said at %q", said)
 	}
 }
+
+// The toolbar has no keys of its own: a key must not put an order on the
+// chart, or a line, or a send that no press asked for. Escape is the one key
+// the module still hears, and it lets a line go rather than putting one down.
+func TestMT5AnswersToNoKey(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	for _, k := range []ui.Key{ui.KeyB, ui.KeyS, ui.KeyL, ui.KeyP, ui.KeyEnter} {
+		press(tt, ui.Cmd, k)
+		tt.Frame()
+		tt.Frame()
+		if s.Pending != nil {
+			t.Fatalf("Ctrl+%v asked about an order: %+v", k, s.Pending)
+		}
+		if s.Line != nil || s.PendLine != nil {
+			t.Fatalf("Ctrl+%v drew a line: %+v / %+v", k, s.Line, s.PendLine)
+		}
+		if s.Writing || s.Message != "" {
+			t.Fatalf("Ctrl+%v wrote to the panel: writing %v, %q", k, s.Writing, s.Message)
+		}
+	}
+}
