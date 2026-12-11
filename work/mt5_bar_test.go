@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"candle/lang"
+	"candle/mt5trade"
 )
 
 // The bar is a strip of controls, and a sentence printed between them cuts a
@@ -33,6 +34,74 @@ func TestMT5BarPrintsNoSentenceInItsRow(t *testing.T) {
 		t.Fatalf("the message is not on screen at all: %v", tt.Texts())
 	}
 	shot(t, tt, "mt5-bar-message")
+}
+
+// A plain answer is news, not a notice board: it stands above the bar long
+// enough to be read twice and then puts itself away, so that the strip is not
+// a sentence over the candles all session with a ✕ to press between trades.
+func TestMT5NoticePutsAPlainAnswerAway(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	body := lang.F("已成交：%s %s %s 手，成交价 %s",
+		mt5SideText(mt5trade.Buy), "XAUUSD", "0.01", "3782.86")
+	s.Message = body
+	tt.Frame()
+	if !tt.HasText(body) {
+		t.Fatalf("the answer was not drawn: %v", tt.Texts())
+	}
+	// Still there while it is still news.
+	tt.Advance(mt5NoticeFor * 3 / 4)
+	tt.Frame()
+	if !tt.HasText(body) || s.Message == "" {
+		t.Fatalf("the answer went before its time: %q", s.Message)
+	}
+	// And gone after, with no press and no frame of the trader's: the notice
+	// keeps its own time and puts itself away when it is up.
+	tt.Advance(mt5NoticeFor / 2)
+	if s.Message != "" {
+		t.Fatalf("the answer is still the panel's message: %q", s.Message)
+	}
+	if tt.HasText(body) {
+		t.Fatalf("the answer is still over the chart: %v", tt.Texts())
+	}
+}
+
+// A refusal, an unknown outcome and a terminal that cannot be read are not
+// news: they are the words the next press is made against, so they stand
+// until the trader puts them away, however long that is.
+func TestMT5NoticeKeepsARefusalUntilItIsPutAway(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Notice = lang.T("结果未知…")
+	s.followErr = lang.T("读取 MT5 时出错，详见 crash.log")
+	tt.Frame()
+	tt.Advance(10 * mt5NoticeFor)
+	tt.Frame()
+	if s.Notice == "" || s.followErr == "" {
+		t.Fatalf("a warning went away on its own: notice %q, read %q", s.Notice, s.followErr)
+	}
+	if !tt.HasText(lang.T("结果未知…")) {
+		t.Fatalf("the warning is no longer drawn: %v", tt.Texts())
+	}
+	// And the ✕ is still the way out of it.
+	tt.Move(0, 0)
+	tt.Frame()
+	s.Notice, s.Message, s.followErr = "", "", ""
+	tt.Frame()
+	if tt.HasText(lang.T("结果未知…")) {
+		t.Fatalf("the warning outlived the ✕: %v", tt.Texts())
+	}
+	// A book that cannot be read is the same kind of word: it is the read's
+	// own complaint, and it goes when the read comes back, not when the
+	// clock says so.
+	read := lang.T("读取 MT5 时出错，详见 crash.log")
+	s.Message, s.readErr = read, read
+	tt.Frame()
+	tt.Advance(10 * mt5NoticeFor)
+	tt.Frame()
+	if s.Message != read || !tt.HasText(read) {
+		t.Fatalf("a read's complaint went away with the clock: %q", s.Message)
+	}
 }
 
 // The eye puts the bar away without taking MT5 ordering off, and leaves a
@@ -100,41 +169,56 @@ func TestMT5BarHandleCarriesTheCount(t *testing.T) {
 	}
 }
 
-// Closing the bar and putting it away are two different things, and the ✕ is
-// the one that turns MT5 ordering off: a bar reopened from the top bar comes
-// back shown, not still hidden behind a handle.
-func TestMT5BarReopensShownAfterBeingClosed(t *testing.T) {
-	a, tt := mt5TestOpen(t)
-	s := a.mt5View()
-	s.BarHidden = true
-	tt.Frame()
-	tt.Frame()
-	a.toggleMT5Trade() // the ✕
-	tt.Frame()
-	if s.On || s.BarHidden {
-		t.Fatalf("closing left it hidden: on %v, hidden %v", s.On, s.BarHidden)
-	}
-	a.toggleMT5Trade() // the top bar's button
-	tt.Frame()
-	tt.Frame()
-	if _, ok := tt.Find(lang.T("MT5 下单工具栏")); !ok {
-		t.Fatalf("the bar came back behind its own handle: %v", tt.Texts())
+// The bar has no close: the ✕ that turned MT5 ordering off stood beside the
+// eye, one press from it, and a bar turned off between two orders is a bar the
+// trader then has to find again. The eye stays — out of sight is not off — and
+// so does every shape's copy of it.
+func TestMT5BarHasNoCloseButton(t *testing.T) {
+	for _, style := range []struct{ key, name string }{
+		{mt5BarStrip, "the strip"},
+		{mt5BarRail, "the rail"},
+		{mt5BarCard, "the card"},
+		{mt5BarBottom, "the bottom band"},
+		{mt5BarCapsule, "the capsule"},
+	} {
+		a, tt := mt5TestOpenIn(t, 1500, 900)
+		a.set.MT5Bar = style.key
+		tt.Frame()
+		tt.Frame()
+		if style.key == mt5BarCapsule {
+			if err := tt.Click(lang.T("更多下单设置")); err != nil {
+				t.Fatalf("%s: %v", style.name, err)
+			}
+			tt.Frame()
+			tt.Frame()
+		}
+		for _, gone := range []string{"关闭 MT5 下单", "显示 MT5 下单工具栏"} {
+			if _, ok := tt.Find(lang.T(gone)); ok {
+				t.Errorf("%s still offers %q: %v", style.name, gone, tt.Texts())
+			}
+		}
+		if _, ok := tt.Find(lang.T("隐藏工具条")); !ok {
+			t.Errorf("%s lost the eye: %v", style.name, tt.Texts())
+		}
+		if !a.mt5View().On {
+			t.Errorf("%s turned MT5 ordering off", style.name)
+		}
 	}
 }
 
-// mt5BarControls are what a bar is read by, wide enough to all be there at
-// once: the account, the order, the two buttons that send it, and the handles
-// on what is open.
+// A bar is read by the controls it is made of: the account, the order, the two
+// buttons that send it, the handles on what is open, and the eye that puts it
+// out of sight.
 var mt5BarControls = []string{
 	"MT5 账户", "手数怎么定", "MT5 下单手数",
 	"画线下单", "画线挂单", "MT5 买入", "MT5 卖出",
-	"打开持仓管理", "MT5 画线", "隐藏工具条", "关闭 MT5 下单",
+	"打开持仓管理", "MT5 画线", "隐藏工具条",
 }
 
 // The bar keeps every control inside itself at every width the app runs at.
-// A control that runs over the price axis is a control nobody can read, and a
-// ✕ that lands outside the bar is a bar that cannot be shut: the strip gives
-// words up before controls, and takes a second row before it spills.
+// A control that runs over the price axis is a control nobody can read: the
+// strip gives words up before controls, and takes a second row before it
+// spills.
 func TestMT5BarKeepsItsControlsInside(t *testing.T) {
 	for _, w := range []int{1000, 1120, 1200, 1320, 1450, 1920} {
 		_, tt := mt5TestOpenIn(t, w, 820)
@@ -161,9 +245,14 @@ func TestMT5BarKeepsItsControlsInside(t *testing.T) {
 // whose edge is under the price axis, and a 卖出 cut to a sliver there is a
 // trade nobody can send. The two buttons that send take a row of their own
 // rather than the edge of one.
+//
+// This is the strip asked for on a layout — nothing asked for is the page's
+// band, which is tested where the band is — so the bar here is the one that has
+// to live in the fraction.
 func TestMT5BarKeepsItsControlsInsideANarrowChart(t *testing.T) {
 	for _, l := range []struct{ id, name string }{{"4", "four charts"}, {"8", "eight charts"}} {
 		a, tt := mt5TestOpenIn(t, 1913, 966)
+		a.set.MT5Bar = mt5BarStripAsked
 		a.setLayout(l.id)
 		tt.Frame()
 		tt.Frame()
@@ -240,4 +329,45 @@ func TestMT5BarTakesASecondRowWhenItRunsOut(t *testing.T) {
 		t.Fatalf("the line order did not follow the order down: %.0f against %.0f", line.Y, buy.Y)
 	}
 	shot(t, tt, "mt5-bar-stacked")
+}
+
+// MT5 ordering is turned off where it was turned on: 工具 › MT5 下单. The bar
+// itself keeps no ✕ — the one that stood beside the eye was a press away from
+// putting a half-typed order out of sight — but a trader must still be able to
+// take MT5 ordering away altogether, and the menu is where that lives.
+func TestMT5OrderingIsTurnedOffFromTheToolsMenu(t *testing.T) {
+	a, tt := mt5TestOpenIn(t, 1500, 900)
+	s := a.mt5View()
+	if !s.On {
+		t.Fatal("the bar did not come up with its market")
+	}
+	shut := func() {
+		t.Helper()
+		if err := tt.Click(lang.T("工具")); err != nil {
+			t.Fatalf("no 工具 menu: %v", err)
+		}
+		tt.Frame()
+		tt.Frame()
+		if err := tt.Click(lang.T("MT5 下单")); err != nil {
+			t.Fatalf("no MT5 下单 item: %v (%v)", err, tt.Texts())
+		}
+		tt.Frame()
+		tt.Frame()
+	}
+	shut()
+	if s.On {
+		t.Fatalf("工具 › MT5 下单 left the bar on: %v", tt.Texts())
+	}
+	if _, ok := tt.Find(lang.T("MT5 下单工具栏")); ok {
+		t.Fatal("the bar is still drawn with MT5 ordering off")
+	}
+	// And the way back is the same item: a switch that only went one way
+	// would be a feature put away for good.
+	shut()
+	if !s.On {
+		t.Fatal("工具 › MT5 下单 did not bring the bar back")
+	}
+	if _, ok := tt.Find(lang.T("MT5 下单工具栏")); !ok {
+		t.Fatal("the bar is not drawn with MT5 ordering on again")
+	}
 }

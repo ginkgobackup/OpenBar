@@ -327,11 +327,18 @@ func panelCopies(tt *ui.Tester) map[string][]ui.Rect {
 }
 
 // checkPanelsInsideTheChart fails if a copy of a panel stands outside the
-// chart being worked in.
+// chart being worked in. The two panels that are the page's on a layout are
+// checked apart: 持仓管理 at 708 points and the account panel beside it do not
+// fit a quarter chart, and what a plot clips is the controls at their foot —
+// the panel whose own shape row cannot be pressed (see mt5PanelsPageWide).
 func checkPanelsInsideTheChart(t *testing.T, what string, a *application, tt *ui.Tester) {
 	t.Helper()
 	in := a.activeCell().bounds
+	page := a.mt5PanelsPageWide()
 	for name, rects := range panelCopies(tt) {
+		if page && (name == lang.T("MT5 账户") || name == lang.T("持仓管理")) {
+			continue
+		}
 		for _, r := range rects {
 			if r.X < in.X-0.5 || r.X+r.W > in.X+in.W+0.5 ||
 				r.Y < in.Y-0.5 || r.Y+r.H > in.Y+in.H+0.5 {
@@ -342,12 +349,48 @@ func checkPanelsInsideTheChart(t *testing.T, what string, a *application, tt *ui
 	}
 }
 
+// checkTheAccountPanelIsThePages fails if the account panel is still held to
+// one chart of a layout: it is the panel the page's own row frees, and one
+// narrower than the panel is not the panel.
+func checkTheAccountPanelIsThePages(t *testing.T, what string, tt *ui.Tester) {
+	t.Helper()
+	var widest float32
+	for _, r := range panelCopies(tt)[lang.T("MT5 账户")] {
+		widest = max(widest, r.W)
+	}
+	if widest < 380-1 {
+		t.Errorf("%s: the widest account panel is %.0f across: it is still a chart's, not the page's", what, widest)
+	}
+}
+
+// checkThePositionsPanelIsThePages fails if 持仓管理 is still held to one chart:
+// its rows are the whole position and the stops under each, and a panel cut to
+// a quarter of the window shows half a position as a row that wraps three
+// times. It is the account panel's width where the page has the room.
+func checkThePositionsPanelIsThePages(t *testing.T, what string, tt *ui.Tester) {
+	t.Helper()
+	var widest float32
+	for _, r := range panelCopies(tt)[lang.T("持仓管理")] {
+		widest = max(widest, r.W)
+	}
+	if widest < float32(mt5ReducePanelWidth)-1 {
+		t.Errorf("%s: the widest 持仓管理 is %.0f across; its own width is %.0f and a chart of a layout has not got it",
+			what, widest, float32(mt5ReducePanelWidth))
+	}
+}
+
 // A panel belongs to the chart it was opened on, and to that one alone. With
 // eight charts on screen the account panel and the confirmation used to be
 // drawn in all eight — one order to confirm in eight places, a panel over
 // candles it had nothing to do with — while 持仓管理 stayed where it was
 // opened. The three are guarded the same way now, and the guard is the chart
 // being worked in rather than the first one the layout laid out.
+//
+// The account panel and 持仓管理 have since been let out of the chart: at 380
+// points by some 470, and 708 for the positions, neither fits a quarter of the
+// window, and what a plot clips is the controls at their foot. Each is once on
+// screen still, standing where the page puts it, and the two check functions
+// above are what say so.
 func TestMT5PanelsStayOnTheChartTheyWereOpenedOn(t *testing.T) {
 	// One chart: there is nowhere else for a panel to be, so these are the
 	// counts a chart of a layout has to keep.
@@ -375,6 +418,8 @@ func TestMT5PanelsStayOnTheChartTheyWereOpenedOn(t *testing.T) {
 			}
 		}
 		checkPanelsInsideTheChart(t, l.name, a, tt)
+		checkTheAccountPanelIsThePages(t, l.name, tt)
+		checkThePositionsPanelIsThePages(t, l.name, tt)
 		// Selecting another chart takes them with it: they follow the chart
 		// being worked in, which is not the first the layout drew.
 		a.setActive(a.shownCells() - 1)

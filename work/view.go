@@ -468,19 +468,44 @@ func (a *application) streamState(t *ui.Theme, k palette) (string, ui.Color) {
 	return text, col
 }
 
-// chartArea is the charts as the layout has them.
+// chartArea is the charts as the layout has them, and, across the top of them
+// all, the order bar when it is the page's row rather than a chart's.
 func (a *application) chartArea(c *ui.Context, t *ui.Theme, k palette) {
 	area := ui.Box(c.Key("chart-area")).Grow(1).FillWidth().MinHeight(0)
 	a.area = area.Bounds()
+	// The bands are not the charts': every chart begins under the top one and
+	// ends above the bottom one, so what is measured from this area — the bar
+	// of favorite tools, a panel dragged over the charts — is measured from
+	// where they begin and end.
+	if a.mt5TopBandOn() {
+		if h := mt5BandH(a.area.W); h < a.area.H {
+			a.area.Y, a.area.H = a.area.Y+h, a.area.H-h
+		}
+	}
+	if h := a.mt5BottomBandRoom(); h < a.area.H {
+		a.area.H -= h
+	}
 	// The pointer is over the charts only with nothing on top of them: a
 	// dialog's backdrop takes the hover, though the pointer is inside them.
 	a.onCharts = area.Hovered()
 	area.Children(func() {
-		a.charts(c, t, k, area)
-		// Over all the charts, once: the bar of favorite tools and the
-		// notices of the indicators folder.
-		a.favBar(c, t, k)
-		a.noticeBar(c, t, k)
+		// The bands take their rows before the charts are built, so that they
+		// are built in what is left of the page, not under or over it.
+		a.mt5TopBar(c, t, k)
+		charts := ui.Box(c.Key("charts")).Grow(1).FillWidth().MinHeight(0)
+		charts.Children(func() {
+			a.charts(c, t, k, charts)
+			// Over all the charts, once: the bar of favorite tools and the
+			// notices of the indicators folder.
+			a.favBar(c, t, k)
+			a.noticeBar(c, t, k)
+		})
+		a.mt5BottomBar(c, t, k)
+		// And the panels that hang over the charts, built after them so that
+		// they are above every one of them: the account's window and the one
+		// that acts on what is open.
+		a.mt5TopAccountPanel(c, t, k)
+		a.mt5TopReducePanel(c, t, k)
 	})
 }
 

@@ -15,7 +15,8 @@ import (
 // there is four calls.
 
 // mt5SettingsOpened notes the terminal and the skew as the dialog opens, for
-// 取消 to put back.
+// 取消 to put back. The bar's shape is not one of them: it is chosen from the
+// bar's own account panel, where the press is the change.
 func (a *application) mt5SettingsOpened() {
 	a.beforeMT5 = [2]string{a.set.MT5Terminal, a.mt5SkewText()}
 }

@@ -59,6 +59,13 @@ type mt5TradeState struct {
 	// figure in it, an outcome nobody knows. It is drawn above the bar, in as
 	// many lines as it takes, until the trader puts it away.
 	Notice string
+	// noticeShown and noticeAt are the words the notice above the bar was
+	// last drawn with, and when they went up: a plain answer stands for
+	// mt5NoticeFor and then puts itself away, where a warning stands until
+	// it is put away. Kept here rather than at each of the places that set
+	// a message, so that a message is a message however it was written.
+	noticeShown string
+	noticeAt    time.Time
 	// readErr is the message the last read of the terminal put up, kept so
 	// that a read which now finds nothing wrong can take its own words back
 	// without taking a write's answer with them: the answer to an order is
@@ -86,6 +93,16 @@ type mt5TradeState struct {
 	// the other is answered against them, so both have to be moved aside.
 	AccountAt ui.Point
 	ConfirmAt ui.Point
+	// BarAt is the same for the toolbar itself: every shape that floats over
+	// the chart may be dragged off the candles it is read against, and this is
+	// how far it has been moved from where the shape puts it. The docked row
+	// is not one of them — it is part of the pane's legend, and a legend that
+	// could be dragged would be a legend that lost its title.
+	BarAt ui.Point
+	// Caps is the capsule's own panel, open: the size field, the two ways to
+	// draw an order and what is already open, which the 34-point capsule has
+	// no room for.
+	Caps bool
 
 	// LiveAsk is the account panel asking whether this real account may be
 	// traded. Nothing is written to a real account until that question is

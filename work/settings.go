@@ -68,6 +68,12 @@ type settings struct {
 	MT5RiskSizes   []float64 `json:",omitempty"`
 	MT5SkipConfirm bool      `json:",omitempty"`
 	MT5NoTP        bool      `json:",omitempty"`
+	// MT5Bar is the shape the order toolbar takes: "" the strip it has always
+	// been, or one of mt5BarStyles' keys — a rail in the chart's lower left, a
+	// ticket card, a row docked along the pane's lower edge, a capsule in its
+	// corner. A shape the pane has no room for is drawn as the strip, so the
+	// key is what was asked for rather than what was drawn.
+	MT5Bar string `json:",omitempty"`
 	// MT5LiveAccounts are the real accounts this panel may trade, each by
 	// login@server (mt5trade.AccountKey). A real login is absent until a
 	// person answered a question naming that account's own number, and it is

@@ -14,9 +14,9 @@ import (
 // 多图窗口里，工具条钉在哪张图上就留在哪张图：读别的市场时下单的那一张
 // 不动。不钉时它跟着当前图表，和以前一样。
 
-// mt5BarBox is where the bar was drawn, and how many charts drew one: a bar
+// mt5BarRect is where the bar was drawn, and how many charts drew one: a bar
 // drawn on two charts is a bar that is not pinned to either.
-func mt5BarBox(tt *ui.Tester) (ui.Rect, int, bool) {
+func mt5BarRect(tt *ui.Tester) (ui.Rect, int, bool) {
 	tt.Frame()
 	r, ok := tt.Find(lang.T("MT5 下单工具栏"))
 	n := 0
@@ -63,6 +63,11 @@ func mt5PinApp(t *testing.T) (*application, *ui.Tester) {
 		MaxVolume: 80, Bid: 3782.55, Ask: 3782.86, FillingMode: 2, TradeMode: 4,
 		TickSize: 0.01, TickValue: 1,
 	}
+	// A shape that stands in the plot: the band spans every chart at once, so
+	// there is nothing about it to pin. This is the card's behaviour the pin
+	// is for — the bar stays on the chart that was worked in while the others
+	// are read.
+	a.set.MT5Bar = mt5BarCard
 	s.Side, s.Volume = mt5trade.Buy, "0.01"
 	withMT5Terminals(t, []market.MT5Terminal{{Title: s.Terminal}})
 	a.setActive(0)
@@ -75,7 +80,7 @@ func TestMT5PinHoldsTheBarOnItsChart(t *testing.T) {
 	a, tt := mt5PinApp(t)
 
 	a.setActive(1)
-	r, n, ok := mt5BarBox(tt)
+	r, n, ok := mt5BarRect(tt)
 	if !ok || n != 1 || !inBox(r, a.cells[1].bounds) {
 		t.Fatalf("the bar is at %v drawn %d times, want once on the second chart %v", r, n, a.cells[1].bounds)
 	}
@@ -83,7 +88,7 @@ func TestMT5PinHoldsTheBarOnItsChart(t *testing.T) {
 	a.setActive(0)
 	a.mt5Pin = a.cells[0]
 	a.setActive(1)
-	r, n, ok = mt5BarBox(tt)
+	r, n, ok = mt5BarRect(tt)
 	if !ok || n != 1 || !inBox(r, a.cells[0].bounds) {
 		t.Fatalf("a pinned bar is at %v drawn %d times, want once on the first chart %v", r, n, a.cells[0].bounds)
 	}
@@ -105,7 +110,7 @@ func TestMT5PinLetsGoWhenItsChartIsHidden(t *testing.T) {
 	if got := a.mt5BarCell(); got != a.cells[0] {
 		t.Fatalf("the bar is on %p, want the shown chart %p", got, a.cells[0])
 	}
-	if _, n, ok := mt5BarBox(tt); !ok || n != 1 {
+	if _, n, ok := mt5BarRect(tt); !ok || n != 1 {
 		t.Fatalf("the bar is drawn %d times, want once", n)
 	}
 }

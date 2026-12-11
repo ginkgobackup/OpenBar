@@ -484,6 +484,22 @@ func init() {
 		// order there is not the new trade the panel shows a risk for.
 		"净额账户上这笔单会先平掉现有的 %s %s 手（#%d），不是新开仓；要反手请用持仓条的「反手」": "On a netting account this order shrinks the %s %s lots already open (#%d) instead of opening a new trade; to reverse, use 「反手」 on the position row",
 
+		// The toolbar's shape, as the bar's account panel offers it: the same
+		// ten controls placed differently, the name of each placement, and
+		// why the press needs nothing after it.
+		"下单工具栏":     "Order toolbar",
+		"下单栏形态":     "Order bar shape",
+		"MT5 下单栏形态": "MT5 order bar shape",
+		"换了就是换了，不用确认。浮在图上的一种都能按住拖走；顶部通栏和底部通栏各占页面一行、横跨所有图表；窗格放不下时按横条画，控件一个不少。": "The press is the change — nothing to confirm. Every shape that floats over the chart can be dragged aside; the top and bottom bands each take a row of the page and span every chart; one the pane has no room for is drawn as the strip, with no control missing.",
+		"横条":         "Strip",
+		"顶部通栏":       "Top band",
+		"底部通栏":       "Bottom band",
+		"竖排导轨":       "Rail",
+		"订单卡片":       "Ticket card",
+		"边缘胶囊":       "Capsule",
+		"更多下单设置":     "More order settings",
+		"手数、画线、持仓管理": "Size, line orders, positions",
+
 		// A send that timed out may have been taken.
 		"下单结果未知（%v）：服务器可能已经收到，先看持仓和挂单，不要直接重发": "The order's outcome is unknown (%v): the server may already have it — check the positions and pending orders before sending again",
 

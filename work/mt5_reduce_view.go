@@ -71,21 +71,67 @@ func mt5FillInk(k palette, col, ink ui.Color) ui.Color {
 	return ui.Hex("#ffffff")
 }
 
-// mt5ReducePanel is the panel itself. It shows on MT5 charts only, and goes
-// by itself when it has sat unused or when the market it lists has no
-// position left.
+// mt5ReducePanel is the panel where it stands on a chart of its own: over the
+// plot being traded, in the chart's own points. On a layout it is the page's,
+// and mt5TopReducePanel draws it there: the panel is 708 points wide, and a
+// chart of four in a 1500-point window leaves 452 — two thirds of it, the
+// columns that say what is open and the buttons that act on it, are clipped
+// away by the plot it stands in.
 func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
-	s := a.mt5View()
-	r := &s.Reduce
+	if a.mt5PanelsPageWide() {
+		return
+	}
+	r := &a.mt5View().Reduce
 	if !r.Open || a.cell != a.mt5BarCell() {
 		return
 	}
 	if _, ok := mt5SymbolOf(a.symbol); !ok {
 		return
 	}
-	// The lines belong to the panel that lists them: it reads them before it
-	// draws, so a file left by an older version is seen the first time the
-	// panel is opened rather than at the first tick of the watch.
+	pos, ok := a.mt5ReduceShown()
+	if !ok {
+		return
+	}
+	w := min(float32(mt5ReducePanelWidth), a.plotW-16)
+	x := max((a.plotW-w)/2, 8)
+	a.mt5ReduceCard(c, t, k, pos, w, x, 56, a.plotW, a.plotH)
+}
+
+// mt5TopReducePanel is the panel when it is the page's: as wide as the panel
+// is rather than as wide as whichever chart of the layout the bar stands on,
+// and set from the page's own top — under the band's row where the bar is the
+// top band — so that every column of it is on screen at once.
+func (a *application) mt5TopReducePanel(c *ui.Context, t *ui.Theme, k palette) {
+	if !a.mt5PanelsPageWide() {
+		return
+	}
+	r := &a.mt5View().Reduce
+	if !r.Open {
+		return
+	}
+	if _, ok := mt5SymbolOf(a.mt5BarCell().symbol); !ok {
+		return
+	}
+	pos, ok := a.mt5ReduceShown()
+	if !ok {
+		return
+	}
+	w := min(float32(mt5ReducePanelWidth), a.area.W-24)
+	x := max((a.area.W-w)/2, 12)
+	top := float32(6)
+	if a.mt5TopBandOn() {
+		top += mt5BandH(a.area.W)
+	}
+	a.mt5ReduceCard(c, t, k, pos, w, x, top, a.area.W, a.area.H+a.mt5BottomBandRoom())
+}
+
+// mt5ReduceShown is what the panel draws, and whether it draws at all: the
+// lines it lists are read there, so a file left by an older version is seen the
+// first time the panel is opened rather than at the first tick of the watch,
+// and the two ways it puts itself away are taken here rather than in either
+// placement — a panel that goes by itself must not go twice.
+func (a *application) mt5ReduceShown() ([]mt5trade.Position, bool) {
+	r := &a.mt5View().Reduce
 	a.mt5ReduceLinesLoad()
 	pos := a.mt5ReducePositions()
 	if len(pos) > 0 {
@@ -97,26 +143,24 @@ func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
 	if r.Input == "" {
 		if len(pos) == 0 && r.Had {
 			a.afterBuild(func() { a.mt5ReduceOpen(false) })
-			return
+			return nil, false
 		}
 		if !r.Activity.IsZero() && time.Since(r.Activity) > mt5ReduceIdle {
 			a.afterBuild(func() { a.mt5ReduceOpen(false) })
-			return
+			return nil, false
 		}
 	}
+	return pos, true
+}
 
-	w := min(float32(mt5ReducePanelWidth), a.plotW-16)
-	x := max((a.plotW-w)/2, 8)
-	top := float32(56)
-	// The panel sits over the chart, so the pointer moves it: it follows a
-	// press anywhere on it that is not a button or a field, and stays
-	// within the plot, so that its title can always be reached again.
+// mt5ReduceCard is the panel's frame and what it holds, wherever it stands: w
+// wide, set at x and top and dragged from there, kept within roomW by roomH —
+// the plot for a panel on a chart, the page for one over a layout.
+func (a *application) mt5ReduceCard(c *ui.Context, t *ui.Theme, k palette, pos []mt5trade.Position,
+	w, x, top, roomW, roomH float32) {
+	r := &a.mt5View().Reduce
 	h := mt5ReducePanelHeight(len(pos), len(r.Lines), r.legacyStops > 0)
-	loX, hiX := 8-x, max(a.plotW-8-w-x, 0)
-	loY, hiY := 8-top, max(a.plotH-8-h-top, 0)
-	r.PanelAt.X = min(max(r.PanelAt.X, loX), hiX)
-	r.PanelAt.Y = min(max(r.PanelAt.Y, loY), hiY)
-	panel := ui.Column(c.Key("mt5-reduce")).Absolute().Left(x+r.PanelAt.X).Top(top+r.PanelAt.Y).Width(w).Padding(12).Gap(6).Radius(10).
+	panel := ui.Column(c.Key("mt5-reduce")).Absolute().Width(w).Padding(12).Gap(6).Radius(10).
 		Background(k.field).Border(1, k.line).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.3)).
 		Label(lang.T("持仓管理"))
 	// The panel is moved by these numbers rather than by the transform the
@@ -124,12 +168,8 @@ func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
 	// box a button was laid out in, and a transform moves the button
 	// without moving that box, which left the tips of a moved panel
 	// standing where the panel had opened.
-	if dx, dy, ok := panel.Dragged(); ok {
-		r.PanelAt.X = min(max(r.PanelAt.X+dx, loX), hiX)
-		r.PanelAt.Y = min(max(r.PanelAt.Y+dy, loY), hiY)
-		panel.Left(x + r.PanelAt.X).Top(top + r.PanelAt.Y)
-	}
-	panel.Children(func() {
+	left, y := mt5PanelDrag(panel, &r.PanelAt, x, top, w, h, roomW, roomH)
+	panel.Left(left).Top(y).Children(func() {
 		a.mt5ReduceHeader(c, t, k, pos)
 		if r.legacyStops > 0 {
 			a.mt5ReduceLegacyStops(c, t, k)

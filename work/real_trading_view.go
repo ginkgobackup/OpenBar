@@ -283,7 +283,10 @@ func (a *application) realBarSize() (float32, float32) {
 }
 
 // realBarRoom is how far the bar's top-left can travel across and down the
-// plot, keeping it off the price axis and the time axis.
+// plot, keeping it off the price axis and the time axis — and off the paper
+// bar under it. The order bar no longer takes a row of the plot's own bottom:
+// it is one of the page's bands, drawn outside the charts, so the room a bar
+// dropped at the bottom has is the plot's.
 func (a *application) realBarRoom() (float32, float32) {
 	w, h := a.realBarSize()
 	bottom := float32(timeH + 12)

@@ -67,7 +67,7 @@ func (a *application) togglePosLines() {
 // back to its candles — the state the trader changed — so the bar stays quiet
 // at rest. It is the one handle left on such a chart, which is why it is here
 // on the bar and not among what it hides.
-func (a *application) mt5PosLinesToggle(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5PosLinesToggle(c *ui.Context, t *ui.Theme, k palette, w float32) {
 	s := a.mt5View()
 	hidden := s.HideLines
 	tip, icon := lang.T("隐藏 MT5 的所有画线（持仓、止损止盈、挂单、减仓线和全平线），减仓线和全平线照旧在后台监控"),
@@ -75,7 +75,7 @@ func (a *application) mt5PosLinesToggle(c *ui.Context, t *ui.Theme, k palette) {
 	if hidden {
 		tip, icon = lang.T("显示 MT5 的所有画线（持仓、止损止盈、挂单、减仓线和全平线）"), posLinesOffIcon
 	}
-	b := ui.ButtonBase(c.Key("mt5-poslines")).Size(28, 28).Shrink(0).Center().Radius(6).
+	b := ui.ButtonBase(c.Key("mt5-poslines")).Size(w, 28).Center().Radius(6).
 		Cursor(ui.CursorPointer).Label(lang.T("MT5 画线")).Tooltip(tip)
 	ink := t.TextMuted
 	switch {
