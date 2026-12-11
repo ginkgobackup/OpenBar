@@ -176,6 +176,36 @@ type mt5ReduceState struct {
 	CarryY   float32
 	CarryOff int
 
+	// Lock is the one line whose padlock is open, as its tag was last read:
+	// a line at rest is not the pointer's until it has been unlocked, since
+	// a press near a line is how the chart is panned. It is per line, by the
+	// line's own key, since one position may carry several reduce lines and
+	// its close-all line besides — each a price of its own, and moving one
+	// by accident costs the same as moving any other.
+	Lock mt5ReduceLock
+
+	// Pad is where the last frame drew that padlock and whose it was. The
+	// padlock is pressed by the module's own input, by where it was drawn,
+	// rather than by the button it is drawn as: the tag is laid over the
+	// chart and over the panel, and a button under something else — a panel
+	// the tag reaches into, a tooltip over the pointer — reads the pointer
+	// and never the press, which is a lock that looks pressable and is not.
+	//
+	// One per line, one slot each time: a position carries several lines, and
+	// a line whose lock is already open draws its padlock whatever the pointer
+	// is doing — with one slot that lock would overwrite the record of the one
+	// the pointer is actually on, and every press would open the wrong line.
+	Pads []mt5Pad
+
+	// TagRects is where the last frame laid out each line's tag, by the
+	// line's own key. The tag is a handle as well as a label: a tag stepped
+	// aside from a pill — or from another line's tag — stands a tag's height
+	// away from its line, and a press on it that the line's own six pixels
+	// cannot reach is a tag that names a price and answers nothing. The
+	// stops have had the same second handle from the start; this is it for
+	// the lines that close a position.
+	TagRects map[string]ui.Rect
+
 	// Activity is when the panel was last used, Had whether it has seen a
 	// position since it opened — a panel that had positions and has none is
 	// closed, rather than left showing an empty list over the chart.
@@ -491,6 +521,24 @@ func mt5FifoHolds(positions []mt5trade.Position, p mt5trade.Position) string {
 	return lang.F("这个账户按最老的持仓先平：只能先平 #%d", oldest.Ticket)
 }
 
+// mt5ReverseFlat says whether nothing of p is left on the book: the close that
+// opens a reverse went through, and no position of this symbol still carries
+// the ticket. False where the terminal did not answer — silence is not a flat
+// account, and telling a trader they hold nothing when nobody said so is worse
+// than saying nothing at all.
+func mt5ReverseFlat(ctx context.Context, c *mt5trade.Client, p mt5trade.Position) (bool, error) {
+	held, err := c.Positions(ctx, p.Symbol)
+	if err != nil {
+		return false, err
+	}
+	for _, q := range held {
+		if q.Ticket == p.Ticket {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // mt5OldestOf is the position of symbol an account that closes the oldest
 // first would close: earliest opening time, and the lower ticket where two
 // were opened in the same millisecond.
@@ -633,7 +681,7 @@ func (a *application) closeMT5Part(p mt5trade.Position, vol float64) {
 			s.Message = msg
 			mt5.mu.Unlock()
 		})
-		a.refreshMT5(true)
+		a.refreshMT5()
 	})
 }
 
@@ -676,6 +724,11 @@ func (a *application) mt5ReversePosition(p mt5trade.Position) {
 	c := a.mt5Client()
 	target, open := p, req
 	digits := s.Spec.Digits
+	// A reverse closes first, and on an account that closes the oldest first
+	// that close is the server's choice of position, not this ticket. The
+	// check below is made against the list the server holds at the moment of
+	// the write.
+	fifo := s.Account.FIFO
 	a.spawn(func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -691,6 +744,17 @@ func (a *application) mt5ReversePosition(p mt5trade.Position) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		defer c.Disconnect()
+		if fifo {
+			held, perr := c.Positions(ctx, p.Symbol)
+			if perr != nil {
+				a.mt5WriteSaid(s, mt5ErrorText(perr))
+				return
+			}
+			if why := mt5FifoHolds(held, p); why != "" {
+				a.mt5WriteSaid(s, why)
+				return
+			}
+		}
 		var msg string
 		closed, err := c.Close(ctx, target, 0)
 		got, _ := closed.Filled(target.Volume)
@@ -705,21 +769,24 @@ func (a *application) mt5ReversePosition(p mt5trade.Position) {
 			// by the position that did not close and once by the new one.
 			open.Volume = math.Min(got, target.Volume)
 			if res, err := c.Send(ctx, open); err != nil {
+				// The close went through and the open did not: the account is
+				// flat with nothing protecting it, and the sentence has to say
+				// so. A trader who reads only "the open failed" still believes
+				// the old position is there.
 				msg = lang.F("已平掉 #%d %s 手，但反向开仓失败：%s", target.Ticket,
 					mt5Num(got), mt5ErrorText(err))
+				if flat, ferr := mt5ReverseFlat(ctx, c, target); ferr == nil && flat {
+					msg = lang.F("已平掉 #%d %s 手，但反向开仓失败：%s；这个品种现在没有持仓", target.Ticket,
+						mt5Num(got), mt5ErrorText(err))
+				}
 			} else {
 				msg = lang.F("已反手：平掉 #%d %s 手，反向 %s %s 手，成交价 %s", target.Ticket,
 					mt5Num(got), mt5SideText(open.Side), mt5Num(res.Volume),
 					mt5PriceText(res.Price, digits))
 			}
 		}
-		a.post(func() {
-			mt5.mu.Lock()
-			s.Writing = false
-			s.Message = msg
-			mt5.mu.Unlock()
-		})
-		a.refreshMT5(true)
+		a.mt5WriteSaid(s, msg)
+		a.refreshMT5()
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -282,6 +283,7 @@ func TestMT5DrawnStopLineIsMovedByADrag(t *testing.T) {
 		t.Fatal("the pair is still following the pointer")
 	}
 	stood := s.Line.SL
+	mt5TestUnlock(t, a, tt)
 	m = a.mapper()
 	y = m.y(stood) + a.bounds.Y
 	// A press on the stop takes it, and the button coming up where it went
@@ -336,6 +338,7 @@ func TestMT5DrawnLineIsLetGoWithEscape(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	stood, stoodTP := s.Line.SL, s.Line.TP
+	mt5TestUnlock(t, a, tt)
 	m = a.mapper()
 	y = m.y(stood) + a.bounds.Y
 	tt.Press(x, y)
@@ -445,10 +448,11 @@ func closeEnough(got, want float64) bool {
 	return math.Abs(got-want) <= 1e-6
 }
 
-// mt5TestStoodPair draws the pair and stands it where the quote is, which is
+// mt5TestStandPair draws the pair and stands it where the quote is, which is
 // what every test of taking a line has to get past first: a fresh pair follows
 // the pointer, and the press that stands it is not the press that takes it.
-func mt5TestStoodPair(t *testing.T) (*application, *ui.Tester) {
+// It is left shut, as a pair just put on the chart is.
+func mt5TestStandPair(t *testing.T) (*application, *ui.Tester) {
 	t.Helper()
 	a, tt := mt5TestLine(t)
 	s := a.mt5View()
@@ -471,6 +475,91 @@ func mt5TestStoodPair(t *testing.T) (*application, *ui.Tester) {
 	return a, tt
 }
 
+// mt5TestStoodPair is that pair with its lock opened, since a pair that is
+// shut does not answer a press at all: the lock is the first thing every test
+// of taking a line has to open.
+func mt5TestStoodPair(t *testing.T) (*application, *ui.Tester) {
+	t.Helper()
+	a, tt := mt5TestStandPair(t)
+	mt5TestUnlock(t, a, tt)
+	return a, tt
+}
+
+// The press of a hand is not a click the tester can hand over whole: the
+// button goes down, a frame is built with the pointer a button held down and
+// no longer a pointer on a tag — the padlock is drawn only while it is on the
+// tag — and the button comes up on a tag that no longer holds it.
+func TestMT5DrawnLockTakesThePressItIsDrawnUnder(t *testing.T) {
+	a, tt := mt5TestStandPair(t)
+	s := a.mt5View()
+	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
+	tag := lang.F("止损 %s", mt5PriceText(s.Line.SL, s.Spec.Digits))
+	r, ok := tt.Find(tag)
+	if !ok {
+		t.Fatalf("the stop's tag, %q, is not drawn", tag)
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Frame()
+	lock, ok := tt.Find(shut)
+	if !ok {
+		t.Fatalf("the shut padlock is not drawn: %v", tt.Texts())
+	}
+	x, y := lock.X+lock.W/2, lock.Y+lock.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Frame()
+	tt.Release(x, y)
+	tt.Frame()
+	tt.Frame()
+	if !s.Line.Unlocked {
+		t.Fatal("the press on the padlock did not open the pair")
+	}
+}
+
+// mt5TestUnlock opens the pair's lock the way a trader does: the pointer on
+// the stop's tag is what shows the padlock, and the padlock is pressed. The
+// pointer is left on the tag, which is one of the two places that keeps the
+// lock open, so a test may then walk to the line and press it.
+func mt5TestUnlock(t *testing.T, a *application, tt *ui.Tester) {
+	t.Helper()
+	s := a.mt5View()
+	if s.Line == nil || s.Line.Placing {
+		t.Fatal("there is no pair on the chart to unlock")
+	}
+	tag := lang.F("止损 %s", mt5PriceText(s.Line.SL, s.Spec.Digits))
+	r, ok := tt.Find(tag)
+	if !ok {
+		t.Fatalf("the stop's tag, %q, is not drawn", tag)
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Frame()
+	if s.Line.Unlocked {
+		// Already open, and the pointer is now on the tag, which is what
+		// holds it open: there is nothing left to press.
+		return
+	}
+	// The padlock is hidden while the pointer is away: it is the tag being
+	// read that shows what can be done with the line it names.
+	mark := lang.T("解锁：按下这把锁，之后才能拖动这条线")
+	lock, ok := tt.Find(mark)
+	if !ok {
+		t.Fatalf("the pointer on the tag did not show its lock: %q", tt.Texts())
+	}
+	// The padlock is a mark, not a button the pointer lands in: it is pressed
+	// by where it is drawn, so the click is sent by coordinate.
+	tt.ClickAt(lock.X+lock.W/2, lock.Y+lock.H/2)
+	tt.Frame()
+	tt.Frame()
+	if !s.Line.Unlocked {
+		t.Fatal("the lock was pressed and the pair stayed shut")
+	}
+	if _, ok := tt.Find(lang.T("已解锁：可以拖动这条线；落线自动上锁，移开信息条也会上锁")); !ok {
+		t.Fatal("the open lock does not say it is open")
+	}
+}
+
 // What the trader aims at is the tag on the line, not the pixel the line is
 // drawn on: the tag is 22 tall and passes the pointer through to the line
 // under it. So the band that takes a line is the tag's, and a press anywhere
@@ -483,6 +572,9 @@ func TestMT5DrawnLineIsTakenAnywhereOnItsTag(t *testing.T) {
 	x := m.w - 40 + a.bounds.X
 	stood, stoodTP := s.Line.SL, s.Line.TP
 	for _, off := range []float32{0, -10, 10, -6, 6} {
+		// One unlock, one press: putting the line down shuts the pair, so
+		// each of these is the trader's whole gesture from the lock on.
+		mt5TestUnlock(t, a, tt)
 		y := m.y(s.Line.SL) + a.bounds.Y + off
 		tt.Press(x, y)
 		if s.Line.Drag != mt5LineDragSL {
@@ -533,14 +625,26 @@ func TestMT5DrawnLineIsDraggedInOneGesture(t *testing.T) {
 	if math.Abs(s.Line.SL-want) > 1e-9 {
 		t.Fatalf("the stop landed at %v, want the price it was let go at, %v", s.Line.SL, want)
 	}
-	// The same line is taken again by the next press: one press a move.
+	// 落线自动上锁: the pair shuts behind the line it just put down, so the
+	// press that comes after the drag is the chart's and not the line's —
+	// a drag costs one unlock, and a wrong press costs nothing.
 	tt.Frame()
 	tt.Frame()
 	m = a.mapper()
 	y := m.y(s.Line.SL) + a.bounds.Y
 	tt.Press(x, y)
+	if s.Line.carried() {
+		t.Fatalf("a press after the drag took %d, so the lock did not shut", s.Line.Drag)
+	}
+	tt.Release(x, y)
+	// Opened again it is taken again: the lock is a gate, not a switch that
+	// stays down once it has been used.
+	mt5TestUnlock(t, a, tt)
+	m = a.mapper()
+	y = m.y(s.Line.SL) + a.bounds.Y
+	tt.Press(x, y)
 	if s.Line.Drag != mt5LineDragSL {
-		t.Fatalf("a press after the drag took %d, want the stop again", s.Line.Drag)
+		t.Fatalf("a press after unlocking took %d, want the stop again", s.Line.Drag)
 	}
 	tt.Release(x, y)
 }
@@ -607,6 +711,188 @@ func TestMT5DrawnLineAtThePaneEdgeIsTakenByItsTag(t *testing.T) {
 	tt.Release(x, y+a.bounds.Y)
 }
 
+// A pair that is shut does not take the pointer at all. This is the accident
+// the lock is for: the two lines run across the whole chart, so a press a
+// tag's height from one of them — the press that starts a pan, or the one that
+// reads a candle — used to be the press that moved it.
+func TestMT5DrawnShutPairDoesNotTakeThePress(t *testing.T) {
+	a, tt := mt5TestStandPair(t)
+	s := a.mt5View()
+	if s.Line.Unlocked {
+		t.Fatal("a pair just put on the chart is open to the pointer")
+	}
+	m := a.mapper()
+	x, y := m.w-40+a.bounds.X, m.y(s.Line.SL)+a.bounds.Y
+	stood := s.Line.SL
+	// Off the double click the press that stood the pair would make: two
+	// clicks in the same place are one gesture to the chart, and a double
+	// click fits the prices instead of panning them.
+	tt.Advance(time.Second)
+	tt.Press(x, y)
+	if s.Line.carried() {
+		t.Fatalf("a press on the shut line took %d", s.Line.Drag)
+	}
+	// The press went to the chart, which starts the pan: that is the press
+	// the lock has to leave where it was.
+	if a.drag != dragChart {
+		t.Fatalf("the press left the chart with drag %d, want a pan (pressX %v, plotW %v, x %v)", a.drag, a.pressX, a.plotW, x)
+	}
+	tt.Move(x+60, y)
+	tt.Frame()
+	tt.Release(x+60, y)
+	tt.Frame()
+	if !closeEnough(s.Line.SL, stood) {
+		t.Fatalf("the line moved to %v under a pan", s.Line.SL)
+	}
+	shot(t, tt, "mt5-draw-line-locked")
+}
+
+// The lock is hidden until the tag is read: what is printed on the chart is
+// the price and what it is worth, and a button beside them would be pressed by
+// the same hand that reads them.
+func TestMT5DrawnLockIsShownByReadingTheTag(t *testing.T) {
+	a, tt := mt5TestStandPair(t)
+	s := a.mt5View()
+	m := a.mapper()
+	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
+	// The pointer is left where the pair was stood, which is on the tag: the
+	// lock is there for it, so the test looks from away first.
+	tt.Move(m.w-300+a.bounds.X, a.plotH/2)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find(shut); ok {
+		t.Fatalf("the lock is shown with the pointer away from the tag: %v", tt.Texts())
+	}
+	tagText := lang.F("止损 %s", mt5PriceText(s.Line.SL, s.Spec.Digits))
+	r, ok := tt.Find(tagText)
+	if !ok {
+		t.Fatalf("the stop's tag, %q, is not drawn", tagText)
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find(shut); !ok {
+		t.Fatalf("the pointer on the tag did not show its lock: %v", tt.Texts())
+	}
+	shot(t, tt, "mt5-draw-line-lock-shown")
+	// Away again: the lock goes with the pointer, and the pair does not take
+	// the press that follows.
+	tt.Move(m.w-300+a.bounds.X, a.plotH/2)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find(shut); ok {
+		t.Fatal("the lock stayed after the pointer left the tag")
+	}
+}
+
+// Pressed, the lock opens and stays open — it has to be readable while the
+// pointer walks from the tag down to the line it just opened. Pressed again,
+// it shuts: a line left open is a line the next stray press moves.
+func TestMT5DrawnLockOpensAndShutsOnItsOwnMark(t *testing.T) {
+	a, tt := mt5TestStoodPair(t)
+	s := a.mt5View()
+	open := lang.T("已解锁：可以拖动这条线；落线自动上锁，移开信息条也会上锁")
+	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
+	if !s.Line.Unlocked {
+		t.Fatal("the pair did not open when its lock was pressed")
+	}
+	lock, ok := tt.Find(open)
+	if !ok {
+		t.Fatalf("the open lock does not read as open: %v", tt.Texts())
+	}
+	shot(t, tt, "mt5-draw-line-lock-open")
+	tt.ClickAt(lock.X+lock.W/2, lock.Y+lock.H/2)
+	tt.Frame()
+	tt.Frame()
+	if s.Line.Unlocked {
+		t.Fatal("the open lock did not shut when it was pressed")
+	}
+	if _, ok := tt.Find(shut); !ok {
+		t.Fatalf("the shut lock does not read as shut: %v", tt.Texts())
+	}
+}
+
+// Walked away from, the lock shuts: the pointer leaves the tag and is near
+// neither line, so there is nothing it could be about to drag. The first move
+// out still reads the hover of the frame it left, which is what the second
+// one settles — a hand walking to the line makes several.
+func TestMT5DrawnLockShutsWhenThePointerLeavesTheTag(t *testing.T) {
+	a, tt := mt5TestStoodPair(t)
+	s := a.mt5View()
+	m := a.mapper()
+	if !s.Line.Unlocked {
+		t.Fatal("the pair is shut before the test has walked away from it")
+	}
+	far := func() (float32, float32) {
+		return m.w - 300 + a.bounds.X, m.y(s.Line.SL) + 80 + a.bounds.Y
+	}
+	x, y := far()
+	tt.Move(x, y)
+	tt.Frame()
+	tt.Move(x, y+1)
+	tt.Frame()
+	if s.Line.Unlocked {
+		t.Fatal("the lock stayed open with the pointer off the tag and off both lines")
+	}
+}
+
+// Left alone, the lock shuts itself: a pair opened and then walked away from
+// must not stand open till the trader comes back to it, which is the whole
+// hour in which the next stray press would move it. The clock is wound back
+// rather than waited on.
+func TestMT5DrawnLockShutsWhenItIsLeftAlone(t *testing.T) {
+	a, tt := mt5TestStoodPair(t)
+	s := a.mt5View()
+	m := a.mapper()
+	s.Line.UnlockAt = time.Now().Add(-mt5LineUnlockFor - time.Second)
+	// One move out and a frame: the hover the move still read is gone, and
+	// the frame is what finds the clock run out.
+	tt.Move(m.w-300+a.bounds.X, a.plotH/2)
+	tt.Frame()
+	tt.Frame()
+	if s.Line.Unlocked {
+		t.Fatal("a lock left alone past its time did not shut")
+	}
+	y := m.y(s.Line.SL) + a.bounds.Y
+	tt.Press(m.w-40+a.bounds.X, y)
+	if s.Line.carried() {
+		t.Fatalf("a lock run out of time still took the press, as line %d", s.Line.Drag)
+	}
+	tt.Release(m.w-40+a.bounds.X, y)
+}
+
+// A line the pointer is still on keeps the lock open, and so does the line it
+// opens: the clock counts from the last frame that found the pointer with the
+// pair, so a gesture that takes ten seconds to aim is not one cut in half.
+func TestMT5DrawnLockIsHeldByThePointerOnIt(t *testing.T) {
+	a, tt := mt5TestStoodPair(t)
+	s := a.mt5View()
+	m := a.mapper()
+	// The pointer is on the tag, so the frame holds it open however old the
+	// clock is: reading the tag is what the lock is for.
+	s.Line.UnlockAt = time.Now().Add(-mt5LineUnlockFor - time.Second)
+	tt.Frame()
+	tt.Frame()
+	if !s.Line.Unlocked {
+		t.Fatal("the lock shut under a pointer that was still reading its tag")
+	}
+	// The pointer walks down to the stop, which is the other thing that
+	// holds it open, and the press there takes the line.
+	y := m.y(s.Line.SL) + a.bounds.Y
+	tt.Move(m.w-40+a.bounds.X, y)
+	tt.Frame()
+	tt.Press(m.w-40+a.bounds.X, y)
+	if s.Line.Drag != mt5LineDragSL {
+		t.Fatalf("the line under the pointer was not taken, drag %d", s.Line.Drag)
+	}
+	tt.Release(m.w-40+a.bounds.X, y)
+	// Put down, it is shut: the drop is the end of the gesture, not the
+	// start of an open season on the pair.
+	if s.Line.Unlocked {
+		t.Fatal("the pair stayed open after a line was let go")
+	}
+}
+
 // A short's stop is carried a spread above the line, since the ask is what
 // reaches it, so the price the terminal will hold is not the price drawn. The
 // tag says both: the line the trader put down, and the price the terminal is
@@ -659,7 +945,9 @@ func TestMT5DrawnTargetLineIsMovedByADrag(t *testing.T) {
 	tt.Release(x, y)
 	tt.Frame()
 	tt.Frame()
-	// Then take the target where it now stands.
+	// Then unlock it, as the tag says how to, and take the target where it
+	// now stands.
+	mt5TestUnlock(t, a, tt)
 	m = a.mapper()
 	y = m.y(s.Line.TP) + a.bounds.Y
 	tt.Press(x, y)

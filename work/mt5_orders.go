@@ -126,6 +126,22 @@ func (a *application) mt5OrderArmCancel(o mt5trade.Order) {
 // mt5OrderDisarm puts an armed ✕ back: the pointer left it.
 func (a *application) mt5OrderDisarm() { a.mt5View().OrderArm = 0 }
 
+// mt5OrderStops are o's protective prices as the chart shows them, in the same
+// prices a line put down on it is sent as: a short's stop and target are
+// reached by the ask, which is a spread above the bid the chart draws, so what
+// the terminal holds comes back a spread and what it is given goes up a
+// spread. A long's are reached by the bid and pass through untouched.
+func mt5OrderStops(sp mt5trade.Spec, o mt5trade.Order) (float64, float64) {
+	return mt5SideChartPrice(sp, o.Side, o.SL), mt5SideChartPrice(sp, o.Side, o.TP)
+}
+
+// mt5OrderStopsWire is the pair the server is told for a stop and target drawn
+// at these chart prices: the mirror of mt5OrderStops, and the only place a
+// line's price is turned back into the price the terminal holds.
+func mt5OrderStopsWire(sp mt5trade.Spec, side mt5trade.Side, sl, tp float64) (float64, float64) {
+	return mt5SideServerPrice(sp, side, sl), mt5SideServerPrice(sp, side, tp)
+}
+
 // mt5OrderStopStart takes one of an order's protective prices in the
 // pointer's hand: the one the server holds is taken where it stands, and one
 // it does not carry is drawn from a price the chart can show. Pressing the
@@ -136,9 +152,10 @@ func (a *application) mt5OrderStopStart(o mt5trade.Order, which int) {
 		s.OrderCarry = nil
 		return
 	}
-	held := o.SL
+	sl, tp := mt5OrderStops(s.Spec, o)
+	held := sl
 	if which == mt5StopTP {
-		held = o.TP
+		held = tp
 	}
 	if held <= 0 {
 		held = a.mt5OrderStopStartPrice(o, which)
@@ -160,26 +177,30 @@ func (a *application) mt5OrderStopStartPrice(o mt5trade.Order, which int) float6
 	if least := sp.Points(sp.StopsLevel) * 2; least > dist {
 		dist = least
 	}
-	if dist <= 0 || o.Price <= 0 {
+	// A line is put down against the price the chart shows, not the one the
+	// server waits at: a buy's entry is a spread over the bid it is drawn on.
+	entry := mt5SideChartPrice(sp, o.Side, o.Price)
+	if dist <= 0 || entry <= 0 {
 		return 0
 	}
 	dir := direction(o.Side)
 	if which == mt5StopSL {
-		return mt5LinePrice(sp, o.Price-dir*dist)
+		return mt5LinePrice(sp, entry-dir*dist)
 	}
-	return mt5LinePrice(sp, o.Price+dir*dist*mt5LineStartRR)
+	return mt5LinePrice(sp, entry+dir*dist*mt5LineStartRR)
 }
 
 // mt5OrderStopClear sends a modify that takes one of the two away: nought is
 // how the server reads "none".
 func (a *application) mt5OrderStopClear(o mt5trade.Order, which int) {
 	s := a.mt5View()
-	sl, tp := o.SL, o.TP
+	sl, tp := mt5OrderStops(s.Spec, o)
 	if which == mt5StopSL {
 		sl = 0
 	} else {
 		tp = 0
 	}
+	sl, tp = mt5OrderStopsWire(s.Spec, o.Side, sl, tp)
 	if why := a.mt5OrderStopRefusal(o, sl, tp); why != "" {
 		s.Message = why
 		return
@@ -223,12 +244,16 @@ func (a *application) mt5OrderStopCommit() {
 	if !c.Fresh && math.Abs(price-c.From) <= s.Spec.Point*0.5 {
 		return // put back where it was
 	}
-	sl, tp := o.SL, o.TP
+	// The carried price is a line on the chart; the pair the server is told is
+	// that line on the side it acts on, so the stop it holds is the one that
+	// takes the order out where it was drawn.
+	sl, tp := mt5OrderStops(s.Spec, o)
 	if c.Which == mt5StopSL {
 		sl = price
 	} else {
 		tp = price
 	}
+	sl, tp = mt5OrderStopsWire(s.Spec, o.Side, sl, tp)
 	if why := a.mt5OrderStopRefusal(o, sl, tp); why != "" {
 		s.Message = why
 		return
@@ -272,7 +297,7 @@ func (a *application) mt5SendOrderStops(o mt5trade.Order, sl, tp float64) {
 			s.Message = msg
 			mt5.mu.Unlock()
 		})
-		a.refreshMT5(true)
+		a.refreshMT5()
 	})
 }
 
@@ -349,10 +374,11 @@ func (a *application) mt5OrderStopInput(ev ui.InputEvent, inPlot bool) bool {
 	}
 	for _, lv := range s.OrderLevels {
 		o := lv.Order
+		sl, tp := mt5OrderStops(s.Spec, o)
 		for _, w := range []struct {
 			which int
 			price float64
-		}{{mt5StopSL, o.SL}, {mt5StopTP, o.TP}} {
+		}{{mt5StopSL, sl}, {mt5StopTP, tp}} {
 			if w.price <= 0 {
 				continue
 			}
@@ -413,7 +439,7 @@ func (a *application) drawMT5Orders(p *ui.Painter, plot ui.Rect, y func(float64)
 			continue
 		}
 		lv.Y = a.mt5TagTop(yy - a.bounds.Y - 10)
-		sl, tp := o.SL, o.TP
+		sl, tp := mt5OrderStops(s.Spec, o)
 		slCarried, tpCarried := false, false
 		if c := s.OrderCarry; c != nil && c.Ticket == o.Ticket {
 			if c.Which == mt5StopSL {
@@ -535,10 +561,11 @@ func (a *application) mt5OrdersOverlay(c *ui.Context, t *ui.Theme, k palette) {
 // at, and the ✕ that sends it away.
 func (a *application) mt5OrderStopChip(c *ui.Context, t *ui.Theme, k palette, o mt5trade.Order, which int) {
 	s := a.mt5View()
-	price, col := o.SL, k.down
+	sl, tp := mt5OrderStops(s.Spec, o)
+	price, col := sl, k.down
 	name := lang.T("止损")
 	if which == mt5StopTP {
-		price, col = o.TP, k.up
+		price, col = tp, k.up
 		name = lang.T("止盈")
 	}
 	carrying := false

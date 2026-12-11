@@ -154,8 +154,12 @@ func (a *application) intradayWheel(ev ui.InputEvent) bool {
 // begins the evening before, China's the weekday evening before and over
 // by 18:00, its night's minutes the next day's; the auction before a market
 // opens belongs to its day. Binance and the currency pairs trade round the
-// clock.
+// clock. The terminal's days are the ones its daily bars are made of, at
+// midnight UTC, whatever its markets' own sessions are.
 func dayWindow(sym string, t int64) (from, open, to int64, minutes int) {
+	if market.IsMT5(sym) {
+		return t, t, t + 86_400_000, 1440
+	}
 	in, ok := market.InstrumentOf(sym)
 	if !ok {
 		return t, t, t + 86_400_000, 1440

@@ -112,7 +112,7 @@ func (a *application) mt5BarAt() (float32, float32) {
 // MT5 terminal, so offering the buttons there would only produce an error.
 func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 	s := a.mt5View()
-	if !s.On || a.cell != a.activeCell() {
+	if !s.On || a.cell != a.mt5BarCell() {
 		return
 	}
 	if _, ok := mt5SymbolOf(a.symbol); !ok {
@@ -205,12 +205,17 @@ func (a *application) mt5PositionHandles(c *ui.Context, t *ui.Theme, k palette) 
 	a.mt5PosLinesToggle(c, t, k)
 }
 
-// mt5BarSwitches are the bar's own two marks: the eye puts the bar away
-// without taking MT5 ordering off, and the ✕ takes it off. Two different
-// things, two different marks.
+// mt5BarSwitches are the bar's own marks: the pin holds it on this chart, the
+// eye puts the bar away without taking MT5 ordering off, and the ✕ takes it
+// off. Three different things, three different marks.
 func (a *application) mt5BarSwitches(c *ui.Context, t *ui.Theme, k palette, l mt5BarLayout) {
 	s := a.mt5View()
 	replayDivider(c, k, l.Compact)
+	// One chart has nowhere for the bar to move to: the pin is for the
+	// layouts where a click elsewhere would take the order with it.
+	if a.shownCells() > 1 {
+		a.mt5BarPin(c, t, k)
+	}
 	if a.mt5BarIcon(c, t, k, "mt5-bar-hide", lang.T("隐藏工具条"),
 		lang.T("隐藏 MT5 下单工具栏：左下角的小图标会把它带回来"), eyeOffIcon, false) {
 		a.afterBuild(a.mt5HideBar)
@@ -218,6 +223,33 @@ func (a *application) mt5BarSwitches(c *ui.Context, t *ui.Theme, k palette, l mt
 	if a.mt5BarIcon(c, t, k, "mt5-off", lang.T("关闭 MT5 下单"),
 		lang.T("关闭 MT5 下单工具栏"), clearIcon, s.Writing) {
 		a.afterBuild(a.toggleMT5Trade)
+	}
+}
+
+// mt5BarPin is the pin in the bar's corner: pressed, the bar stays on this
+// chart while the others are read, so the order being typed is still the one
+// this market's, whatever was clicked next.
+func (a *application) mt5BarPin(c *ui.Context, t *ui.Theme, k palette) {
+	pinned := a.mt5Pin == a.cell
+	tip := lang.T("钉住：工具条停在这张图表上，点到别的图表也不动")
+	if pinned {
+		tip = lang.T("已钉在这张图表上，点一下让它跟着当前图表走")
+	}
+	b := ui.ButtonBase(c.Key("mt5-pin")).Size(28, 28).Shrink(0).Center().Radius(6).
+		Cursor(ui.CursorPointer).Label(lang.T("钉住下单栏")).Tooltip(tip)
+	ink := t.TextMuted
+	switch {
+	case pinned:
+		b.Background(k.accent.Alpha(0.14)).Border(1, k.accent.Alpha(0.4))
+		ink = k.accent
+	case b.Hovered():
+		b.Background(k.hover)
+		ink = t.Text
+	}
+	if b.Children(func() {
+		ui.Icon(c, pinIcon).Size(15, 15).TextColor(ink)
+	}).Clicked() {
+		a.afterBuild(a.mt5PinToggle)
 	}
 }
 
@@ -338,6 +370,10 @@ var (
 	// is a bar of lookalikes unless each mark is its own shape.
 	mt5LineIcon = svg("<path d='M2 4.4h12M2 11.6h12'/><circle cx='8' cy='8' r='1.5' fill='currentColor' stroke='none'/>")
 	mt5PendIcon = svg("<path d='M2 11.4h5.4V4.6H14'/>")
+
+	// pinIcon is a pin stood on end: the bar held to one chart, the head
+	// above and the point it drives into the chart below.
+	pinIcon = svg("<path d='M5.6 2.2h4.8'/><path d='M6.8 2.2v4.1L4.6 9.1h6.8L9.2 6.3V2.2'/><path d='M8 9.1v4.4'/>")
 )
 
 // mt5Notice is where the bar's words go: the bar is a strip of controls, and a
@@ -448,7 +484,7 @@ func (a *application) mt5AccountPill(c *ui.Context, t *ui.Theme, k palette, l mt
 	}).Clicked() {
 		s.Open = !s.Open
 		if s.Open {
-			a.afterBuild(func() { a.refreshMT5(true) })
+			a.afterBuild(func() { a.refreshMT5() })
 		}
 	}
 }
@@ -627,7 +663,7 @@ func mt5PanelDrag(panel ui.Element, at *ui.Point, x, top, w, h, plotW, plotH flo
 // of them sends the order twice.
 func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 	s := a.mt5View()
-	if s.Pending == nil || a.cell != a.activeCell() {
+	if s.Pending == nil || a.cell != a.mt5BarCell() {
 		return
 	}
 	p := s.Pending
@@ -767,7 +803,7 @@ func mt5StopText(v float64, digits int) string {
 // eight, and seven of them leave it open.
 func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 	s := a.mt5View()
-	if !s.Open || a.cell != a.activeCell() {
+	if !s.Open || a.cell != a.mt5BarCell() {
 		return
 	}
 	if _, ok := mt5SymbolOf(a.symbol); !ok {
@@ -832,10 +868,10 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 			FontSize(11).TextColor(t.TextMuted).MaxWidth(w-28).Padding(0, 2, 0, 0)
 		replayDivider(c, k, false)
 		ui.Text(c, lang.T("下单前二次确认")).FontSize(12).TextColor(t.Text)
-		// What it covers, since it no longer covers the chart: a trader who
-		// turns it off wants the bar to send at once, not a close from the
-		// pill to go out on one press.
-		ui.Text(c, lang.T("只管下单栏发出的单；持仓信息条的平仓、反手、减半各自点两次")).
+		// What it covers, since it no longer covers the whole chart: the
+		// bar's own orders and the ones drawn on it, but not a pending line,
+		// which is its own confirmation, nor a close from the pill.
+		ui.Text(c, lang.T("只管下单栏的买卖单和画线下单；图表上的挂单点一下就发出，平仓、反手、减半各自点两次")).
 			FontSize(11).TextColor(t.TextMuted).MaxWidth(w - 28)
 		// A real account always asks. The switch may take the question off a
 		// demo account, where a mistake costs the lesson and nothing else;
@@ -873,7 +909,7 @@ func (a *application) mt5LiveRow(c *ui.Context, t *ui.Theme, k palette) {
 				k.line, t.Text, false, func() {
 					a.afterBuild(func() {
 						a.mt5LockLive(acct)
-						a.refreshMT5(true)
+						a.refreshMT5()
 					})
 				})
 		})
@@ -893,7 +929,7 @@ func (a *application) mt5LiveRow(c *ui.Context, t *ui.Theme, k palette) {
 						a.afterBuild(func() {
 							a.mt5UnlockLive(acct)
 							s.LiveAsk = false
-							a.refreshMT5(true)
+							a.refreshMT5()
 						})
 					})
 				a.mt5LiveButton(c, k, "mt5-live-no", lang.T("取消"), lang.T("不改，继续只读"), k.line, t.Text, false, func() {

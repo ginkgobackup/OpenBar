@@ -194,6 +194,15 @@ func TestMT5BarKeepsItsControlsInsideANarrowChart(t *testing.T) {
 				t.Errorf("%s: %q is %.0f points across, too narrow to press", l.name, name, r.W)
 			}
 		}
+		// The pin is a chart of a layout's, so it is on this bar and inside
+		// it: a pin under the price axis is a bar that cannot be held.
+		if r, ok := tt.Find(lang.T("钉住下单栏")); !ok {
+			t.Errorf("%s: the pin is not on the bar: %v", l.name, tt.Texts())
+		} else if r.X < bar.X-0.5 || r.X+r.W > bar.X+bar.W+0.5 ||
+			r.Y < bar.Y-0.5 || r.Y+r.H > bar.Y+bar.H+0.5 {
+			t.Errorf("%s: the pin stands outside the bar: pin %.0f..%.0f × %.0f..%.0f, bar %.0f..%.0f × %.0f..%.0f",
+				l.name, r.X, r.X+r.W, r.Y, r.Y+r.H, bar.X, bar.X+bar.W, bar.Y, bar.Y+bar.H)
+		}
 		// The size is the field the order is read from, and it is not a
 		// sliver either: a price box beside it used to squeeze it to nothing.
 		if f, ok := tt.Find(lang.T("MT5 下单手数")); !ok || f.W < 34 {

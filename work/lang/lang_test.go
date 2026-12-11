@@ -29,7 +29,8 @@ var says = map[string][]int{
 // Every Chinese text the code hands T, F or a helper saying it has its
 // English, taking the same arguments.
 func TestEnglishForEveryText(t *testing.T) {
-	verbs := regexp.MustCompile(`%[-+# 0]*[0-9.*]*[a-zA-Z%]`)
+	// %% is a literal percent and takes no argument, so it is not a verb here.
+	verbs := regexp.MustCompile(`%[-+# 0]*[0-9.*]*[a-zA-Z]`)
 	seen := 0
 	filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -79,8 +80,8 @@ func TestEnglishForEveryText(t *testing.T) {
 				switch {
 				case !ok:
 					t.Errorf("%s: no English for %q", fset.Position(lit.Pos()), s)
-				case format && !slices.Equal(sortedVerbs(verbs, s), sortedVerbs(verbs, e)):
-					t.Errorf("%s: %q and %q take different arguments", fset.Position(lit.Pos()), s, e)
+				case format && !sameVerbs(verbs, s, e):
+					t.Errorf("%s: %q and %q take their arguments in different places", fset.Position(lit.Pos()), s, e)
 				}
 			}
 			return true
@@ -101,13 +102,18 @@ func hasHan(s string) bool {
 	return false
 }
 
-// sortedVerbs are the verbs of a format, sorted: English may put them in
-// another order only with explicit indexes, %[2]s, which this reads as one
-// verb.
-func sortedVerbs(re *regexp.Regexp, s string) []string {
-	v := re.FindAllString(regexp.MustCompile(`\[\d+\]`).ReplaceAllString(s, ""), -1)
-	slices.Sort(v)
-	return v
+// sameVerbs says English fills its verbs from the same arguments the Chinese
+// does, in the same places. A verb that moves is filled from the argument that
+// sits at its index, so "#%d %s lots" written as "Closed %s lots of #%d" prints
+// %!d(string=0.5) — the count and the number swap and the sentence lies about
+// the trade. English that needs another order says so with explicit indexes,
+// %[2]s, which is enough on either side to opt out.
+func sameVerbs(re *regexp.Regexp, s, e string) bool {
+	if strings.Contains(s, "%[") || strings.Contains(e, "%[") {
+		return true
+	}
+	literal := strings.NewReplacer("%%", "") // takes no argument, so it is no verb
+	return slices.Equal(re.FindAllString(literal.Replace(s), -1), re.FindAllString(literal.Replace(e), -1))
 }
 
 func TestSet(t *testing.T) {

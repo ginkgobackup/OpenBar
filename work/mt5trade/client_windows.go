@@ -235,11 +235,15 @@ func (c *Client) Account(ctx context.Context) (Account, error) {
 	return acct, nil
 }
 
-// isDemoAccount is whether an account's own TradeMode says it is a demo one:
+// isDemoAccount is whether an account's own trade mode says it is a demo one:
 // 0 demo, 1 contest, 2 real. A contest trades real money and is not demo, so
 // the one question "may this panel write here" has the same answer for both
 // of the modes that are not a demo.
-func isDemoAccount(mode int64) bool { return mode == 0 }
+//
+// accountMode is ACCOUNT_TRADE_MODE, which is not the symbol's TradeMode: that
+// one says which orders a market takes (0 disabled … 4 full), and its 0 is the
+// opposite of a demo login.
+func isDemoAccount(accountMode int64) bool { return accountMode == 0 }
 
 // guard refuses a write when the terminal is serving another account than
 // the one this client was made for. It reads the login first, so an account
@@ -766,20 +770,14 @@ func (c *Client) SetStops(ctx context.Context, p Position, sl, tp float64) (Resu
 // submit is one round trip to the trade server.
 func (c *Client) submit(ctx context.Context, conn *gomt5.Client, req gomt5.TradeRequest) (Result, error) {
 	start := time.Now()
-	res, err := conn.OrderSend(ctx, req)
+	// The wait is bounded here, not in the pipe: a read on a terminal that has
+	// stopped answering never returns on its own, and closing the connection
+	// is what ends it.
+	res, err := answerOrTimeout(ctx, func() { _ = conn.Close() }, func() (*gomt5.TradeResult, error) {
+		return conn.OrderSend(ctx, req)
+	})
 	if err != nil {
-		// A send that ran out of time is not a send that failed. The terminal
-		// hands the request to the trade server and waits for the answer; when
-		// the wait ends first, the order may be resting on the server already.
-		// Reported as a failure, the trader presses the button again and the
-		// second order is a real one beside the first. What is known is only
-		// that nobody knows: the positions and the orders are where the answer
-		// will show, and saying so is the whole of the honest answer.
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			err = Errf(CodeSendUnknown, err)
-		} else {
-			err = Errf(CodeSend, err)
-		}
+		err = sendFailure(err)
 		c.record(req, Result{}, err, start)
 		return Result{}, err
 	}
@@ -795,6 +793,29 @@ func (c *Client) submit(ctx context.Context, conn *gomt5.Client, req gomt5.Trade
 	}
 	c.record(req, out, outErr, start)
 	return out, outErr
+}
+
+// sendFailure is how a write that did not succeed is reported. The distinction
+// is the whole safety of the panel: a send that ran out of time is not a send
+// that failed. The terminal hands the request to the trade server and waits
+// for the answer; when the wait ends first, the order may be resting on the
+// server already. Reported as a failure, the trader presses the button again
+// and the second order is a real one beside the first. What is known is only
+// that nobody knows: the positions and the orders are where the answer will
+// show, and saying so is the whole of the honest answer.
+//
+// An answer from the terminal is the other case. It read the request and
+// refused it — the server's own error, or a client with no connection, which
+// wrote nothing — so nothing was taken and a retry is the same order asked
+// again. A pipe that broke after the write, on either half of it, says
+// nothing either way: the request may have been taken before the read failed,
+// so it is unknown, which is the same answer the wait running out gets.
+func sendFailure(err error) error {
+	var answer *gomt5.MT5Error
+	if errors.As(err, &answer) || errors.Is(err, gomt5.ErrNotConnected) {
+		return Errf(CodeSend, err)
+	}
+	return Errf(CodeSendUnknown, err)
 }
 
 // record hands one answered write to the application's log. Every write this

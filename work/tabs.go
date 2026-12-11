@@ -121,6 +121,9 @@ func (a *application) showCaptured(i int) {
 	a.cells = t.cells
 	a.active = min(max(a.active, 0), len(a.cells)-1)
 	a.maxed, a.splitHeld = -1, ""
+	// The pin was a chart of the tab just left: the bar stands on this tab's
+	// active chart rather than on a cell that is not on screen.
+	a.mt5Pin = nil
 	a.cell = a.activeCell()
 	a.keepTabFed(t)
 	a.save()

@@ -266,3 +266,28 @@ func TestMT5ProfitAtCountsTheMoveFromTheEntry(t *testing.T) {
 		t.Fatalf("a worth was worked out without a tick value: %v", got)
 	}
 }
+
+// The market's own cap is a size the server takes; a cap its step does not
+// divide is a size it refuses. The size stops at the largest step under the
+// cap — never over what was asked for, and never a size the server throws out.
+func TestMT5LotsFloorStopsAtAStepUnderTheCap(t *testing.T) {
+	sp := mt5TestSized()
+	sp.MaxVolume, sp.VolumeStep = 5.13, 0.1
+	lots, ok := mt5LotsFloor(9, sp)
+	if !ok {
+		t.Fatal("a size over the cap was refused instead of cut down to it")
+	}
+	if lots != 5.1 {
+		t.Fatalf("lots = %v, want 5.1 (the cap cut to the step)", lots)
+	}
+}
+
+// A cap under the market's own minimum cannot be traded at all: rounding it
+// down leaves nothing, and handing over the cap would be a size refused.
+func TestMT5LotsFloorRefusesACapUnderTheMinimum(t *testing.T) {
+	sp := mt5TestSized()
+	sp.MaxVolume, sp.MinVolume, sp.VolumeStep = 0.05, 0.1, 0.1
+	if _, ok := mt5LotsFloor(1, sp); ok {
+		t.Fatal("a size was worked out on a market whose cap is under its minimum")
+	}
+}

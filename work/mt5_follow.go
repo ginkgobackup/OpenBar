@@ -249,7 +249,7 @@ func (a *application) mt5FollowTick(ctx context.Context, r mt5Reader) {
 	if !s.On || s.Terminal == "" || s.polling || s.Writing || s.Querying {
 		return
 	}
-	symbol, ok := mt5SymbolOf(a.symbol)
+	symbol, ok := mt5SymbolOf(a.mt5BarSymbol())
 	if !ok {
 		return
 	}
@@ -259,7 +259,7 @@ func (a *application) mt5FollowTick(ctx context.Context, r mt5Reader) {
 	a.spawn(func() { a.mt5FollowRead(ctx, r, symbol, term, gen, seq) })
 }
 
-// mt5FollowRead reads the terminal for the market the chart shows and lands
+// mt5FollowRead reads the terminal for the market the bar stands on and lands
 // it. A panic here would take the window down and leave no trace.
 func (a *application) mt5FollowRead(ctx context.Context, r mt5Reader, symbol, term string, gen int, seq int64) {
 	defer func() {

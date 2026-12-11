@@ -52,19 +52,26 @@ func mt5LineSpread(sp mt5trade.Spec) float64 {
 // is filled at the ask, so its entry is a spread beyond the line the trader
 // drew; a sell's stop and target are reached by the ask, so those are. What
 // the chart shows is the bid, and the line on it is what is meant to be
-// touched.
+// touched. A price of 0 is no price — a stop left empty stays empty rather
+// than becoming the spread itself.
 func mt5LinePrices(sp mt5trade.Spec, side mt5trade.Side, entry, sl, tp float64) (float64, float64, float64) {
 	spread := mt5LineSpread(sp)
 	if spread <= 0 {
 		return entry, sl, tp
 	}
 	if side == mt5trade.Sell {
+		if sl > 0 {
+			sl += spread
+		}
 		if tp > 0 {
 			tp += spread
 		}
-		return entry, sl + spread, tp
+		return entry, sl, tp
 	}
-	return entry + spread, sl, tp
+	if entry > 0 {
+		entry += spread
+	}
+	return entry, sl, tp
 }
 
 // mt5ServerPrice is the price the server must be given for a protective price
@@ -74,13 +81,7 @@ func mt5LinePrices(sp mt5trade.Spec, side mt5trade.Side, entry, sl, tp float64) 
 // and to take the trader out there rather than a spread early. A price of 0 is
 // no price and stays one.
 func mt5ServerPrice(sp mt5trade.Spec, p mt5trade.Position, price float64) float64 {
-	if price <= 0 {
-		return 0
-	}
-	if p.Side == mt5trade.Sell {
-		return mt5LinePrice(sp, price+mt5LineSpread(sp))
-	}
-	return mt5LinePrice(sp, price)
+	return mt5SideServerPrice(sp, p.Side, price)
 }
 
 // mt5ChartPrice is where a protective price the server holds is drawn: the
@@ -90,13 +91,49 @@ func mt5ServerPrice(sp mt5trade.Spec, p mt5trade.Position, price float64) float6
 // put down again would carry the stop a spread further every time. A long's is
 // the bid the chart draws and needs nothing done to it.
 func mt5ChartPrice(sp mt5trade.Spec, p mt5trade.Position, price float64) float64 {
+	return mt5SideChartPrice(sp, p.Side, price)
+}
+
+// mt5SideServerPrice and mt5SideChartPrice are the same two rules for a price
+// whose side is known without a position: a waiting order's stop is read from
+// the terminal and put back for its own side, and an order is a side before it
+// is ever a trade.
+func mt5SideServerPrice(sp mt5trade.Spec, side mt5trade.Side, price float64) float64 {
 	if price <= 0 {
 		return 0
 	}
-	if p.Side == mt5trade.Sell {
+	if side == mt5trade.Sell {
+		return mt5LinePrice(sp, price+mt5LineSpread(sp))
+	}
+	return mt5LinePrice(sp, price)
+}
+
+func mt5SideChartPrice(sp mt5trade.Spec, side mt5trade.Side, price float64) float64 {
+	if price <= 0 {
+		return 0
+	}
+	if side == mt5trade.Sell {
 		return mt5LinePrice(sp, price-mt5LineSpread(sp))
 	}
 	return price
+}
+
+// mt5ProfitAtChart is mt5ProfitAt for a price drawn on the chart. The chart
+// draws the bid, and a short is closed at the ask — a spread above the line
+// it was put down on — so what a short's line is worth is read at the price
+// the server will act on, not at the one the line stands at. Read at the line
+// the figure is a spread better than the terminal's own, on a stop and on a
+// target alike, and the tag that is supposed to say what the line costs would
+// quietly promise the spread back.
+//
+// A long's line is the price it acts at, and it is left exactly as it was
+// drawn: a figure that only some sides of the book round would move by a
+// penny of its own whenever the line moved.
+func mt5ProfitAtChart(sp mt5trade.Spec, p mt5trade.Position, price float64) (float64, bool) {
+	if p.Side != mt5trade.Sell {
+		return mt5ProfitAt(sp, p, price)
+	}
+	return mt5ProfitAt(sp, p, mt5ServerPrice(sp, p, price))
 }
 
 // mt5LineKind is the order a box's entry asks for: market where the entry

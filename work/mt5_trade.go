@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,6 +106,17 @@ type mt5TradeState struct {
 	// that puts it down is what sends it.
 	StopLevels []mt5PosStop
 	StopCarry  *mt5StopCarry
+
+	// StopLock is the one stop line whose padlock is open, as its tag was
+	// last read: a stop at rest is not the pointer's until it has been
+	// unlocked, since a press near a line is how the chart is panned and a
+	// stop moved by a hand that meant to pan is a stop sent by accident.
+	StopLock mt5StopLock
+
+	// StopPad is where that padlock was drawn: the press that opens it is
+	// found by that box rather than by the button, which is gone with the
+	// pointer the press turns into a button held down (see mt5Pad).
+	StopPad mt5Pad
 
 	// HideLines puts everything a position draws on the chart away — where it
 	// was opened, the stops it carries, the tags that move them, and the pill
@@ -422,6 +434,37 @@ func mt5SymbolOf(chart string) (string, bool) {
 	return code, true
 }
 
+// mt5BarCell is the chart the bar stands on: the one it was pinned to, or the
+// active one. A pin the layout no longer shows, or one on a chart that is not
+// the terminal's market, is no pin: the bar goes where the charts are, since
+// a bar nowhere is an order that cannot be placed. A maximized chart hides
+// every other, its own pin included.
+func (a *application) mt5BarCell() *cell {
+	if a.maxed >= 0 {
+		return a.activeCell()
+	}
+	if p := a.mt5Pin; p != nil && slices.Contains(a.cells[:a.shownCells()], p) {
+		if _, ok := mt5SymbolOf(p.symbol); ok {
+			return p
+		}
+	}
+	return a.activeCell()
+}
+
+// mt5BarSymbol is the market of the chart the bar stands on: the one its read,
+// its sizing and its order are of. Pinned, that is not the chart being read.
+func (a *application) mt5BarSymbol() string { return a.mt5BarCell().symbol }
+
+// mt5PinToggle pins the bar to the chart it is drawn on, or lets it follow the
+// active chart again. It runs after the frame, on that chart's cell.
+func (a *application) mt5PinToggle() {
+	if a.mt5Pin == a.cell {
+		a.mt5Pin = nil
+		return
+	}
+	a.mt5Pin = a.cell
+}
+
 // toggleMT5Trade shows or hides the panel.
 func (a *application) toggleMT5Trade() {
 	s := a.mt5View()
@@ -431,6 +474,10 @@ func (a *application) toggleMT5Trade() {
 		s.Pending = nil
 		s.Recall = false
 		s.closedOn = a.symbol
+		// A bar that is off holds no chart: the pin is what the bar does
+		// while it is drawn, and coming back is a fresh start on the chart
+		// that is showing.
+		a.mt5Pin = nil
 		a.stopMT5Follow()
 		return
 	}
@@ -483,7 +530,7 @@ func (a *application) mt5Show() {
 	// been chosen in the settings while the bar was shut.
 	s.bindTried = false
 	if s.Terminal != "" {
-		a.refreshMT5(true)
+		a.refreshMT5()
 		a.startMT5Follow()
 	}
 }
@@ -504,7 +551,7 @@ func (a *application) mt5SwapMarket(changed bool) {
 	s.Orders = nil
 	// The panel names a market's book: another market has another one.
 	if s.On && s.Terminal != "" {
-		a.refreshMT5(true)
+		a.refreshMT5()
 	}
 }
 
@@ -686,7 +733,7 @@ func (a *application) mt5PickTerminal(title string, byHand bool) {
 	}
 	a.stopMT5Follow()
 	if title != "" {
-		a.refreshMT5(true)
+		a.refreshMT5()
 		a.startMT5Follow()
 	}
 }
@@ -697,12 +744,12 @@ func (a *application) mt5PickTerminal(title string, byHand bool) {
 // It is the read somebody asked for — a button, or a write that has just
 // been answered. The panel's own following is startMT5Follow, which reads
 // through the same path and is told apart from this one by quiet.
-func (a *application) refreshMT5(sync bool) {
+func (a *application) refreshMT5() {
 	s := a.mt5View()
 	if s.Querying || s.Terminal == "" {
 		return
 	}
-	symbol, ok := mt5SymbolOf(a.symbol)
+	symbol, ok := mt5SymbolOf(a.mt5BarSymbol())
 	if !ok {
 		s.Message = lang.T("MT5 下单只能在 MetaTrader 5 的品种图上")
 		return
@@ -737,7 +784,6 @@ func (a *application) refreshMT5(sync bool) {
 			}
 			a.mt5ReduceTick()
 		})
-		_ = sync
 	})
 }
 
@@ -761,7 +807,7 @@ func (a *application) mt5WriteBlocked() string {
 		// nothing: the numbers are real, and so is being wrong about them.
 		return lang.T("实盘账户还没解锁：在「MT5 账户」面板里确认用这个账户交易")
 	}
-	symbol, ok := mt5SymbolOf(a.symbol)
+	symbol, ok := mt5SymbolOf(a.mt5BarSymbol())
 	if !ok {
 		return lang.T("MT5 下单只能在 MetaTrader 5 的品种图上")
 	}
@@ -793,7 +839,7 @@ func (a *application) mt5NettingBlock(side mt5trade.Side) string {
 	if s.Account.Hedge {
 		return ""
 	}
-	symbol, ok := mt5SymbolOf(a.symbol)
+	symbol, ok := mt5SymbolOf(a.mt5BarSymbol())
 	if !ok {
 		return ""
 	}
@@ -815,7 +861,7 @@ func (a *application) mt5NettingBlock(side mt5trade.Side) string {
 // would run at.
 func (a *application) mt5Request(side mt5trade.Side) (mt5trade.Request, error) {
 	s := a.mt5View()
-	symbol, ok := mt5SymbolOf(a.symbol)
+	symbol, ok := mt5SymbolOf(a.mt5BarSymbol())
 	if !ok {
 		return mt5trade.Request{}, errors.New(lang.T("MT5 下单只能在 MetaTrader 5 的品种图上"))
 	}
@@ -891,7 +937,7 @@ func (a *application) mt5NameSentSize(req mt5trade.Request) {
 // carries, which is what a risk is measured against.
 func (a *application) mt5SizeFor(side mt5trade.Side, price, sl float64) (float64, error) {
 	s := a.mt5View()
-	symbol, _ := mt5SymbolOf(a.symbol)
+	symbol, _ := mt5SymbolOf(a.mt5BarSymbol())
 	if s.Size != mt5ByRisk && s.Size != mt5ByLev {
 		return mt5VolumeOf(s.Volume, s.Spec, symbol)
 	}
@@ -1161,7 +1207,7 @@ func (a *application) mt5PendingAboutThisMarket(pend mt5Pending) string {
 	if pend.Account.Login != 0 && s.Account.Login != 0 && pend.Account.Login != s.Account.Login {
 		return lang.T("账户已经换了，这张单不再发，请重新下单")
 	}
-	if symbol, ok := mt5SymbolOf(a.symbol); !ok || symbol != pend.Request.Symbol {
+	if symbol, ok := mt5SymbolOf(a.mt5BarSymbol()); !ok || symbol != pend.Request.Symbol {
 		return lang.T("图表已经换了品种，这张单不再发")
 	}
 	return ""
@@ -1292,7 +1338,7 @@ func (a *application) sendMT5(req mt5trade.Request) {
 			}
 			mt5.mu.Unlock()
 		})
-		a.refreshMT5(true)
+		a.refreshMT5()
 	})
 }
 
@@ -1318,6 +1364,18 @@ func mt5FillText(req mt5trade.Request, res mt5trade.Result, digits int) string {
 		mt5SideText(req.Side), req.Symbol, mt5Num(req.Volume), mt5PriceText(res.Price, digits))
 }
 
+// mt5WriteSaid puts a write's answer on the panel and lets the next write
+// through, on the main thread. Every write path ends here: a message left
+// unset, or Writing left set, is a panel that never trades again.
+func (a *application) mt5WriteSaid(s *mt5TradeState, msg string) {
+	a.post(func() {
+		mt5.mu.Lock()
+		s.Writing = false
+		s.Message = msg
+		mt5.mu.Unlock()
+	})
+}
+
 // closeMT5Position shuts one position at market, the one named by its ticket:
 // the server closes the position the request names and no other, so which
 // position it is must be settled before the request is made, not by whichever
@@ -1339,6 +1397,12 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 		return
 	}
 	digits := s.Spec.Digits
+	// The panel's list is the last refresh; an account that closes the oldest
+	// first acts on the server's, and a position opened elsewhere since that
+	// refresh would be the one it shuts. Read for this write, not for the
+	// panel — on a hedging account the panel's list is all there is to go by,
+	// and a round trip nobody needs is a round trip that can hang.
+	fifo := s.Account.FIFO
 	s.Writing = true
 	s.Message = lang.T("正在平仓…")
 	a.repaint()
@@ -1359,6 +1423,21 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		defer c.Disconnect()
+		if fifo {
+			// The server shuts its oldest position whatever ticket is named,
+			// so the ticket has to be the oldest of its own market as the
+			// server lists it now. A read that fails is not a close that may
+			// go ahead: it would name a ticket this write cannot vouch for.
+			pos, err := c.Positions(ctx, p.Symbol)
+			if err != nil {
+				a.mt5WriteSaid(s, mt5ErrorText(err))
+				return
+			}
+			if why := mt5FifoHolds(pos, p); why != "" {
+				a.mt5WriteSaid(s, why)
+				return
+			}
+		}
 		res, err := c.Close(ctx, p, 0)
 		var msg string
 		got, part := res.Filled(p.Volume)
@@ -1373,13 +1452,8 @@ func (a *application) closeMT5Position(p mt5trade.Position) {
 		default:
 			msg = lang.F("已平仓 #%d，成交价 %s", p.Ticket, mt5PriceText(res.Price, digits))
 		}
-		a.post(func() {
-			mt5.mu.Lock()
-			s.Writing = false
-			s.Message = msg
-			mt5.mu.Unlock()
-		})
-		a.refreshMT5(true)
+		a.mt5WriteSaid(s, msg)
+		a.refreshMT5()
 	})
 }
 
@@ -1430,7 +1504,7 @@ func (a *application) mt5CancelOrder(o mt5trade.Order) {
 			s.Message = msg
 			mt5.mu.Unlock()
 		})
-		a.refreshMT5(true)
+		a.refreshMT5()
 	})
 }
 

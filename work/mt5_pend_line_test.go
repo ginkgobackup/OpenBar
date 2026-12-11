@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"testing"
 
 	"candle/lang"
@@ -52,8 +51,14 @@ func TestMT5PendLineRequestIsTheOrderTheLineSays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if req.Kind != mt5trade.Stop || req.Side != mt5trade.Buy || req.Price != s.PendLine.Price {
-		t.Fatalf("the request is %+v, want a buy stop at the line", req)
+	spread := mt5LineSpread(s.Spec)
+	if spread <= 0 {
+		t.Fatal("the fixture has no spread, so nothing can be seen to move")
+	}
+	// The line is drawn on the bid; the order it becomes waits on the ask.
+	want := mt5LinePrice(s.Spec, s.PendLine.Price+spread)
+	if req.Kind != mt5trade.Stop || req.Side != mt5trade.Buy || req.Price != want {
+		t.Fatalf("the request is %+v, want a buy stop a spread over the line at %v", req, want)
 	}
 	if req.Volume != 0.01 || req.Symbol != "XAUUSD" {
 		t.Fatalf("size %v of %q", req.Volume, req.Symbol)
@@ -77,8 +82,73 @@ func TestMT5PendLineRequestIsTheOrderTheLineSays(t *testing.T) {
 	}
 }
 
-// The tag is the draft's face: the side, the kind the price makes, and the
-// size it would send. Its button opens the confirmation and sends nothing.
+// A line is drawn on the bid and sent on the side of the quote the server acts
+// on: a buy's entry is carried a spread up to the ask, and a sell's stop and
+// target are, because the ask is what reaches them. Sent as drawn, a buy would
+// fill a spread before its line and a short's stop would take the position out
+// a spread early — the tag would name one price and the terminal another.
+func TestMT5PendLineCarriesItsPricesToTheSideTheServerActs(t *testing.T) {
+	a, _ := mt5TestOpen(t)
+	s := a.mt5View()
+	spread := mt5LineSpread(s.Spec)
+	if spread <= 0 {
+		t.Fatal("the fixture has no spread, so nothing can be seen to move")
+	}
+	a.toggleMT5PendLine()
+	line := s.PendLine
+	if line.Side != mt5trade.Buy {
+		t.Fatalf("the line arrived as a %v, want a buy", line.Side)
+	}
+	line.SL = a.mt5PendLineStopPrice(line, mt5StopSL)
+	line.TP = a.mt5PendLineStopPrice(line, mt5StopTP)
+	req, err := a.mt5PendLineRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := mt5LinePrice(s.Spec, line.Price+spread); req.Price != want {
+		t.Fatalf("a buy is sent at %v, want %v: the line plus the spread", req.Price, want)
+	}
+	// A long is closed at the bid the chart draws, so its protective prices go
+	// exactly where they were put down.
+	if req.SL != line.SL || req.TP != line.TP {
+		t.Fatalf("a long's stop and target moved: %v/%v, want %v/%v", req.SL, req.TP, line.SL, line.TP)
+	}
+
+	// The same line sold: it waits at the bid it stands on, and its stop and
+	// target are reached by the ask, so those carry the spread.
+	a.mt5PendLineSetSide(mt5trade.Sell)
+	line = s.PendLine
+	line.SL = a.mt5PendLineStopPrice(line, mt5StopSL)
+	line.TP = a.mt5PendLineStopPrice(line, mt5StopTP)
+	req, err = a.mt5PendLineRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Price != line.Price {
+		t.Fatalf("a sell is sent at %v, want the line %v", req.Price, line.Price)
+	}
+	if want := mt5LinePrice(s.Spec, line.SL+spread); req.SL != want {
+		t.Fatalf("a short's stop is sent at %v, want %v", req.SL, want)
+	}
+	if want := mt5LinePrice(s.Spec, line.TP+spread); req.TP != want {
+		t.Fatalf("a short's target is sent at %v, want %v", req.TP, want)
+	}
+
+	// An order that carries neither carries none: a stop left empty must not
+	// arrive at the server as the spread itself.
+	line.SL, line.TP = 0, 0
+	if req, err = a.mt5PendLineRequest(); err != nil {
+		t.Fatal(err)
+	}
+	if req.SL != 0 || req.TP != 0 {
+		t.Fatalf("a bare order carries %v/%v, want none", req.SL, req.TP)
+	}
+}
+
+// The tag is the draft's face: the side, the kind the price makes, the size it
+// would send, and the price the server will be told to wait at. Its button
+// sends — a pending line is not asked about, because nothing fills on the
+// press and the line comes off before the price ever arrives.
 func TestMT5PendLineTagOffersTheOrder(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
@@ -113,19 +183,99 @@ func TestMT5PendLineTagOffersTheOrder(t *testing.T) {
 		t.Fatalf("no send on the tag: %v", tt.Texts())
 	}
 	clickAt(tt, send)
-	if s.Pending == nil {
-		t.Fatalf("the tag did not open the confirmation: %v", s.Message)
+	if s.Pending != nil {
+		t.Fatalf("the tag opened a confirmation for a pending order: %+v", *s.Pending)
 	}
-	if s.Pending.Request.Kind != mt5trade.Stop || s.Pending.Request.Price != s.PendLine.Price {
-		t.Fatalf("the confirmation asks about %+v", s.Pending.Request)
+	if !s.Writing {
+		t.Fatalf("the tag did not send the order: %q", s.Message)
 	}
-	if s.Writing {
-		t.Fatal("the tag sent the order before it was confirmed")
+	// The dialog is the bar's. A trader who drew a line and pressed its tag
+	// has named this price twice already.
+	if tt.HasText(lang.T("确认 MT5 下单")) {
+		t.Fatal("a dialog was drawn for an order that asks nothing")
 	}
-	// The line is not consumed by being asked about: it is still there to be
-	// moved, and it goes when the order does.
-	if s.PendLine == nil {
-		t.Fatal("asking about the order took the line away")
+}
+
+// A buy waits at its line plus the spread, since the server acts on the other
+// side of the quote. The tag says so on the price it sends: pressed, it sends
+// without a dialog, and a price the trader has not read is a price they did
+// not choose.
+func TestMT5PendLineTagNamesThePriceTheServerGets(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	a.toggleMT5PendLine()
+	tt.Frame()
+	tt.Frame()
+	y := a.mapper().y(s.PendLine.Price) + a.bounds.Y
+	tt.Press(400, y)
+	tt.Release(400, y)
+	tt.Frame()
+	tt.Frame()
+	req, err := a.mt5PendLineRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	drawn := mt5LinePrice(s.Spec, s.PendLine.Price)
+	if req.Price == drawn {
+		t.Fatalf("the fixture sends a buy at %v, the price its line stands at", req.Price)
+	}
+	if want := "→ " + mt5PriceText(req.Price, s.Spec.Digits); !tt.HasText(want) {
+		t.Fatalf("%q is not on the tag: %v", want, tt.Texts())
+	}
+	// A sell waits at the bid it stands on: there is no other price to name,
+	// and a second one printed there would be a price nothing acts on.
+	a.mt5PendLineSetSide(mt5trade.Sell)
+	tt.Frame()
+	tt.Frame()
+	req, err = a.mt5PendLineRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "→ " + mt5PriceText(req.Price, s.Spec.Digits); tt.HasText(want) {
+		t.Fatalf("a sell was given a second price: %v", tt.Texts())
+	}
+}
+
+// The second confirmation is the bar's, and a pending line is not the bar's:
+// with the switch on, the tag sends on the one press. A real account is not
+// the line's business either — locked, it is refused rather than asked, since
+// a dialog over a price the trader drew can only read the tag back to them.
+func TestMT5PendLineSendsWithTheConfirmationOn(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Confirm = true
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.toggleMT5PendLine()
+	tt.Frame()
+	tt.Frame()
+	y := a.mapper().y(s.PendLine.Price) + a.bounds.Y
+	tt.Press(400, y)
+	tt.Release(400, y)
+	tt.Frame()
+	tt.Frame()
+	send, ok := tt.Find(lang.F("挂单 %s", mt5Num(0.01)))
+	if !ok {
+		t.Fatalf("no send on the tag: %v", tt.Texts())
+	}
+	clickAt(tt, send)
+	if s.Pending != nil || !s.Writing {
+		t.Fatalf("with the confirmation on the tag asked: pending %+v, writing %v, %q", s.Pending, s.Writing, s.Message)
+	}
+
+	// The same press on an account that has not been unlocked: the tag is
+	// disabled and its tooltip says why, so nothing is asked and nothing goes.
+	s.Writing, s.Message = false, ""
+	s.Account.Demo = false
+	tt.Frame()
+	tt.Frame()
+	send, ok = tt.Find(lang.F("挂单 %s", mt5Num(0.01)))
+	if !ok {
+		t.Fatalf("no send on the tag of a real account: %v", tt.Texts())
+	}
+	clickAt(tt, send)
+	if s.Pending != nil || s.Writing {
+		t.Fatalf("a locked real account asked or sent: pending %+v, writing %v", s.Pending, s.Writing)
 	}
 }
 
@@ -185,10 +335,10 @@ func TestMT5PendLineFollowsThePointerUntilStood(t *testing.T) {
 		t.Fatal("the press did not stand the line")
 	}
 	a.reviewMT5PendLine()
-	if s.Pending == nil {
-		t.Fatalf("a stood line did not open the confirmation: %v", s.Message)
+	if !s.Writing || s.Pending != nil {
+		t.Fatalf("a stood line did not go out: pending %+v, %q", s.Pending, s.Message)
 	}
-	s.Pending = nil
+	s.Writing, s.Message = false, ""
 	// A press on the stood line takes it, and pressing alone moves nothing:
 	// the line is read by clicking on it.
 	stood := l.Price
@@ -244,21 +394,6 @@ func TestMT5APendingOrderStopsHoldingWhenThePriceCrossesIt(t *testing.T) {
 	}
 }
 
-// Two lines of gold, one beyond the quote and one short of it, are the two
-// kinds: the tag says which, and the row in the book matches.
-func TestMT5PendLineSaysLimitOrStop(t *testing.T) {
-	sp := mt5trade.Spec{Point: 0.01, Digits: 2, Bid: 2000.00, Ask: 2000.30, SpreadPoints: 30}
-	if got, _ := mt5PendLineKind(sp, mt5trade.Sell, 2005.00); got != mt5trade.Limit {
-		t.Fatalf("a sell over the quote is %q, want a limit", got)
-	}
-	if got, _ := mt5PendLineKind(sp, mt5trade.Sell, 1995.00); got != mt5trade.Stop {
-		t.Fatalf("a sell under the quote is %q, want a stop", got)
-	}
-	if n := mt5PendLineNote(sp, mt5trade.Buy, 2005.00); n == "" || !strings.Contains(n, lang.T("止损单")) {
-		t.Fatalf("the note for a buy stop is %q", n)
-	}
-}
-
 // A stop and a target set on the draft are the order's own: the request
 // carries them, and the server holds them from the moment it fills.
 func TestMT5PendLineStopsTravelWithTheOrder(t *testing.T) {
@@ -296,15 +431,17 @@ func TestMT5RiskSizingNeedsTheStop(t *testing.T) {
 	if _, err := a.mt5PendLineRequest(); err == nil {
 		t.Fatal("a risk-sized pending order without a stop was built")
 	}
-	// 1% of the 15,156.27 balance is 151.56; a stop 5.00 away is 500 a lot on
-	// this contract, so the size is 0.30 lots.
+	// 1% of the 15,156.27 balance is 151.56. The order waits a spread over the
+	// line it was drawn on — a buy fills at the ask — so what it risks runs
+	// from 2010.30 to the stop at 2005.00: 530 a lot, and 0.28 lots spend the
+	// 1%. Sized from the line instead it would be 0.30, which loses 159.
 	s.PendLine.SL = 2005.00
 	req, err := a.mt5PendLineRequest()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if req.Volume != 0.30 {
-		t.Fatalf("the order is %v lots, want 0.30 sized from the stop", req.Volume)
+	if req.Volume != 0.28 {
+		t.Fatalf("the order is %v lots, want 0.28 sized from the ask it fills at", req.Volume)
 	}
 	if req.SL != 2005.00 {
 		t.Fatalf("the stop the size was measured from is not carried: %v", req.SL)

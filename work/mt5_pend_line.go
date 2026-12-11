@@ -252,6 +252,14 @@ func (a *application) mt5PendLineRequest() (mt5trade.Request, error) {
 	if err := mt5LineMarketRefused(sp, side); err != nil {
 		return mt5trade.Request{}, err
 	}
+	// The line is drawn on the bid the chart shows, and the server acts on the
+	// other side of the quote: a buy is filled at the ask, a sell's stop and
+	// target are reached by it. Sent as drawn, a buy waiting at a line would
+	// fill a spread early, and a sell's stop would take the position out a
+	// spread before the line it was put on — the line would say one price and
+	// the terminal would act on another.
+	price, sl, tp := mt5LinePrices(sp, side, price, l.SL, l.TP)
+	price, sl, tp = mt5LinePrice(sp, price), mt5LinePrice(sp, sl), mt5LinePrice(sp, tp)
 	kind, ok := mt5PendLineKind(sp, side, price)
 	if !ok {
 		return mt5trade.Request{}, errors.New(lang.T("挂单价要拖到现价之外：太近了会立刻成交"))
@@ -268,20 +276,20 @@ func (a *application) mt5PendLineRequest() (mt5trade.Request, error) {
 	// A risk is measured from the stop, so the risk mode cannot size an order
 	// that has none — and an order that fills in a spike without a stop is a
 	// trade nobody planned. Every other mode is free to go bare.
-	if sl := l.SL; sl <= 0 && s.Size == mt5ByRisk {
+	if sl <= 0 && s.Size == mt5ByRisk {
 		return mt5trade.Request{}, errors.New(lang.T("风控模式必须先设止损：没有止损就不知道这一单能亏多少"))
 	}
-	if err := mt5StopsSide(side, price, l.SL, l.TP); err != nil {
+	if err := mt5StopsSide(side, price, sl, tp); err != nil {
 		return mt5trade.Request{}, err
 	}
-	if err := mt5CheckStops(sp, side, price, l.SL, l.TP); err != nil {
+	if err := mt5CheckStops(sp, side, price, sl, tp); err != nil {
 		return mt5trade.Request{}, err
 	}
 	req := mt5trade.Request{
 		Symbol: symbol, Side: side, Kind: kind, Price: price,
-		SL: l.SL, TP: l.TP, Comment: "openbar-pending", Magic: mt5Magic,
+		SL: sl, TP: tp, Comment: "openbar-pending", Magic: mt5Magic,
 	}
-	vol, err := a.mt5SizeFor(side, price, l.SL)
+	vol, err := a.mt5SizeFor(side, price, sl)
 	if err != nil {
 		return mt5trade.Request{}, err
 	}
@@ -289,8 +297,13 @@ func (a *application) mt5PendLineRequest() (mt5trade.Request, error) {
 	return req, nil
 }
 
-// reviewMT5PendLine opens the confirmation for the order the line stands for.
-// With Confirm off it goes straight out, through the same checks.
+// reviewMT5PendLine sends the order the line stands for. The line is its own
+// confirmation: the trader stood it on a price, and the tag names the side,
+// the kind that price makes and the price the server will be told to wait at.
+// Nothing fills on the press — a pending order rests until the price reaches
+// it and comes off before then — so the press that would open a dialog sends,
+// through the checks the dialog would have answered for. The second
+// confirmation belongs to the bar, whose orders are fired at market.
 func (a *application) reviewMT5PendLine() {
 	s := a.mt5View()
 	if a.mt5PendLineStale() || !a.mt5CanWrite() {
@@ -307,13 +320,11 @@ func (a *application) reviewMT5PendLine() {
 		s.Message = mt5ErrorText(err)
 		return
 	}
-	s.Pending = &mt5Pending{
-		Request: req, Account: s.Account, Spec: s.Spec,
-		Note: mt5PendLineNote(s.Spec, req.Side, req.Price),
-	}
-	if !s.Confirm {
-		a.confirmMT5Trade()
-	}
+	// Handed over as the order waiting to be sent, which is what the checks
+	// before the write read, and then as the write itself: there is no frame
+	// between the two for a dialog to be drawn in.
+	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec}
+	a.confirmMT5Trade()
 }
 
 // mt5PendLineInput takes the pointer for the draft, before the lines of a
@@ -523,6 +534,14 @@ func (a *application) mt5PendLineOverlay(c *ui.Context, t *ui.Theme, k palette) 
 				}
 			}
 			fixedText(c, span(mt5PriceText(l.Price, s.Spec.Digits), 11.5, t.Text, 500))
+			// A buy waits on the other side of the quote, a spread above the
+			// line it was drawn on, and the tag says so here: it sends on the
+			// press, so there is no dialog left to name the price the server
+			// is told. A sell waits at the bid the line stands at, and has no
+			// second price to name.
+			if err == nil && req.Price > 0 && req.Price != mt5LinePrice(s.Spec, l.Price) {
+				fixedText(c, span("→ "+mt5PriceText(req.Price, s.Spec.Digits), 10.5, t.TextMuted, 500))
+			}
 			fixedText(c, span(kindText, 10.5, k.accent, 600))
 			label := lang.T("挂单")
 			if err == nil {
@@ -650,14 +669,4 @@ func (a *application) mt5PendLineButton(c *ui.Context, t *ui.Theme, k palette, c
 	}).Clicked() {
 		a.afterBuild(a.toggleMT5PendLine)
 	}
-}
-
-// mt5PendLineNote is what the confirmation says the line stands for, in
-// words: the kind, and the price it waits for.
-func mt5PendLineNote(sp mt5trade.Spec, side mt5trade.Side, price float64) string {
-	kind, ok := mt5PendLineKind(sp, side, price)
-	if !ok {
-		return ""
-	}
-	return lang.F("这是%s：价格到 %s 前不会成交", mt5KindText(kind), mt5PriceText(price, sp.Digits))
 }

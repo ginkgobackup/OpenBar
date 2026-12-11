@@ -118,6 +118,62 @@ func TestMT5OrderStopsAreDragged(t *testing.T) {
 	}
 }
 
+// A short's protective prices are reached by the ask, and the chart draws the
+// bid, so the price the terminal holds is a spread over the line the chart
+// shows. Drawn raw, a short's stop would sit a spread above where it takes the
+// order out and say the wrong number; sent raw, it would take the order out a
+// spread early — so the line is drawn a spread down and sent a spread up.
+func TestMT5SellOrderStopsCrossTheSpread(t *testing.T) {
+	a, tt := mt5TestOrders(t)
+	s := a.mt5View()
+	spread := mt5LineSpread(s.Spec)
+	if spread <= 0 {
+		t.Fatal("the fixture has no spread, so nothing can be seen to move")
+	}
+	o := s.Orders[1]
+	if o.Side != mt5trade.Sell {
+		t.Fatalf("the second order is a %v, want a sell", o.Side)
+	}
+	// The terminal holds the stop this far over the quote; the chart is to
+	// show it a spread lower, which is where the ask reaches it.
+	o.SL = mt5LinePrice(s.Spec, s.Spec.Bid+5.00)
+	s.Orders = append([]mt5trade.Order{s.Orders[0]}, o)
+	held, drawn := o.SL, mt5LinePrice(s.Spec, o.SL-spread)
+	tt.Frame()
+	tt.Frame()
+	if sl, tp := mt5OrderStops(s.Spec, o); sl != drawn || tp != 0 {
+		t.Fatalf("the lines are %v/%v, want %v/none", sl, tp, drawn)
+	}
+	if !tt.HasText(lang.F("%s %s", lang.T("止损"), mt5PriceText(drawn, s.Spec.Digits))) {
+		t.Fatalf("the chip does not read the drawn stop %v: %v", drawn, tt.Texts())
+	}
+	if tt.HasText(lang.F("%s %s", lang.T("止损"), mt5PriceText(held, s.Spec.Digits))) {
+		t.Fatalf("the chip reads the held stop %v, which is not where the line is", held)
+	}
+
+	// Dragging the line and letting it go sends the price the server acts on:
+	// the line where it was put down, carried up by the spread, so the stop
+	// the terminal ends up holding is the one drawn and not one a spread early.
+	moved := mt5LinePrice(s.Spec, drawn-1.00)
+	wsl, wtp := mt5OrderStopsWire(s.Spec, o.Side, moved, 0)
+	if want := mt5LinePrice(s.Spec, moved+spread); wsl != want {
+		t.Fatalf("the stop is sent at %v, want %v: the line plus the spread", wsl, want)
+	}
+	if wtp != 0 {
+		t.Fatalf("a target nobody set is sent as %v", wtp)
+	}
+
+	// And the drag itself goes through that pair: a line put down is sent, a
+	// line put back where it was is not.
+	s.OrderCarry = &mt5OrderStopCarry{
+		Ticket: o.Ticket, Which: mt5StopSL, Price: moved, From: drawn, Symbol: o.Symbol,
+	}
+	a.mt5OrderStopCommit()
+	if !s.Writing {
+		t.Fatalf("dropping the stop sent nothing: %v", s.Message)
+	}
+}
+
 // Taking a stop off an order is one modify with nought on that side, and a
 // chip with no line starts one that is drawn and then sent.
 func TestMT5OrderStopsAreClearedAndStarted(t *testing.T) {

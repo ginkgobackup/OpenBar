@@ -52,12 +52,12 @@ func (a *application) mt5TagHolds(lv mt5Level) bool {
 }
 
 // mt5ChartVisible is whether this chart is one the MT5 panel trades: the
-// panel is on, this is the cell it belongs to, and the market is the
+// panel is on, this is the cell the bar stands on, and the market is the
 // terminal's. Nothing is drawn anywhere else: an exchange's chart has no MT5
 // positions, and a replay's bars are not the terminal's.
 func (a *application) mt5ChartVisible() bool {
 	s := a.mt5View()
-	if !s.On || a.cell != a.activeCell() || a.replay.active || a.replay.picking {
+	if !s.On || a.cell != a.mt5BarCell() || a.replay.active || a.replay.picking {
 		return false
 	}
 	_, ok := mt5SymbolOf(a.symbol)
@@ -208,6 +208,33 @@ var (
 // which on a candle is a shade too near the candle to read as a target, so
 // under the pointer the button is the colour itself and its mark is drawn in
 // the ink that reads on it.
+// mt5Pad is a padlock as the last frame drew it: whose it was and where, in
+// the window's own coordinates. The press is matched against this rather than
+// against the button the padlock is drawn as. A padlock is drawn while the
+// pointer is on its tag, and the press that comes next is the frame in which
+// the pointer is a button held down and no longer a pointer on a tag — the
+// button is gone with the hover, and its press with it, which is a lock that
+// fills under the pointer and answers nothing. By where it was drawn, the
+// press belongs to the lock whatever the frame after it says.
+type mt5Pad struct {
+	Key    string // the line's own key, for the lines that are kept by one
+	Ticket int64  // and a stop's position and which side, for the stops
+	Which  int
+	R      ui.Rect
+}
+
+// hits reports whether a press in the chart's coordinates was meant for that
+// padlock: the box it was drawn in, with a pixel of grace on each side, since
+// eighteen pixels are aimed at with a hand and not with a ruler.
+func (p mt5Pad) hits(x, y float32) bool {
+	if p.Key == "" && p.Ticket == 0 || p.R.W <= 0 || p.R.H <= 0 {
+		return false
+	}
+	return x >= p.R.X-1 && x <= p.R.X+p.R.W+1 && y >= p.R.Y-1 && y <= p.R.Y+p.R.H+1
+}
+
+// mt5PillButton is a small round button carrying a mark, as the pills of the
+// tags are.
 func mt5PillButton(c *ui.Context, k palette, key, tip string, icon *ui.SVG, col ui.Color, on, off bool) ui.Element {
 	b := ui.ButtonBase(c.Key(key)).Size(18, 18).Shrink(0).Center().Radius(4).
 		Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).Disabled(off)
@@ -233,7 +260,9 @@ func mt5PillButton(c *ui.Context, k palette, key, tip string, icon *ui.SVG, col 
 	default:
 		b.Background(col.Alpha(0.14))
 	}
-	return b.Children(func() { ui.Icon(c, icon).Size(12, 12).TextColor(ink) })
+	// The icon lets the pointer through to the button it is drawn on: a mark
+	// that takes the press is a button with a dead spot in the middle of it.
+	return b.Children(func() { ui.Icon(c, icon).Size(12, 12).TextColor(ink).PassThrough() })
 }
 
 // mt5PillArmed is whether one of the pill's two-press actions is armed for p.

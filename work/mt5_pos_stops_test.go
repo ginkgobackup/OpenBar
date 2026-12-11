@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -33,6 +34,18 @@ func mt5TestStopLines(t *testing.T) (*application, *ui.Tester, mt5trade.Position
 	tt.Frame()
 	tt.Frame()
 	return a, tt, p
+}
+
+// mt5TestStopOpen opens the padlock on one of a position's stop lines the way
+// its tag's button does, without hunting for the button: the tests below are
+// about the line, and the lock has tests of its own further down.
+func mt5TestStopOpen(t *testing.T, a *application, ticket int64, which int) {
+	t.Helper()
+	s := a.mt5View()
+	s.StopLock = mt5StopLock{Ticket: ticket, Which: which, At: time.Now()}
+	if !s.StopLock.holds(ticket, which) {
+		t.Fatalf("the lock did not open for %d %d", ticket, which)
+	}
 }
 
 // A short is closed at the ask and the chart is drawn in the bid, so a stop
@@ -100,6 +113,7 @@ func TestMT5ShortStopLineStandsWhereItIsPutDown(t *testing.T) {
 	// same price, which they were not while the server's own was drawn.
 	m := a.mapper()
 	x, y := m.w*0.3+a.bounds.X, m.y(drawn)+a.bounds.Y
+	mt5TestStopOpen(t, a, short.Ticket, mt5StopSL)
 	tt.Press(x, y)
 	if s.StopCarry == nil {
 		t.Fatalf("a press on the line took nothing: %v", s.StopLevels)
@@ -130,10 +144,13 @@ func TestMT5StopLinesAreTheStopsThePositionsCarry(t *testing.T) {
 		PriceOpen: p.PriceOpen, PriceNow: p.PriceNow, TP: p.SL - 1,
 	}
 	s.Positions = []mt5trade.Position{p, other}
-	got := a.mt5PosStops()
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-stop-lines")
+	// The lines the frame drew, not the ones asked for before it: a read of
+	// the account lands when it lands, and a tag is judged against the line
+	// under it, which is what this frame painted.
+	drawn := s.StopLevels
 	// Each tag says which stop it is and whose: a stop and a target are both
 	// lines, and a trader reads which is which before moving one.
 	for _, want := range []string{
@@ -148,9 +165,10 @@ func TestMT5StopLinesAreTheStopsThePositionsCarry(t *testing.T) {
 	}
 	// And what the stop is worth if it is the price that closes the
 	// position: a loss at the stop, a gain at the target, in the account's
-	// own currency, since the figure is read against a balance.
-	for _, lv := range got {
-		est, ok := mt5ProfitAt(s.Spec, lv.Pos, lv.Price)
+	// own currency, since the figure is read against a balance. A short's is
+	// read a spread beyond its line, because the ask is what closes it.
+	for _, lv := range drawn {
+		est, ok := mt5ProfitAtChart(s.Spec, lv.Pos, lv.Price)
 		if !ok {
 			t.Fatalf("a stop line nobody can put a price on: %+v", lv)
 		}
@@ -164,10 +182,10 @@ func TestMT5StopLinesAreTheStopsThePositionsCarry(t *testing.T) {
 			t.Fatalf("no tag says a stop at %v is worth %q: %v", lv.Price, want, tt.Texts())
 		}
 	}
-	if len(got) != 3 {
-		t.Fatalf("%d stop lines, want the three stops the two positions carry: %+v", len(got), got)
+	if len(drawn) != 3 {
+		t.Fatalf("%d stop lines, want the three stops the two positions carry: %+v", len(drawn), drawn)
 	}
-	for _, lv := range got {
+	for _, lv := range drawn {
 		if lv.Price <= 0 {
 			t.Fatalf("a stop line without a price: %+v", lv)
 		}
@@ -193,6 +211,55 @@ func saysExactly(tt *ui.Tester, want string) bool {
 	return false
 }
 
+// A short is closed at the ask, so what its stop is worth is the money at the
+// price the server holds — a spread beyond the line the tag stands on. Read at
+// the line the figure promises that spread back, and the tag disagrees with the
+// terminal at the very price it names.
+func TestMT5ShortStopTagCountsTheSpreadItPays(t *testing.T) {
+	a, tt, _ := mt5TestStopLines(t)
+	s := a.mt5View()
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	// A short stopped out two above the quote: the server holds the stop on
+	// the ask, a spread above the line the chart draws for it.
+	short := mt5trade.Position{
+		Ticket: 765468805, Symbol: "XAUUSD", Side: mt5trade.Sell, Volume: 0.49,
+		PriceOpen: mid, PriceNow: mid, SL: mid + 2,
+	}
+	s.Positions = []mt5trade.Position{short}
+	tt.Frame()
+	tt.Frame()
+	lines := a.mt5PosStops()
+	if len(lines) != 1 {
+		t.Fatalf("%d stop lines, want the one the short carries: %+v", len(lines), lines)
+	}
+	lv := lines[0]
+	// The line is drawn where the position would be taken out here, which is
+	// the server's price less the spread.
+	if want := mid + 2 - 0.30; math.Abs(lv.Price-want) > 0.01 {
+		t.Fatalf("the stop is drawn at %v, want %v", lv.Price, want)
+	}
+	// The two figures are a spread of money apart, and the tag is the one the
+	// terminal will show at the price it will act on.
+	served := mt5ServerPrice(s.Spec, short, lv.Price)
+	atLine, okLine := mt5ProfitAt(s.Spec, short, lv.Price)
+	atServer, okServer := mt5ProfitAt(s.Spec, short, served)
+	if !okLine || !okServer {
+		t.Fatalf("a short's stop nobody can put a price on: %+v", lv)
+	}
+	spreadCost := (s.Spec.Ask - s.Spec.Bid) * short.Volume * mt5TickWorth(s.Spec)
+	if gap := atLine - atServer; gap <= 0 || math.Abs(gap-spreadCost) > 1e-9 {
+		t.Fatalf("the line is worth %v and the server %v: a gap of %v, want the spread cost %v",
+			atLine, atServer, gap, spreadCost)
+	}
+	if want := mt5SignedMoney(atServer, s.Account.Currency); !tt.HasText(want) {
+		t.Fatalf("no tag says the short's stop is worth %q: %v", want, tt.Texts())
+	}
+	if promised := mt5SignedMoney(atLine, s.Account.Currency); tt.HasText(promised) {
+		t.Fatalf("the tag promises %q, the spread the terminal will take back", promised)
+	}
+}
+
 // A press within reach of a stop takes it, the pointer travelling with the
 // button down moves it, and the release puts it down and sends it. A press that
 // never travels takes nothing and sends nothing: a stop is read by clicking on
@@ -203,6 +270,7 @@ func TestMT5StopLineIsDraggedAndLetGo(t *testing.T) {
 	s.Spec.StopsLevel = 0
 	m := a.mapper()
 	x, y := m.w*0.3+a.bounds.X, m.y(p.SL)+a.bounds.Y
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
 	tt.Press(x, y)
 	if s.StopCarry == nil || s.StopCarry.Which != mt5StopSL || s.StopCarry.Ticket != p.Ticket {
 		t.Fatalf("a press on the stop line took %+v", s.StopCarry)
@@ -278,6 +346,7 @@ func TestMT5StopTagTakesTheLineWhileASendIsInFlight(t *testing.T) {
 		t.Fatalf("no tag drawn for the stop: %v", tt.Texts())
 	}
 	s.Writing = true
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
 	tt.Press(tag.X+tag.W/2, tag.Y+tag.H/2)
 	m := a.mapper()
 	tt.Move(tag.X+tag.W/2, tag.Y+tag.H/2+40)
@@ -306,6 +375,7 @@ func TestMT5StopKeepsTheLineWhenTheSendIsBusy(t *testing.T) {
 	s.Spec.StopsLevel = 0
 	m := a.mapper()
 	x, y := m.w*0.3+a.bounds.X, m.y(p.SL)+a.bounds.Y
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
 	tt.Press(x, y)
 	if s.StopCarry == nil {
 		t.Fatal("the press took nothing")
@@ -452,6 +522,7 @@ func TestMT5StopTagIsMovedByADragAndNothingElse(t *testing.T) {
 		t.Fatalf("the pointer on the tag is %v, want the chart's own", got)
 	}
 	// A click: pressed on the number and let go without travelling.
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
 	tt.Press(cx, cy)
 	if s.StopCarry == nil {
 		t.Fatal("a press on the tag took no line")
@@ -482,6 +553,9 @@ func TestMT5StopTagIsMovedByADragAndNothingElse(t *testing.T) {
 	// The same press, travelling, moves it: the drag is the whole gesture,
 	// and letting go of it is what sends the stop.
 	m := a.mapper()
+	// The click put the line down, and a line put down is a line locked
+	// again: the padlock on the tag is pressed for the drag that sends it.
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
 	tt.Press(cx, cy)
 	tt.Move(cx, cy+40)
 	want := mt5LinePrice(s.Spec, m.sc.at(cy+40-a.bounds.Y, m.ax))
@@ -505,6 +579,7 @@ func TestMT5StopLineIsLetGoWithEscape(t *testing.T) {
 	s.Spec.StopsLevel = 0
 	m := a.mapper()
 	x, y := m.w*0.3+a.bounds.X, m.y(p.SL)+a.bounds.Y
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
 	tt.Press(x, y)
 	tt.Move(x, y+40)
 	if s.StopCarry == nil {
@@ -610,6 +685,7 @@ func TestMT5PillLetsTheChartTakeTheLineUnderIt(t *testing.T) {
 	}
 	// The side of the pill, where its own reading is rather than a button.
 	x := pill.X + 4
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
 	tt.Press(x, lineY)
 	if s.StopCarry == nil || s.StopCarry.Which != mt5StopSL || s.StopCarry.Ticket != p.Ticket {
 		t.Fatalf("a press on the stop's line under the pill took %+v", s.StopCarry)
@@ -1033,5 +1109,276 @@ func TestMT5PlacedLineStandsWhereItsTagIsPressed(t *testing.T) {
 	}
 	if !s.Writing && s.Message == "" {
 		t.Fatal("the press on the tag asked nothing of the server")
+	}
+}
+
+// A stop at rest is not the pointer's: a press within reach of a line is how
+// the chart is panned, and a stop sent by a hand that meant to pan is a trade
+// ended by accident. The press finds the line and the line refuses it, so the
+// chart gets the press and pans, and the stop stays where the server holds it.
+func TestMT5ShutStopTakesNoPress(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Spec.StopsLevel = 0
+	m := a.mapper()
+	x, y := m.w*0.3+a.bounds.X, m.y(p.SL)+a.bounds.Y
+	tt.Press(x, y)
+	if s.StopCarry != nil {
+		t.Fatalf("a shut stop was taken: %+v", s.StopCarry)
+	}
+	// The press is the chart's, which is what a press on the market is: the
+	// line it found is a line that refused it.
+	if a.drag != dragChart {
+		t.Fatalf("the press on a shut stop did %v, want the chart panned", a.drag)
+	}
+	shot(t, tt, "mt5-stop-locked")
+	tt.Move(x, y+40)
+	tt.Release(x, y+40)
+	if s.Writing {
+		t.Fatal("a press on a shut stop sent something")
+	}
+	for _, lv := range a.mt5PosStops() {
+		if lv.Which == mt5StopSL && math.Abs(lv.Price-p.SL) > 1e-9 {
+			t.Fatalf("a shut stop moved to %v, want %v", lv.Price, p.SL)
+		}
+	}
+}
+
+// The lock is on the tag and only on the tag: it is there for the pointer that
+// reads the line, and gone with it. A padlock printed on every tag all the time
+// would be a row of padlocks across the market.
+func TestMT5StopLockIsShownByReadingTheTag(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	m := a.mapper()
+	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
+	tt.Move(m.w-300+a.bounds.X, a.plotH/2)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find(shut); ok {
+		t.Fatalf("the lock is shown with the pointer away from the tag: %v", tt.Texts())
+	}
+	tagText := lang.F("%s #%d %s", lang.T("止损"), p.Ticket, mt5PriceText(p.SL, s.Spec.Digits))
+	r, ok := tt.Find(tagText)
+	if !ok {
+		t.Fatalf("the stop's tag, %q, is not drawn", tagText)
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find(shut); !ok {
+		t.Fatalf("the pointer on the tag did not show its lock: %v", tt.Texts())
+	}
+	shot(t, tt, "mt5-stop-lock-shown")
+	// Away again: the lock goes with the pointer.
+	tt.Move(m.w-300+a.bounds.X, a.plotH/2)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find(shut); ok {
+		t.Fatal("the lock stayed after the pointer left the tag")
+	}
+}
+
+// Pressing the padlock opens the line, and only then does a press take it: the
+// gesture is read the line, unlock it, drag it, and putting it down locks it
+// again without being asked.
+func TestMT5StopLockOpensOnItsTagAndTakesThePress(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Spec.StopsLevel = 0
+	m := a.mapper()
+	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
+	open := lang.T("已解锁：可以拖动这条线；落线自动上锁，移开信息条也会上锁")
+	tagText := lang.F("%s #%d %s", lang.T("止损"), p.Ticket, mt5PriceText(p.SL, s.Spec.Digits))
+	r, ok := tt.Find(tagText)
+	if !ok {
+		t.Fatalf("the stop's tag, %q, is not drawn", tagText)
+	}
+	// The pointer on the tag is what puts the padlock there to be pressed.
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Frame()
+	if s.StopLock.Ticket != 0 {
+		t.Fatalf("reading the tag opened the lock: %+v", s.StopLock)
+	}
+	// The padlock is a mark, not a button the pointer lands in: it is
+	// pressed by where it is drawn, so the click is sent by coordinate.
+	lock, ok := tt.Find(shut)
+	if !ok {
+		t.Fatalf("the shut padlock is not drawn: %v", tt.Texts())
+	}
+	tt.ClickAt(lock.X+lock.W/2, lock.Y+lock.H/2)
+	tt.Frame()
+	tt.Frame()
+	if !s.StopLock.holds(p.Ticket, mt5StopSL) {
+		t.Fatalf("the padlock did not open the stop: %+v", s.StopLock)
+	}
+	if _, ok := tt.Find(open); !ok {
+		t.Fatalf("the open lock does not say it is open: %v", tt.Texts())
+	}
+	shot(t, tt, "mt5-stop-lock-open")
+	// The line is the pointer's now, and the drag that takes it is the drag
+	// that sends it.
+	x, y := m.w*0.3+a.bounds.X, m.y(p.SL)+a.bounds.Y
+	tt.Press(x, y)
+	if s.StopCarry == nil || s.StopCarry.Which != mt5StopSL {
+		t.Fatalf("an open stop took no press: %+v", s.StopCarry)
+	}
+	tt.Move(x, y+40)
+	tt.Release(x, y+40)
+	if s.StopCarry != nil {
+		t.Fatal("letting go left the stop in hand")
+	}
+	if !s.Writing {
+		t.Fatal("the dragged stop was not sent")
+	}
+	// 落线自动上锁: the line put down is the line locked again.
+	if s.StopLock.Ticket != 0 {
+		t.Fatalf("the lock stayed open after the line was put down: %+v", s.StopLock)
+	}
+	tt.Press(x, y+40)
+	if s.StopCarry != nil {
+		t.Fatalf("a stop put down took a press again: %+v", s.StopCarry)
+	}
+	tt.Release(x, y+40)
+}
+
+// The lock is per line, never per position: a stop and its target are a key
+// apart on the chart and a hand apart in what moving them costs, so opening
+// one says nothing about the other.
+func TestMT5StopLockHoldsOnlyItsOwnLine(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Spec.StopsLevel = 0
+	m := a.mapper()
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
+	x, y := m.w*0.3+a.bounds.X, m.y(p.TP)+a.bounds.Y
+	tt.Press(x, y)
+	if s.StopCarry != nil {
+		t.Fatalf("the target was taken by the stop's lock: %+v", s.StopCarry)
+	}
+	tt.Release(x, y)
+	// The pointer on another line shuts the lock as surely as leaving does:
+	// an open line is the line the pointer is on, and nothing else.
+	if s.StopLock.Ticket != 0 {
+		t.Fatalf("the lock survived a pointer on the other line: %+v", s.StopLock)
+	}
+	// Its own line is the one its own lock takes.
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
+	y = m.y(p.SL) + a.bounds.Y
+	tt.Advance(time.Second)
+	tt.Press(x, y)
+	if s.StopCarry == nil || s.StopCarry.Which != mt5StopSL {
+		t.Fatalf("the stop's own lock did not let the press through: %+v", s.StopCarry)
+	}
+	tt.Release(x, y)
+}
+
+// A pointer that walks off the tag and off the line it names shuts the lock: a
+// line left open is a line the next press near it moves. The tag is stepped
+// aside from a pill, so the distance is measured from both.
+func TestMT5StopLockShutsWhenThePointerLeaves(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	m := a.mapper()
+	tagText := lang.F("%s #%d %s", lang.T("止损"), p.Ticket, mt5PriceText(p.SL, a.mt5View().Spec.Digits))
+	r, ok := tt.Find(tagText)
+	if !ok {
+		t.Fatalf("the stop's tag, %q, is not drawn", tagText)
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Frame()
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
+	tt.Frame()
+	// The first move away still reads the last frame's hover, which said the
+	// pointer was on the tag: the second is the one that has read it gone.
+	tt.Move(m.w-300+a.bounds.X, a.plotH/2)
+	tt.Frame()
+	tt.Move(m.w-200+a.bounds.X, a.plotH/2)
+	if a.mt5View().StopLock.Ticket != 0 {
+		t.Fatalf("the lock stayed open after the pointer left the line: %+v", a.mt5View().StopLock)
+	}
+}
+
+// A lock left alone shuts itself. A drag takes seconds, so the clock is a
+// backstop rather than the rule: what holds a lock is the pointer reading the
+// tag, and a line left open with the mouse resting would stand open all
+// morning.
+func TestMT5StopLockShutsWhenItIsLeftAlone(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
+	s.StopLock.At = time.Now().Add(-mt5LineUnlockFor - time.Second)
+	tt.Frame()
+	tt.Frame()
+	if s.StopLock.Ticket != 0 {
+		t.Fatalf("a lock left alone for %v is still open: %+v", mt5LineUnlockFor, s.StopLock)
+	}
+}
+
+// Reading the tag is what keeps a lock open: the clock runs from the last
+// frame that found the pointer on it, so a trader reading a price does not
+// have the lock shut under the hand.
+func TestMT5StopLockIsHeldByThePointerOnTheTag(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	m := a.mapper()
+	tagText := lang.F("%s #%d %s", lang.T("止损"), p.Ticket, mt5PriceText(p.SL, s.Spec.Digits))
+	r, ok := tt.Find(tagText)
+	if !ok {
+		t.Fatalf("the stop's tag, %q, is not drawn", tagText)
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Frame()
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
+	// Wound back past the clock, the frame that reads the tag puts it right.
+	s.StopLock.At = time.Now().Add(-mt5LineUnlockFor - time.Second)
+	tt.Frame()
+	tt.Frame()
+	if !s.StopLock.holds(p.Ticket, mt5StopSL) {
+		t.Fatalf("the pointer on the tag did not hold its lock: %+v", s.StopLock)
+	}
+	// And the press it was opened for is the press that takes the line.
+	tt.Advance(time.Second)
+	x, y := m.w*0.3+a.bounds.X, m.y(p.SL)+a.bounds.Y
+	tt.Press(x, y)
+	if s.StopCarry == nil {
+		t.Fatal("a held lock did not let the press through")
+	}
+	tt.Release(x, y)
+}
+
+// The press of a hand is not a click the tester can hand over whole: the
+// button goes down, a frame is built with the pointer a button held down and
+// no longer a pointer on a tag — the padlock is drawn only while it is on the
+// tag — and the button comes up on a tag that no longer holds it. Read as a
+// button, the lock answers nothing, which is what a hand that presses it sees.
+func TestMT5StopLockTakesThePressItIsDrawnUnder(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Spec.StopsLevel = 0
+	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
+	tagText := lang.F("%s #%d %s", lang.T("止损"), p.Ticket, mt5PriceText(p.SL, s.Spec.Digits))
+	tag, ok := tt.Find(tagText)
+	if !ok {
+		t.Fatalf("the stop's tag, %q, is not drawn", tagText)
+	}
+	tt.Move(tag.X+tag.W/2, tag.Y+tag.H/2)
+	tt.Frame()
+	tt.Frame()
+	lock, ok := tt.Find(shut)
+	if !ok {
+		t.Fatalf("the shut padlock is not drawn: %v", tt.Texts())
+	}
+	x, y := lock.X+lock.W/2, lock.Y+lock.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Frame()
+	tt.Release(x, y)
+	tt.Frame()
+	tt.Frame()
+	if !s.StopLock.holds(p.Ticket, mt5StopSL) {
+		t.Fatalf("the press on the padlock did not open the stop: %+v", s.StopLock)
 	}
 }

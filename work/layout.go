@@ -475,6 +475,11 @@ func (a *application) setLayout(id string) {
 	if a.active >= n {
 		a.setActive(0)
 	}
+	// A pin on a chart this layout does not show is a pin the bar has let
+	// go: the ones it does show are the charts it can stand on.
+	if a.mt5Pin != nil && !slices.Contains(a.cells[:a.shownCells()], a.mt5Pin) {
+		a.mt5Pin = nil
+	}
 	a.save()
 }
 

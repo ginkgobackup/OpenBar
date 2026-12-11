@@ -11,19 +11,25 @@ import (
 // that ends it.
 func closeMT5PositionBody(t *testing.T) string {
 	t.Helper()
-	src, err := os.ReadFile("mt5_trade.go")
+	return mt5FuncBody(t, "mt5_trade.go", "func (a *application) closeMT5Position(")
+}
+
+// mt5FuncBody is the source of one function, up to the line that closes it.
+func mt5FuncBody(t *testing.T, file, sig string) string {
+	t.Helper()
+	src, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(src)
-	start := strings.Index(s, "func (a *application) closeMT5Position(")
+	start := strings.Index(s, sig)
 	if start < 0 {
-		t.Fatal("closeMT5Position is gone")
+		t.Fatalf("%s is gone from %s", sig, file)
 	}
 	rest := s[start:]
 	end := strings.Index(rest, "\n}\n")
 	if end < 0 {
-		t.Fatal("closeMT5Position does not end")
+		t.Fatalf("%s in %s does not end", sig, file)
 	}
 	return rest[:end]
 }
@@ -42,6 +48,31 @@ func TestMT5CloseDoesNotAskWhetherItMayWrite(t *testing.T) {
 func TestMT5CloseStillRefusesNoTicket(t *testing.T) {
 	if body := closeMT5PositionBody(t); !strings.Contains(body, "p.Ticket == 0") {
 		t.Fatal("closeMT5Position no longer refuses a position without a ticket")
+	}
+}
+
+// A FIFO account shuts its oldest position whatever ticket it is handed, so
+// the panel's last read is not the list that decides: a position opened
+// elsewhere since that refresh would be the one the server closes. The write
+// reads the server's own list before it names a ticket.
+func TestMT5CloseJudgesFifoByAFreshRead(t *testing.T) {
+	body := closeMT5PositionBody(t)
+	for _, want := range []string{"if fifo {", "c.Positions(ctx, p.Symbol)", "mt5FifoHolds(pos, p)"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("closeMT5Position does not judge FIFO by the server's list: %q is missing", want)
+		}
+	}
+}
+
+// A reverse closes before it opens, so the same staleness would shut another
+// trade — and an open that fails after a close that worked leaves the account
+// flat, which the message has to say.
+func TestMT5ReverseReadsFreshAndSaysWhenItIsFlat(t *testing.T) {
+	body := mt5FuncBody(t, "mt5_reduce.go", "func (a *application) mt5ReversePosition(")
+	for _, want := range []string{"c.Positions(ctx, p.Symbol)", "mt5FifoHolds(held, p)", "mt5ReverseFlat(ctx, c, target)"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("mt5ReversePosition lacks %q", want)
+		}
 	}
 }
 

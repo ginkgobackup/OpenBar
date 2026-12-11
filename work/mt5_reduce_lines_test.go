@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -52,6 +53,18 @@ func mt5TestShow(t *testing.T, a *application, tt *ui.Tester, size string) {
 	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(300, iv.ms), true, live
 	tt.Frame()
 	tt.Frame()
+}
+
+// mt5TestReduceOpen opens the padlock on one reduce line the way its tag's
+// button does, without hunting for the button: the tests below are about the
+// line, and the lock has tests of its own further down.
+func mt5TestReduceOpen(t *testing.T, a *application, key string) {
+	t.Helper()
+	r := &a.mt5View().Reduce
+	r.Lock = mt5ReduceLock{Key: key, At: time.Now()}
+	if !r.Lock.holds(key) {
+		t.Fatalf("the lock did not open for %q", key)
+	}
 }
 
 // A line is drawn from the panel, follows the pointer, and is stood on the
@@ -126,7 +139,9 @@ func TestMT5AReduceLineIsMovedByADragAndNothingElse(t *testing.T) {
 		t.Fatalf("a press that did not travel moved the line to %v", s.Reduce.Lines[0].Price)
 	}
 	// The drag is the gesture: the line follows while the button is down, and
-	// the release puts it down.
+	// the release puts it down. A line at rest is not the pointer's until its
+	// padlock is pressed, so the drag is the one that follows an unlock.
+	mt5TestReduceOpen(t, a, l.Key)
 	tt.Press(100, y)
 	tt.Move(100, y-60)
 	if s.Reduce.Carry == nil {
@@ -327,6 +342,33 @@ func TestMT5ReduceLinePnLSplitsThePosition(t *testing.T) {
 	// A market that has not said what a tick is worth says no money at all.
 	if got := mt5ReduceLinePnLOf(mt5trade.Spec{}, p, half, 2010); got.OK {
 		t.Fatalf("a market with no tick worth claims %+v", got)
+	}
+}
+
+// A line's price is the bid the chart draws, and a short is closed at the ask
+// a spread above it: the money its tag names is the money at the price the
+// server will act on, the same figure a stop's tag shows.
+func TestMT5ReduceLinePnLReadsAShortAtTheAsk(t *testing.T) {
+	sp := mt5trade.Spec{
+		Point: 0.01, Digits: 2, TickSize: 0.01, TickValue: 1,
+		VolumeStep: 0.01, MinVolume: 0.01, Bid: 2000.00, Ask: 2000.30,
+	}
+	short := mt5trade.Position{Side: mt5trade.Sell, Volume: 1, PriceOpen: 2000, PriceNow: 2000}
+	// A full close ten below the entry, which the ask reaches a spread
+	// early: a hundred of move less the thirty of spread, per lot.
+	got := mt5ReduceLinePnLOf(sp, short, mt5ReduceLine{IsStop: true}, 1990)
+	if !got.OK || !got.Full {
+		t.Fatalf("a full close at 1990 is %+v", got)
+	}
+	if math.Abs(got.Whole-970) > 1e-9 {
+		t.Fatalf("the line at 1990 is worth %v, want 970: the ask took the spread", got.Whole)
+	}
+	// A long's line is the price it is closed at, and it keeps its own
+	// figure.
+	long := short
+	long.Side = mt5trade.Buy
+	if got := mt5ReduceLinePnLOf(sp, long, mt5ReduceLine{IsStop: true}, 1990); math.Abs(got.Whole-(-1000)) > 1e-9 {
+		t.Fatalf("a long's line at 1990 is worth %v, want -1000", got.Whole)
 	}
 }
 
@@ -674,6 +716,7 @@ func TestMT5AReduceLineBelongsToTheChartItWasDrawnOn(t *testing.T) {
 	if !tt.HasText(tag) {
 		t.Fatalf("the line has no tag on the chart it was drawn on: %v", tt.Texts())
 	}
+	mt5TestReduceOpen(t, a, l.Key)
 	if !grabbable("1h") {
 		t.Fatal("a press on the line did not take it on the chart it was drawn on")
 	}
@@ -690,7 +733,396 @@ func TestMT5AReduceLineBelongsToTheChartItWasDrawnOn(t *testing.T) {
 	if !tt.HasText(tag) {
 		t.Fatalf("the line did not come back on the chart it was drawn on: %v", tt.Texts())
 	}
+	// Escape shut the lock when it gave the line back, so it is opened again
+	// for the press that follows: 锁就是按下锁才开，落线/放弃都会关上。
+	mt5TestReduceOpen(t, a, l.Key)
 	if !grabbable("1h again") {
 		t.Fatal("the line was not taken again on its own chart")
+	}
+}
+
+// mt5TestReduceLine draws one line and stands it on the chart, the way the
+// panel does: a line still following the pointer is nobody's, so it is pressed
+// onto the chart before a test can take hold of it.
+func mt5TestReduceLine(t *testing.T, a *application, tt *ui.Tester, ticket int64, isStop bool) mt5ReduceLine {
+	t.Helper()
+	a.mt5ReduceLineStart(ticket, isStop)
+	tt.Move(100, 220)
+	tt.Press(100, 220)
+	tt.Release(100, 220)
+	tt.Frame()
+	tt.Frame()
+	r := &a.mt5View().Reduce
+	if len(r.Lines) != 1 {
+		t.Fatalf("%d lines are watched, want the one that was put down", len(r.Lines))
+	}
+	return r.Lines[0]
+}
+
+// A line at rest is not the pointer's, reduce and close-all alike: a press
+// within reach of a line is how the chart is panned, and a line moved by a
+// hand that meant to pan closes part of a position at a price nobody chose.
+func TestMT5ShutReduceLineTakesNoPress(t *testing.T) {
+	for _, isStop := range []bool{false, true} {
+		a, tt, p := mt5TestLines(t)
+		s := a.mt5View()
+		l := mt5TestReduceLine(t, a, tt, p.Ticket, isStop)
+		m := a.mapper()
+		// Away from the point the line was put down at: a second press on the
+		// same spot inside the double-click window is a double click, and the
+		// chart answers that by putting its view back instead of taking a drag.
+		x, y := m.w*0.3+a.bounds.X, m.y(l.Price)+a.bounds.Y
+		tt.Press(x, y)
+		if s.Reduce.Carry != nil {
+			t.Fatalf("%s: a shut line was taken: %+v", mt5ReduceLineName(l), s.Reduce.Carry)
+		}
+		// The press is the chart's, which is what a press on the market is.
+		if a.drag != dragChart {
+			t.Fatalf("%s: the press on a shut line did %v, want the chart panned",
+				mt5ReduceLineName(l), a.drag)
+		}
+		if !isStop {
+			shot(t, tt, "mt5-reduce-line-locked")
+		}
+		tt.Move(x, y+40)
+		tt.Release(x, y+40)
+		tt.Frame()
+		if got := s.Reduce.Lines[0].Price; math.Abs(got-l.Price) > 1e-9 {
+			t.Fatalf("%s: a shut line moved to %v, want %v", mt5ReduceLineName(l), got, l.Price)
+		}
+	}
+}
+
+// The lock is on the tag and only on the tag: it is there for the pointer that
+// reads the line, and gone with it.
+func TestMT5ReduceLockIsShownByReadingTheTag(t *testing.T) {
+	// Both kinds of line carry it: a close-all line closes the whole position,
+	// so it is the last line that should move under a hand that meant to pan.
+	for _, isStop := range []bool{false, true} {
+		a, tt, p := mt5TestLines(t)
+		s := a.mt5View()
+		l := mt5TestReduceLine(t, a, tt, p.Ticket, isStop)
+		m := a.mapper()
+		shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
+		tt.Move(m.w-300, a.plotH/2)
+		tt.Frame()
+		tt.Frame()
+		if _, ok := tt.Find(shut); ok {
+			t.Fatalf("%s: the lock is shown with the pointer away from the tag: %v",
+				mt5ReduceLineName(l), tt.Texts())
+		}
+		tagText := lang.F("%s #%d %s", mt5ReduceLineName(l), l.Ticket, mt5PriceText(l.Price, s.Spec.Digits))
+		r, ok := tt.Find(tagText)
+		if !ok {
+			t.Fatalf("%s: the line's tag, %q, is not drawn", mt5ReduceLineName(l), tagText)
+		}
+		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.Frame()
+		tt.Frame()
+		if _, ok := tt.Find(shut); !ok {
+			t.Fatalf("%s: the pointer on the tag did not show its lock: %v",
+				mt5ReduceLineName(l), tt.Texts())
+		}
+		if !isStop {
+			shot(t, tt, "mt5-reduce-lock-shown")
+		} else {
+			shot(t, tt, "mt5-closeall-lock-shown")
+		}
+		tt.Move(m.w-300, a.plotH/2)
+		tt.Frame()
+		tt.Frame()
+		if _, ok := tt.Find(shut); ok {
+			t.Fatalf("%s: the lock stayed after the pointer left the tag", mt5ReduceLineName(l))
+		}
+	}
+}
+
+// A real press is not a click the tester can hand over whole: the button goes
+// down, a frame is built without the pointer on the tag — the padlock is drawn
+// only while the pointer is — and the button comes up on a tag that no longer
+// holds it. Read as a button that is the lock answering nothing, which is what
+// a hand that presses it sees. The press is the padlock's by where it was
+// drawn, so the frame in between cannot take it away.
+func TestMT5ReduceLockTakesThePressItIsDrawnUnder(t *testing.T) {
+	a, tt, p := mt5TestLines(t)
+	s := a.mt5View()
+	l := mt5TestReduceLine(t, a, tt, p.Ticket, false)
+	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
+	open := lang.T("已解锁：可以拖动这条线；落线自动上锁，移开信息条也会上锁")
+	tagText := lang.F("%s #%d %s", mt5ReduceLineName(l), l.Ticket, mt5PriceText(l.Price, s.Spec.Digits))
+	tag, ok := tt.Find(tagText)
+	if !ok {
+		t.Fatalf("the line's tag, %q, is not drawn", tagText)
+	}
+	// The padlock is drawn while the pointer is on the tag, so the pointer
+	// goes there first — which is what reading the line is.
+	tt.Move(tag.X+tag.W/2, tag.Y+tag.H/2)
+	tt.Frame()
+	tt.Frame()
+	r, ok := tt.Find(shut)
+	if !ok {
+		t.Fatalf("the shut padlock is not drawn: %v", tt.Texts())
+	}
+	x, y := r.X+r.W/2, r.Y+r.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Frame()
+	tt.Release(x, y)
+	tt.Frame()
+	tt.Frame()
+	if !s.Reduce.Lock.holds(l.Key) {
+		t.Fatalf("the press on the padlock did not open the line: %+v", s.Reduce.Lock)
+	}
+	if _, ok := tt.Find(open); !ok {
+		t.Fatalf("the open lock does not say it is open: %v", tt.Texts())
+	}
+	// And the other way: the same press on an open padlock shuts it again.
+	r, ok = tt.Find(open)
+	if !ok {
+		t.Fatalf("the open padlock is not drawn: %v", tt.Texts())
+	}
+	x, y = r.X+r.W/2, r.Y+r.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Frame()
+	tt.Release(x, y)
+	tt.Frame()
+	tt.Frame()
+	if s.Reduce.Lock.Key != "" {
+		t.Fatalf("the press on the open padlock did not shut it: %+v", s.Reduce.Lock)
+	}
+}
+
+// Pressing the padlock opens the line, and only then is a press within reach of
+// it taken: the gesture is read the line, unlock it, drag it, and putting it
+// down locks it again without being asked.
+func TestMT5ReduceLockOpensOnItsTagAndTakesThePress(t *testing.T) {
+	a, tt, p := mt5TestLines(t)
+	s := a.mt5View()
+	l := mt5TestReduceLine(t, a, tt, p.Ticket, false)
+	m := a.mapper()
+	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
+	open := lang.T("已解锁：可以拖动这条线；落线自动上锁，移开信息条也会上锁")
+	tagText := lang.F("%s #%d %s", mt5ReduceLineName(l), l.Ticket, mt5PriceText(l.Price, s.Spec.Digits))
+	r, ok := tt.Find(tagText)
+	if !ok {
+		t.Fatalf("the line's tag, %q, is not drawn", tagText)
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Frame()
+	if s.Reduce.Lock.Key != "" {
+		t.Fatalf("reading the tag opened the lock: %+v", s.Reduce.Lock)
+	}
+	// The padlock is a mark, not a button the pointer lands in: it is
+	// pressed by where it is drawn, so the click is sent by coordinate.
+	lock, ok := tt.Find(shut)
+	if !ok {
+		t.Fatalf("the shut padlock is not drawn: %v", tt.Texts())
+	}
+	tt.ClickAt(lock.X+lock.W/2, lock.Y+lock.H/2)
+	tt.Frame()
+	tt.Frame()
+	if !s.Reduce.Lock.holds(l.Key) {
+		t.Fatalf("the padlock did not open the line: %+v", s.Reduce.Lock)
+	}
+	if _, ok := tt.Find(open); !ok {
+		t.Fatalf("the open lock does not say it is open: %v", tt.Texts())
+	}
+	shot(t, tt, "mt5-reduce-lock-open")
+	// The line is the pointer's now, and the drag that takes it is the drag
+	// that puts it down at a new price.
+	y := m.y(l.Price) + a.bounds.Y
+	tt.Press(100, y)
+	if s.Reduce.Carry == nil {
+		t.Fatal("an open line took no press")
+	}
+	tt.Move(100, y-60)
+	tt.Release(100, y-60)
+	tt.Frame()
+	if s.Reduce.Carry != nil {
+		t.Fatal("letting go left the line in hand")
+	}
+	if s.Reduce.Lines[0].Price == l.Price {
+		t.Fatal("the drag did not move the line")
+	}
+	// 落线自动上锁: the line put down is the line locked again.
+	if s.Reduce.Lock.Key != "" {
+		t.Fatalf("the lock stayed open after the line was put down: %+v", s.Reduce.Lock)
+	}
+}
+
+// The lock is per line: one position may carry several reduce lines and a
+// close-all line besides, and opening one says nothing about the others.
+func TestMT5ReduceLockHoldsOnlyItsOwnLine(t *testing.T) {
+	a, tt, p := mt5TestLines(t)
+	s := a.mt5View()
+	l := mt5TestReduceLine(t, a, tt, p.Ticket, false)
+	mt5TestReduceOpen(t, a, l.Key)
+	// The press goes to another line of the same position: refused, and the
+	// lock goes with the pointer that went there.
+	x := l.Key + "-other"
+	s.Reduce.Lines = append(s.Reduce.Lines, mt5ReduceLine{
+		Key: x, Ticket: p.Ticket, Symbol: l.Symbol, Price: l.Price - 3, Volume: 20, IsPercent: true,
+		Interval: l.Interval,
+	})
+	tt.Frame()
+	tt.Frame()
+	m := a.mapper()
+	y := m.y(l.Price-3) + a.bounds.Y
+	tt.Press(100, y)
+	if s.Reduce.Carry != nil {
+		t.Fatalf("another line was taken by this one's lock: %+v", s.Reduce.Carry)
+	}
+	if s.Reduce.Lock.Key != "" {
+		t.Fatalf("the lock survived a pointer on another line: %+v", s.Reduce.Lock)
+	}
+	tt.Release(100, y)
+	// Its own line is the one its own lock takes.
+	mt5TestReduceOpen(t, a, l.Key)
+	y = m.y(l.Price) + a.bounds.Y
+	tt.Advance(time.Second)
+	tt.Press(100, y)
+	if s.Reduce.Carry == nil || s.Reduce.Carry.Key != l.Key {
+		t.Fatalf("the line's own lock did not let the press through: %+v", s.Reduce.Carry)
+	}
+	tt.Release(100, y)
+}
+
+// A pointer that walks off the line shuts the lock, and so does being left
+// alone with nothing on it: a line left open is a line the next press near it
+// moves.
+func TestMT5ReduceLockShutsOnItsClock(t *testing.T) {
+	a, tt, p := mt5TestLines(t)
+	s := a.mt5View()
+	l := mt5TestReduceLine(t, a, tt, p.Ticket, false)
+	mt5TestReduceOpen(t, a, l.Key)
+	// The first move away still reads the last frame's hover; the second is
+	// the one that has read the pointer gone.
+	tt.Move(100, 100)
+	tt.Frame()
+	tt.Move(100, 120)
+	if s.Reduce.Lock.Key != "" {
+		t.Fatalf("the lock stayed open after the pointer left the line: %+v", s.Reduce.Lock)
+	}
+	// And a line left under a still pointer is shut by the clock.
+	mt5TestReduceOpen(t, a, l.Key)
+	s.Reduce.Lock.At = time.Now().Add(-mt5LineUnlockFor - time.Second)
+	tt.Frame()
+	tt.Frame()
+	if s.Reduce.Lock.Key != "" {
+		t.Fatalf("a lock left alone for %v is still open: %+v", mt5LineUnlockFor, s.Reduce.Lock)
+	}
+}
+
+// A tag the layout stepped aside from a pill — or from another line's tag —
+// does not sit on the price it names. It is a handle all the same: the press
+// on the number opens the line and takes it, and the lock is held by a pointer
+// on the tag rather than by one within six pixels of the price. The stops have
+// had that second handle from the start; without it here, the lock opened and
+// shut again inside one frame, and the tag answered nothing at all.
+func TestMT5ReduceLockOnATagSteppedAsideFromItsLine(t *testing.T) {
+	a, tt, p := mt5TestLines(t)
+	s := a.mt5View()
+	l := mt5TestReduceLine(t, a, tt, p.Ticket, false)
+	m := a.mapper()
+	// A second line eight pixels under the first: the two tags cannot both
+	// sit on their own lines, and the later one is stepped aside.
+	near := mt5LinePrice(s.Spec, m.sc.at(m.y(l.Price)+8, m.ax))
+	second := mt5ReduceLine{
+		Key: l.Key + "-2", Ticket: p.Ticket, Symbol: l.Symbol, Price: near,
+		Volume: 20, IsPercent: true, Interval: l.Interval,
+	}
+	s.Reduce.Lines = append(s.Reduce.Lines, second)
+	tt.Frame()
+	tt.Frame()
+	tagText := lang.F("%s #%d %s", mt5ReduceLineName(second), second.Ticket,
+		mt5PriceText(second.Price, s.Spec.Digits))
+	tag, ok := tt.Find(tagText)
+	if !ok {
+		t.Fatalf("the second line's tag, %q, is not drawn: %v", tagText, tt.Texts())
+	}
+	// The tag is the fixture only if it really was stepped aside: a press on
+	// it must be further from the price than the line's own reach.
+	if d := tag.Y + tag.H/2 - (m.y(second.Price) + a.bounds.Y); math.Abs(float64(d)) <= hitTolerance {
+		t.Fatalf("the two tags both stand on their own lines (%v pixels apart): nothing was stepped aside", d)
+	}
+	tt.Move(tag.X+tag.W/2, tag.Y+tag.H/2)
+	tt.Frame()
+	tt.Frame()
+	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
+	lock, ok := tt.Find(shut)
+	if !ok {
+		t.Fatalf("the shut padlock is not drawn: %v", tt.Texts())
+	}
+	x, y := lock.X+lock.W/2, lock.Y+lock.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Frame()
+	if !s.Reduce.Lock.holds(second.Key) {
+		t.Fatalf("the press on the padlock of a tag stepped aside did not open it: %+v", s.Reduce.Lock)
+	}
+	// A hand that shifts on the tag with the button down is still a hand on
+	// the line: the lock must not shut under it, a tag's height from the
+	// price it names.
+	tt.Move(x+2, y+2)
+	tt.Frame()
+	if s.Reduce.Lock.Key == "" {
+		t.Fatalf("the lock shut with the pointer still on the tag: %+v", s.Reduce.Lock)
+	}
+	tt.Release(x+2, y+2)
+	tt.Frame()
+	// And the tag is the handle: a press on it takes the line it names.
+	tt.Move(tag.X+tag.W/2, tag.Y+tag.H/2)
+	tt.Frame()
+	tt.Press(tag.X+tag.W/2, tag.Y+tag.H/2)
+	if s.Reduce.Carry == nil || s.Reduce.Carry.Key != second.Key {
+		t.Fatalf("a press on the tag took %+v, want the line it names", s.Reduce.Carry)
+	}
+	tt.Release(tag.X+tag.W/2, tag.Y+tag.H/2)
+}
+
+// A position carries several lines, and a line whose lock is already open
+// draws its padlock on every frame whether the pointer is near it or not. One
+// record for all of them let that lock answer every press: the trader pressed
+// one line's lock and another line's opened, which from the chart is a lock
+// that does nothing.
+func TestMT5ReducePadlockAnswersForItsOwnLine(t *testing.T) {
+	a, tt, p := mt5TestLines(t)
+	s := a.mt5View()
+	l := mt5TestReduceLine(t, a, tt, p.Ticket, false)
+	m := a.mapper()
+	near := mt5LinePrice(s.Spec, m.sc.at(m.y(l.Price)+8, m.ax))
+	other := mt5ReduceLine{
+		Key: l.Key + "-2", Ticket: p.Ticket, Symbol: l.Symbol, Price: near,
+		Volume: 20, IsPercent: true, Interval: l.Interval,
+	}
+	s.Reduce.Lines = append(s.Reduce.Lines, other)
+	// The later line's lock stands open, so its padlock is drawn whatever the
+	// pointer is doing — it is drawn last, and it is the one that must not
+	// answer for the line before it.
+	mt5TestReduceOpen(t, a, other.Key)
+	tt.Frame()
+	tt.Frame()
+	tagText := lang.F("%s #%d %s", mt5ReduceLineName(l), l.Ticket, mt5PriceText(l.Price, s.Spec.Digits))
+	tag, ok := tt.Find(tagText)
+	if !ok {
+		t.Fatalf("the first line's tag, %q, is not drawn: %v", tagText, tt.Texts())
+	}
+	tt.Move(tag.X+tag.W/2, tag.Y+tag.H/2)
+	tt.Frame()
+	tt.Frame()
+	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
+	lock, ok := tt.Find(shut)
+	if !ok {
+		t.Fatalf("the shut padlock is not drawn: %v", tt.Texts())
+	}
+	x, y := lock.X+lock.W/2, lock.Y+lock.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Release(x, y)
+	tt.Frame()
+	if !s.Reduce.Lock.holds(l.Key) {
+		t.Fatalf("the press on the first line's padlock opened %+v, want its own line", s.Reduce.Lock)
 	}
 }

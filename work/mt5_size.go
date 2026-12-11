@@ -63,7 +63,15 @@ func mt5LotsFloor(v float64, sp mt5trade.Spec) (float64, bool) {
 		return 0, false
 	}
 	if sp.MaxVolume > 0 && lots > sp.MaxVolume {
-		lots = sp.MaxVolume
+		// The cap is a size the server takes; the step is how it counts them.
+		// A cap used as it stands can be a size the market refuses, and one
+		// that rounds down is still never over what was asked.
+		if cap := mt5trade.FloorVolume(sp.MaxVolume, sp.VolumeStep); cap < lots {
+			if cap+1e-9 < sp.MinVolume {
+				return 0, false
+			}
+			lots = cap
+		}
 	}
 	return lots, true
 }

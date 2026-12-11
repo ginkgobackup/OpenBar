@@ -66,8 +66,16 @@ type application struct {
 	// TradingView keeps them, for a layout with more), and the one the
 	// toolbar acts on. cell is the one being built, drawn or handled.
 	*cell
-	cells       []*cell
-	active      int
+	cells  []*cell
+	active int
+	// mt5Pin is the chart the MT5 bar is pinned to, nil for the active one.
+	// Let go, the bar follows whichever chart was clicked last, which on a
+	// layout of four moves a half-typed order to another market: a trader
+	// reading three charts at once means the fourth to hold it. It is not a
+	// setting, as the bar's own hiding is not — it is what the trader put
+	// down this afternoon, and a chart it was pinned to that the layout no
+	// longer shows is a pin the bar has let go of.
+	mt5Pin      *cell
 	maxed       int                      // the chart maximized, -1 for none
 	feeds       map[string]*sharedFeed   // by feedKey
 	compareFeed func(string) market.Feed // optional feed override for compare tests
@@ -1217,10 +1225,16 @@ func (a *application) feedOf(sym string) market.Feed {
 	return ex.Feed(a.bin.HTTP, sym)
 }
 
-// barFeed is where sym's bars come from, as the chart shows them: a
+// barFeed is where sym's bars come from, asking for minutes in place of
+// 分时: its own bar size, and the feed as it is, for every other.
+func (a *application) barFeed(sym string) market.Feed {
+	return intradayFeedOf(a.barFeedOf(sym), a.interval)
+}
+
+// barFeedOf is where sym's bars come from, as the chart shows them: a
 // future's in the regular trading hours only when the settings say. It reads
 // the settings, so it is called on the main thread and the feed handed on.
-func (a *application) barFeed(sym string) market.Feed {
+func (a *application) barFeedOf(sym string) market.Feed {
 	if market.IsYahoo(sym) {
 		y := a.yahoo
 		y.RTH, y.ETH = a.set.FuturesRTH, a.set.StocksETH
@@ -1635,8 +1649,16 @@ func (a *application) delay() time.Duration {
 
 // dayOf is when the day holding a time began, for the day lines: a stock's
 // or a future's session (9:30 or 18:00 the evening before, New York time),
-// a pair's midnight as the settings say.
+// a pair's midnight as the settings say. 分时's day is the one its bars are
+// made of, and the terminal's are UTC days whatever its markets' hours are:
+// a line anywhere else cuts every candle it is drawn in two.
 func (a *application) dayOf() func(int64) int64 {
+	if a.interval == intradayKey {
+		return a.intradayDayOf()
+	}
+	if market.IsMT5(a.symbol) {
+		return midnights(time.UTC)
+	}
 	if in, ok := market.InstrumentOf(a.symbol); ok {
 		return in.SessionStart
 	}

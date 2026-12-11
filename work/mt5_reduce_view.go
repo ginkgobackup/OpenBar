@@ -77,7 +77,7 @@ func mt5FillInk(k palette, col, ink ui.Color) ui.Color {
 func (a *application) mt5ReducePanel(c *ui.Context, t *ui.Theme, k palette) {
 	s := a.mt5View()
 	r := &s.Reduce
-	if !r.Open || a.cell != a.activeCell() {
+	if !r.Open || a.cell != a.mt5BarCell() {
 		return
 	}
 	if _, ok := mt5SymbolOf(a.symbol); !ok {
