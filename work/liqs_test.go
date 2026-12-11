@@ -93,11 +93,16 @@ func TestLiquidationPane(t *testing.T) {
 	if !tt.HasText("活跃") || !tt.HasText("15s ") {
 		t.Fatal("no pace in the legend")
 	}
-	// A cascade: the newest 15 seconds five times the median of those before.
+	// A cascade: the newest 15 seconds five times the median of those before,
+	// counted from the clock the legend reads as it draws, not from when the
+	// test began: those seconds may have passed into the bucket before.
+	at := time.Now().UnixMilli()
 	for i := int64(1); i <= 4; i++ {
-		f.list = append([]deriv.Liquidation{{ID: "x", T: now/15_000*15_000 - i*15_000, Long: true, Price: price, Qty: 1, Notional: 20_000}}, f.list...)
+		f.list = append([]deriv.Liquidation{{ID: "x", T: at/15_000*15_000 - i*15_000, Long: true, Price: price, Qty: 1, Notional: 20_000}}, f.list...)
 	}
+	f.list = append(f.list, deriv.Liquidation{ID: "y", T: at, Long: true, Price: price, Qty: 1, Notional: 300_000})
 	f.rev++
+	a.cell.repaintData()
 	tt.Frame()
 	if !tt.HasText("连环") {
 		t.Fatal("no cascade")
@@ -134,6 +139,7 @@ func TestLiquidationPane(t *testing.T) {
 		t.Fatal("followed with nothing reading it")
 	}
 	a.set.Alerts[0].Active = true
+	a.save()
 	tt.Frame()
 	if a.liqs["BTCUSDT.P"] == nil {
 		t.Fatal("an alert watching, not followed")

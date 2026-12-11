@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -216,6 +217,10 @@ func (a *application) mt5ReduceStartPrice(p mt5trade.Position) float64 {
 // account or waiting on the last order can still draw. The guards are where
 // the writes are — the stops' own place, and the pass that sends a close.
 func (a *application) mt5ReduceLineStart(ticket int64, isStop bool) {
+	// The line is painted from this state, and the tag on it is built from
+	// what the paint wrote: both have to be asked for, or the line arrives
+	// with nothing to read it by.
+	defer a.publishUI()
 	s := a.mt5View()
 	r := &s.Reduce
 	a.mt5ReduceLinesLoad()
@@ -356,9 +361,14 @@ func (a *application) mt5ReduceLineCommit() {
 // press until its tag's lock is pressed, and the lock shuts itself: by the
 // line being put down, by the pointer walking off it, and by being left alone.
 type mt5ReduceLock struct {
-	Key   string
-	At    time.Time
+	Key string
+	At  time.Time
+	// Hover says the pointer is on one of the tags, and On which: the tags
+	// are told of the pointer entering and leaving them by the rows they
+	// were drawn in, so a pointer walked from one to the next leaves the
+	// first after it has entered the second.
 	Hover bool
+	On    string
 }
 
 // holds reports whether the lock is open for this line: a position may carry
@@ -609,11 +619,6 @@ func mt5ReduceLinePnLOf(sp mt5trade.Spec, p mt5trade.Position, l mt5ReduceLine, 
 	}
 }
 
-// mt5ReducePnLSpans is the money a line's tag adds: the whole position at the
-// line's price, and what the lots this line closes are worth there. A full
-// close books the whole of it, so its figure stands alone — the line is
-// already named 全平, and repeating "全部" beside it said the same thing twice.
-//
 // The two sums answer different questions. The whole one says what the
 // position is worth if the line is where it is put down, which is the question
 // a line being dragged is asking; the cut's says what the order behind the
@@ -623,14 +628,54 @@ func mt5ReduceLinePnLOf(sp mt5trade.Spec, p mt5trade.Position, l mt5ReduceLine, 
 // and the cut's sum steps back to a note beside it. Put down, the lead is left
 // to weight: the question is settled then, and the tag has a chart to keep
 // clear of.
-func mt5ReducePnLSpans(pnl mt5ReduceLinePnL, currency string, k palette, carried bool) []ui.Span {
+
+// mt5ReduceFigure is one of the figures a line's tag adds to it, as it is set
+// and as it reads. It is numbers rather than an attribute: an attribute says
+// what is drawn and not what it is, and which of the two figures leads the
+// other is the whole of the question the two of them answer.
+type mt5ReduceFigure struct {
+	Text   string
+	Size   float32
+	Weight int
+	Color  mygostyle.Color
+	// Tint is the block behind the figure, none when its alpha is 0, and
+	// Radius and PadX and PadY the room around it: a tint hugs the glyphs
+	// without them.
+	Tint   mygostyle.Color
+	Radius float32
+	PadX   float32
+	PadY   float32
+}
+
+// attr is the figure as the attribute the tag draws it with.
+func (f mt5ReduceFigure) attr() mygostyle.Attr {
+	attrs := []mygostyle.Attr{
+		mygostyle.FontSize(f.Size), mygostyle.FontWeight(f.Weight),
+		mygostyle.TextColor(f.Color), mygostyle.FontFeatures("tnum"),
+	}
+	if f.Tint.A > 0 {
+		attrs = append(attrs, mygostyle.Background(f.Tint), mygostyle.Radius(f.Radius),
+			mygostyle.PaddingX(f.PadX), mygostyle.PaddingY(f.PadY))
+	}
+	return mygostyle.Of(attrs...)
+}
+
+// mt5ReduceFigures is the money a line's tag adds: the whole position at the
+// head, and, unless the line closes all of it, what the cut itself comes to.
+// A line still in the pointer's hand leads with the whole of it — the tag is
+// asking where it belongs, and that is a question about the position — by
+// size and weight, and stands it on a tint of its own so that the cut's sum
+// beside it cannot be taken for the same number told twice.
+func mt5ReduceFigures(pnl mt5ReduceLinePnL, currency string, k palette, carried bool) []mt5ReduceFigure {
 	if !pnl.OK {
 		return nil
 	}
 	col := k.move(pnl.Whole)
-	whole := ui.Span{
-		Text: mt5SignedMoney(pnl.Whole, currency),
-		Size: 11, Weight: 600, Color: col, Features: "tnum",
+	whole := mt5ReduceFigure{
+		Text:   mt5SignedMoney(pnl.Whole, currency),
+		Size:   11,
+		Weight: 600,
+		Color:  col,
 	}
 	if !pnl.Full {
 		// The tag's head says how much of the position the line closes, not
@@ -638,24 +683,39 @@ func mt5ReducePnLSpans(pnl mt5ReduceLinePnL, currency string, k palette, carried
 		whole.Text = lang.F("全部 %s", whole.Text)
 	}
 	if carried {
-		// The padding is what MeasureText counts, and fixedText sizes the row
-		// by exactly that: a tint drawn wider than the layout left room for
-		// would be a tint cut off at the row's edge.
+		// The padding is what ShapeRichText counts, and fixedText sizes the
+		// row by exactly that: a tint drawn wider than the layout left room
+		// for would be a tint cut off at the row's edge.
 		whole.Size, whole.Weight = 11.5, 700
-		whole.Background, whole.Radius = col.Alpha(0.18), 3
-		whole.PaddingX, whole.PaddingY = 4, 1.5
+		whole.Tint, whole.Radius, whole.PadX, whole.PadY = col.Alpha(0.18), 3, 4, 1.5
 	}
 	if pnl.Full {
-		return []ui.Span{whole}
+		return []mt5ReduceFigure{whole}
 	}
-	part := ui.Span{
-		Text: lang.F("平掉 %s 手 %s", mt5Num(pnl.Vol), mt5SignedMoney(pnl.Part, currency)),
-		Size: 10.5, Weight: 400, Color: k.move(pnl.Part), Features: "tnum",
+	partCol := k.move(pnl.Part)
+	part := mt5ReduceFigure{
+		Text:   lang.F("平掉 %s 手 %s", mt5Num(pnl.Vol), mt5SignedMoney(pnl.Part, currency)),
+		Size:   10.5,
+		Weight: 400,
+		Color:  partCol,
 	}
 	if carried {
-		part.Size, part.Color = 10, part.Color.Alpha(0.8)
+		part.Size, part.Color = 10, partCol.Alpha(0.8)
 	}
-	return []ui.Span{whole, part}
+	return []mt5ReduceFigure{whole, part}
+}
+
+// mt5ReducePnLSpans is those figures as the spans a tag draws.
+func mt5ReducePnLSpans(pnl mt5ReduceLinePnL, currency string, k palette, carried bool) []ui.Span {
+	figures := mt5ReduceFigures(pnl, currency, k, carried)
+	if len(figures) == 0 {
+		return nil
+	}
+	spans := make([]ui.Span, len(figures))
+	for i, f := range figures {
+		spans[i] = ui.Span{Text: f.Text, Style: f.attr()}
+	}
+	return spans
 }
 
 // mt5ReduceReached says whether a line fires on this bid, and arms a line
@@ -1034,7 +1094,7 @@ func (a *application) mt5ReduceShownOn(l mt5ReduceLine) bool {
 // line and pressing on it cannot cost a price. A line being drawn follows the
 // pointer without a button and is stood by a press. It reports whether it took
 // the event.
-func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
+func (a *application) mt5ReduceLineInput(ev ui.PointerEvent, inPlot bool) bool {
 	s := a.mt5View()
 	r := &s.Reduce
 	if !a.mt5ChartVisible() || !a.mapReady() {
@@ -1047,7 +1107,7 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 	// it is drawn as is not always the thing the pointer's press reaches —
 	// a lock that fills under the pointer and answers nothing. A press on it
 	// is the lock's, not the line's, whatever else is in hand.
-	if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+	if ev.Kind == ui.PointerPress && ev.Button == 0 {
 		for _, pad := range r.Pads {
 			if pad.hits(wx, wy) {
 				a.mt5ReduceLineToggleLock(pad.Key)
@@ -1059,10 +1119,10 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 	// A lock follows the pointer even with no line in hand: it is held by a
 	// pointer within reach of the line it names, and shut by one that has
 	// walked off it.
-	if c == nil && ev.Kind == ui.InputPointerMove {
+	if c == nil && ev.Kind == ui.PointerMove {
 		a.mt5ReduceLockLeave(wx, wy)
 	}
-	if c == nil && ev.Kind != ui.InputPointerDown {
+	if c == nil && ev.Kind != ui.PointerPress {
 		return false
 	}
 	// One line in one hand: a position's own stop or the pair drawn for the
@@ -1073,7 +1133,7 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 	}
 	m := a.mapper()
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button != 0 || !inPlot {
 			return false
 		}
@@ -1117,7 +1177,7 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 		}
 		a.mt5ReduceTouch()
 		return true
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if c == nil {
 			return false
 		}
@@ -1135,7 +1195,7 @@ func (a *application) mt5ReduceLineInput(ev ui.InputEvent, inPlot bool) bool {
 			c.Price = price
 		}
 		return true
-	case ui.InputPointerUp:
+	case ui.PointerRelease:
 		if c == nil || c.Key == "" {
 			// A line still being drawn waits for its press: the release of
 			// the button that started it is not a press on the chart.
@@ -1174,7 +1234,7 @@ func (a *application) drawMT5ReduceLines(p *ui.Painter, plot ui.Rect, y func(flo
 		return
 	}
 	code, _ := mt5SymbolOf(a.symbol)
-	paint := func(price float64, col ui.Color, carried bool, yy *float32, off *int) {
+	paint := func(price float64, col mygostyle.Color, carried bool, yy *float32, off *int) {
 		v := y(price)
 		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
 			return
@@ -1232,7 +1292,7 @@ func (a *application) drawMT5ReduceLines(p *ui.Painter, plot ui.Rect, y func(flo
 // close. The text lets the pointer through, so that a press on it is a press
 // on the line under it; the buttons sit under the text, clear of the line, so
 // that they never stand between the pointer and the line it wants.
-func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5ReduceLinesOverlay(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	if s.HideLines || !a.mt5ChartVisible() {
 		// The tags went with the lines, and the lock with the tag that
@@ -1247,8 +1307,6 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 	r.TagRects = make(map[string]ui.Rect, len(r.Lines))
 	r.Pads = r.Pads[:0]
 	code, _ := mt5SymbolOf(a.symbol)
-	// The hover is this frame's, as the tags are this frame's.
-	r.Lock.Hover = false
 	used := append([]float32{}, s.TagYs...)
 	place := func(y float32) float32 {
 		for _, previous := range used {
@@ -1259,17 +1317,28 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 		used = append(used, y)
 		return y
 	}
-	tag := func(key string, y float32, col ui.Color, tip string, carried bool, spans ...ui.Span) {
-		row := ui.Row(c.Key(key)).Absolute().Right(axisW+8).Top(place(y)).Gap(6).AlignItems(ui.Center).
-			Padding(3, 6).Radius(4).Background(k.field).Border(1, col.Alpha(0.7)).
-			PassThrough().Label(tip)
-		_, _, hover := row.PointerPosition()
-		if hover && r.Lock.holds(key) {
-			// A lock being read is not a lock left alone: the clock runs
-			// from the last frame that found the pointer on the tag.
-			r.Lock.Hover = true
-			r.Lock.At = time.Now()
-		}
+	tag := func(key string, y float32, col mygostyle.Color, tip string, carried bool, spans ...ui.Span) {
+		// Where the tag is drawn is what the pointer is read against, and
+		// what a press on it is read by: it is laid over the market and lets
+		// the pointer through to it, so the boxes are taken as it paints —
+		// at the build it has none, and a box read there is none
+		// (mt5UpdateHover, mt5ReduceTagAt).
+		keep := a.mt5KeepPointerBox(mt5PointerBox{Kind: mt5BoxReduce, Key: key})
+		row := ui.Row().Key(key).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(place(y)), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Padding(3, 6), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.7))).
+			PassThrough(true).Label(tip).
+			DrawOver(func(_ *ui.Painter, box ui.Rect) {
+				keep(nil, box)
+				if box.W > 0 && box.H > 0 {
+					// One stepped aside from a pill stands where it is drawn,
+					// not where its line is: the press that reads it follows
+					// the tag.
+					r.TagRects[key] = box
+				}
+			})
+		// A lock being read is not a lock left alone: the clock runs from
+		// the last time the pointer was found on the tag (mt5UpdateHover),
+		// so a tag the pointer walked off is one nothing refreshes.
+		hover := r.Lock.On == key
 		row.Children(func() {
 			// The padlock is there while the pointer is on the tag or the
 			// line is already open, and it leads the row because the tag is
@@ -1280,13 +1349,16 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 				if open {
 					mark, said = mt5LineOpenIcon, lang.T("已解锁：可以拖动这条线；落线自动上锁，移开信息条也会上锁")
 				}
-				b := mt5PillButton(c, k, key+"-lock", said, mark, col, open, false).PassThrough()
-				// Where it was drawn is what the press opens it by: the
-				// press itself is read by the module's own input, before
-				// anything laid over the chart can take it.
-				if box := b.Bounds(); box.W > 0 && box.H > 0 {
-					r.Pads = append(r.Pads, mt5Pad{Key: key, R: box})
-				}
+				mt5PillButton(k, key+"-lock", said, mark, col, open, false).PassThrough(true).
+					// Where it was drawn is what the press opens it by: the
+					// press itself is read by the module's own input, before
+					// anything laid over the chart can take it, and the box
+					// is taken as it paints — at the build there is none.
+					DrawOver(func(_ *ui.Painter, box ui.Rect) {
+						if box.W > 0 && box.H > 0 {
+							r.Pads = append(r.Pads, mt5Pad{Key: key, R: box})
+						}
+					})
 			}
 			// The text lets the pointer through, so that a press on it is a
 			// press on the line under it.
@@ -1294,31 +1366,23 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 				if sp.Text == "" {
 					continue
 				}
-				fixedText(c, sp).PassThrough()
+				fixedText(sp).PassThrough(true)
 			}
 		})
-		// Where the tag was laid out is what a press on it is read by: the
-		// tag is a label and a handle both, and one stepped aside from a
-		// pill stands clear of the line it names.
-		if box := row.Bounds(); box.W > 0 && box.H > 0 {
-			r.TagRects[key] = box
-		}
 	}
-	row := func(key string, y float32, col ui.Color, l mt5ReduceLine, carried bool, hint string) {
-		ui.Row(c.Key(key + "-btns")).Absolute().Right(axisW + 8).Top(place(y)).Gap(4).AlignItems(ui.Center).
+	row := func(key string, y float32, col mygostyle.Color, l mt5ReduceLine, carried bool, hint string) {
+		ui.Row().Key(key+"-btns").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(place(y)), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center)).
 			Children(func() {
 				if carried {
-					fixedText(c, ui.Span{Text: hint, Size: 11, Weight: 600, Color: col})
-					no := ui.ButtonBase(c.Key(key+"-drop")).Height(20).PaddingX(6).Shrink(0).Center().Radius(4).
-						Cursor(ui.CursorPointer).Label(lang.T("取消画线")).Border(1, k.line)
-					if no.Hovered() {
-						no.Background(k.hover)
-					}
-					if no.Children(func() {
-						fixedText(c, ui.Span{Text: lang.T("取消画线"), Size: 10.5, Weight: 600, Color: t.Text})
-					}).Clicked() {
-						a.afterBuild(a.mt5ReduceLineDropCarry)
-					}
+					fixedText(ui.Span{Text: hint, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(col))})
+					no := ui.ButtonBase().Key(key+"-drop").Style(mygostyle.Height(20), mygostyle.PaddingX(6), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("取消画线")).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).
+						Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+					no.Children(func() {
+						fixedText(ui.Span{Text: lang.T("取消画线"), Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))})
+					}).OnClick(func() {
+						defer a.publishUI()
+						a.mt5ReduceLineDropCarry()
+					})
 					return
 				}
 				// Waiting for a bar to close is a switch rather than a second
@@ -1329,31 +1393,27 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 				if on {
 					waitCol, icon = col, checkIcon
 				}
-				w := ui.ButtonBase(c.Key(key+"-close")).Height(20).PaddingX(6).Shrink(0).Center().Radius(4).
-					Cursor(ui.CursorPointer).Label(lang.T("收盘后平")).Border(1, waitCol.Alpha(0.45)).
-					Tooltip(lang.T("收盘后平仓：K 线收盘越过这条线才确认，之后触及该 K 线的极值即平；关掉则触线即平"))
-				if w.Hovered() {
-					w.Background(k.hover)
-				}
-				if w.Children(func() {
-					fixedText(c, ui.Span{Text: lang.T("收盘后平"), Size: 10.5, Weight: 600, Color: waitCol})
-					ui.Icon(c, icon).Size(10.5, 10.5).TextColor(waitCol)
-				}).Clicked() {
+				w := ui.ButtonBase().Key(key+"-close").Style(mygostyle.Height(20), mygostyle.PaddingX(6), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("收盘后平")).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(waitCol.Alpha(0.45))).
+					Tooltip(lang.T("收盘后平仓：K 线收盘越过这条线才确认，之后触及该 K 线的极值即平；关掉则触线即平")).
+					Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+				w.Children(func() {
+					fixedText(ui.Span{Text: lang.T("收盘后平"), Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(waitCol))})
+					ui.Icon(icon).Style(mygostyle.Width(10.5), mygostyle.Height(10.5), mygostyle.TextColor(waitCol))
+				}).OnClick(func() {
+					defer a.publishUI()
 					picked := l.Key
-					a.afterBuild(func() { a.mt5ReduceLineToggleClose(picked) })
-				}
-				no := ui.ButtonBase(c.Key(key+"-cancel")).Height(20).PaddingX(6).Shrink(0).Center().Radius(4).
-					Cursor(ui.CursorPointer).Label(lang.T("取消这条线")).Border(1, k.line).
-					Tooltip(lang.T("取消这条线：不再监控"))
-				if no.Hovered() {
-					no.Background(k.hover)
-				}
-				if no.Children(func() {
-					fixedText(c, ui.Span{Text: lang.T("取消"), Size: 10.5, Weight: 600, Color: t.Text})
-				}).Clicked() {
+					a.mt5ReduceLineToggleClose(picked)
+				})
+				no := ui.ButtonBase().Key(key+"-cancel").Style(mygostyle.Height(20), mygostyle.PaddingX(6), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("取消这条线")).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).
+					Tooltip(lang.T("取消这条线：不再监控")).
+					Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+				no.Children(func() {
+					fixedText(ui.Span{Text: lang.T("取消"), Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))})
+				}).OnClick(func() {
+					defer a.publishUI()
 					picked := l.Key
-					a.afterBuild(func() { a.mt5ReduceLineCancel(picked) })
-				}
+					a.mt5ReduceLineCancel(picked)
+				})
 			})
 	}
 	for i := range r.Lines {
@@ -1391,8 +1451,8 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 			hint = lang.T("松手落定")
 		}
 		spans := []ui.Span{
-			{Text: text, Size: 11, Weight: 400, Color: t.Text, Features: "tnum"},
-			{Text: extra, Size: 11, Weight: 400, Color: col, Features: "tnum"},
+			span(text, 11, t.Text, 400),
+			span(extra, 11, col, 400),
 		}
 		// What the line is worth to the position if the price gets there: the
 		// figure changes with every tick of the pointer while the line is
@@ -1431,9 +1491,8 @@ func (a *application) mt5ReduceLinesOverlay(c *ui.Context, t *ui.Theme, k palett
 		}
 		tip := lang.T("点一下图表，把这条线放下")
 		spans := []ui.Span{
-			{Text: lang.F("%s #%d %s", name, c.Ticket, mt5PriceText(c.Price, s.Spec.Digits)),
-				Size: 11, Weight: 400, Color: t.Text, Features: "tnum"},
-			{Text: size, Size: 11, Weight: 400, Color: col, Features: "tnum"},
+			span(lang.F("%s #%d %s", name, c.Ticket, mt5PriceText(c.Price, s.Spec.Digits)), 11, t.Text, 400),
+			span(size, 11, col, 400),
 		}
 		if p, held := a.mt5ReducePosition(c.Ticket); held {
 			l := mt5ReduceLine{Volume: c.Volume, IsPercent: c.IsPercent, IsStop: c.IsStop}

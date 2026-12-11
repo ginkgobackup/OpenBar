@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -166,53 +167,52 @@ var mt5RecallIcon = svg("<path d='M4.4 6.3 8 9.9l3.6-3.6'/>")
 // is the whole of the preset: nothing is typed here, and the menu is what the
 // field has been set to, in the order it was last used. A brief bar gives the
 // caret up rather than the field: the numbers are on the field's own menu.
-func (a *application) mt5Recall(c *ui.Context, t *ui.Theme, k palette, p mt5Preset, width float32, l mt5BarLayout) {
+func (a *application) mt5Recall(t *ui.Theme, k palette, p mt5Preset, width float32, l mt5BarLayout) {
 	if l.Brief {
 		return
 	}
 	s := a.mt5View()
-	b := ui.ButtonBase(c.Key("mt5-recall")).Width(width).Height(28).Shrink(0).Center().Radius(6).
-		Cursor(ui.CursorPointer).Label(lang.F("最近用过的%s", lang.T(p.label))).
+	b := ui.ButtonBase().Key("mt5-recall").Style(mygostyle.Width(width), mygostyle.Height(28), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("最近用过的%s", lang.T(p.label))).
 		Tooltip(lang.F("最近用过的%s：点一下就用这个数下单", lang.T(p.label)))
-	switch {
-	case s.Recall:
-		b.Background(k.chosen)
-	case b.Hovered():
-		b.Background(k.hover)
+	if s.Recall {
+		b.Style(mygostyle.Background(k.chosen))
 	}
+	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	b.Children(func() {
 		ink := t.TextMuted
-		if s.Recall || b.Hovered() {
+		if s.Recall {
 			ink = t.Text
 		}
-		ui.Icon(c, mt5RecallIcon).Size(11, 11).TextColor(ink)
+		caret := ui.Icon(mt5RecallIcon).Style(mygostyle.Width(11), mygostyle.Height(11), mygostyle.TextColor(ink))
+		if !s.Recall {
+			caret.Style(mygostyle.Hover(mygostyle.TextColor(t.Text)))
+		}
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
+		defer a.publishUI()
 		s.Recall = !s.Recall
-	}
-	ui.Popover(c, b, &s.Recall, func() {
-		ui.Column(c).Width(94).Padding(4).Gap(2).Children(func() {
+	})
+	ui.Popover(b, a.popup(&s.Recall), func(panel ui.Element) {
+		ui.Column().Style(mygostyle.Width(94), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
 			now := mt5SizeNumber(*p.field(s))
 			for _, v := range a.mt5Remembered(p) {
 				text := mt5PresetText(v)
 				label := lang.F("%s %s", text, lang.T(p.unit))
-				row := ui.Row(c.Key("mt5-recall-"+text)).FillWidth().Height(26).Padding(0, 8).
-					AlignItems(ui.Center).Radius(4).Cursor(ui.CursorPointer).Label(label)
+				row := ui.Row().Key("mt5-recall-"+text).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(26), mygostyle.Padding(0, 8), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label)
 				ink := t.Text
-				switch {
-				case math.Abs(now-v) < 1e-9 && mt5PresetOf(s.Size).mode == p.mode:
-					row.Background(k.chosen)
+				if math.Abs(now-v) < 1e-9 && mt5PresetOf(s.Size).mode == p.mode {
+					row.Style(mygostyle.Background(k.chosen))
 					ink = k.accent
-				case row.Hovered():
-					row.Background(k.hover)
 				}
+				row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 				row.Children(func() {
-					fixedText(c, span(label, 12.5, ink, 600))
+					fixedText(span(label, 12.5, ink, 600))
 				})
-				if row.Clicked() {
+				row.OnClick(func() {
+					defer a.publishUI()
 					picked := v
-					a.afterBuild(func() { a.mt5UseRemembered(p, picked) })
-				}
+					a.mt5UseRemembered(p, picked)
+				})
 			}
 		})
 	})

@@ -20,6 +20,7 @@ func TestMT5TheConfirmDialogFitsItsBox(t *testing.T) {
 		Request: mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Sell, Kind: mt5trade.Market, Volume: 0.44},
 		Account: s.Account, Spec: s.Spec,
 	}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	dlg, ok := tt.Find(lang.T("确认 MT5 下单"))
@@ -58,11 +59,11 @@ func TestMT5TheConfirmDialogIsDragged(t *testing.T) {
 	}
 	x, y := before.X+before.W/2, before.Y+before.H/2
 	const dx, dy = 36.0, 44.0
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	tt.Frame()
-	tt.Move(x+dx, y+dy)
+	tt.MoveTo(testPoint(x+dx, y+dy))
 	tt.Frame()
 	tt.Frame()
 	held, ok := tt.Find(lang.T("确认 MT5 下单"))
@@ -72,7 +73,7 @@ func TestMT5TheConfirmDialogIsDragged(t *testing.T) {
 	if gx, gy := float64(held.X-before.X), float64(held.Y-before.Y); math.Abs(gx-dx) > 2 || math.Abs(gy-dy) > 2 {
 		t.Fatalf("the dialog moved (%.1f, %.1f) for a drag of (%.0f, %.0f)", gx, gy, dx, dy)
 	}
-	tt.Release(x+dx, y+dy)
+	tt.Release(testPoint(x+dx, y+dy))
 	tt.Frame()
 	if at := s.ConfirmAt; at.X == 0 && at.Y == 0 {
 		t.Fatal("the dialog did not keep where the pointer put it")
@@ -83,16 +84,16 @@ func TestMT5TheConfirmDialogIsDragged(t *testing.T) {
 	// is a move the window never hears of.
 	const step = 30.0
 	hold := func(px, py float32) {
-		tt.Press(px, py)
+		tt.Press(testPoint(px, py), 0)
 		tt.Frame()
 		for i := 0; i < 12; i++ {
 			px -= step
 			py -= step
-			tt.Move(px, py)
+			tt.MoveTo(testPoint(px, py))
 			tt.Frame()
 			tt.Frame()
 		}
-		tt.Release(px, py)
+		tt.Release(testPoint(px, py))
 		tt.Frame()
 		tt.Frame()
 	}

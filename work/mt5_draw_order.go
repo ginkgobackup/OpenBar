@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -147,13 +148,13 @@ type mt5LineOrder struct {
 	// pair left open with the mouse resting would stand open till morning.
 	UnlockAt time.Time
 
-	// TagHover says the pointer was on one of the pair's tags when they were
-	// last laid out. The lock is shown by hovering it and shuts when the
-	// pointer leaves, so what counts as leaving has to be the tags as they
-	// were drawn: the tags are placed a little apart when they would
-	// otherwise print over each other, and a distance measured from the
-	// lines alone would call that a departure.
+	// TagHover says the pointer is on one of the pair's tags, and TagOn
+	// which: the tags are told of the pointer entering and leaving them by
+	// the rows they were drawn in, so a pointer walked from one tag to the
+	// next leaves the first after it has entered the second — a plain bool
+	// written by both would end up saying nobody is on either.
 	TagHover bool
+	TagOn    string
 
 	SLY, TPY, EY       float32
 	SLOff, TPOff, EOff int
@@ -297,6 +298,10 @@ func mt5LineRatio(sp mt5trade.Spec, sl, tp float64) float64 {
 // them away again. Nothing is saved: they stand for the next order only.
 // Fresh lines follow the pointer until a click on the chart stands them.
 func (a *application) toggleMT5LineOrder() {
+	// The panel is built from this state, and an element is built once: what
+	// is written here shows on the next frame only if the panel is built
+	// again.
+	defer a.publishUI()
 	s := a.mt5View()
 	if s.Line != nil {
 		s.Line = nil
@@ -433,6 +438,9 @@ func (a *application) mt5LineOrderRequest() (mt5trade.Request, error) {
 // reviewMT5LineOrder opens the confirmation for the order the lines stand
 // for. With Confirm off it goes straight to send, through the same checks.
 func (a *application) reviewMT5LineOrder() {
+	// The confirmation is a window the panel builds: it shows when the panel
+	// is built again from this state.
+	defer a.publishUI()
 	s := a.mt5View()
 	if !a.mt5CanWrite() {
 		return
@@ -456,7 +464,7 @@ func (a *application) reviewMT5LineOrder() {
 // stop and the target either side of the price, another takes them away. It
 // stands where the typed stops used to, since a stop drawn on the chart says
 // what a stop typed in a box could not — which way the trade goes.
-func (a *application) mt5LineButton(c *ui.Context, t *ui.Theme, k palette, compact bool) {
+func (a *application) mt5LineButton(t *ui.Theme, k palette, compact bool) {
 	s := a.mt5View()
 	on := s.Line != nil
 	label := lang.T("画线下单")
@@ -468,29 +476,29 @@ func (a *application) mt5LineButton(c *ui.Context, t *ui.Theme, k palette, compa
 	if compact {
 		padX = 6
 	}
-	b := ui.ButtonBase(c.Key("mt5-line")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
-		Cursor(ui.CursorPointer).Label(label).
+	b := ui.ButtonBase().Key("mt5-line").Style(mygostyle.Height(28), mygostyle.PaddingX(padX), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).
 		Tooltip(lang.T("在现价上下各画一条线并跟随鼠标，点一下图表落定（Esc 取消）：止损线在现价下方是买多，在上方是卖空；落定后按住止损线或止盈线拖动即可移动，松手落下，点线或标签不会移动它，Esc 把线放回移动前的位置，然后按市价下单"))
 	switch {
 	case on:
-		b.Background(k.chosen).Border(1, k.accent.Alpha(0.5))
+		b.Style(mygostyle.Background(k.chosen), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.5)))
 		col = k.accent
-	case b.Hovered():
-		b.Background(k.hover)
+	default:
+		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
-	if b.Children(func() {
-		ui.Icon(c, mt5LineIcon).Size(14, 14).TextColor(col)
+	b.Children(func() {
+		ui.Icon(mt5LineIcon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(col))
 		if !compact {
-			fixedText(c, ui.Span{Text: label, Size: 12.5, Weight: 600, Color: col}).MarginLeft(5)
+			fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(col))}).Style(mygostyle.MarginLeft(5))
 		}
-	}).Clicked() {
-		a.afterBuild(a.toggleMT5LineOrder)
-	}
+	}).OnClick(func() {
+		defer a.publishUI()
+		a.toggleMT5LineOrder()
+	})
 }
 
 // mt5LineSendButton is the panel's send for the drawn order: one button,
 // since the side is the stop's and not a thing to press twice.
-func (a *application) mt5LineSendButton(c *ui.Context, t *ui.Theme, k palette, padX float32) {
+func (a *application) mt5LineSendButton(t *ui.Theme, k palette, padX float32) {
 	s := a.mt5View()
 	if s.Line == nil {
 		return
@@ -524,24 +532,21 @@ func (a *application) mt5LineSendButton(c *ui.Context, t *ui.Theme, k palette, p
 		// A line still carried is not the price the trader means yet.
 		ready, tip = false, lang.T("先松开鼠标，把这条线放下")
 	}
-	b := ui.ButtonBase(c.Key("mt5-line-send-bar")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
-		Cursor(ui.CursorPointer).Label(label).Border(1, tint.Alpha(0.45)).Disabled(!ready)
+	b := ui.ButtonBase().Key("mt5-line-send-bar").Style(mygostyle.Height(28), mygostyle.PaddingX(padX), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.45))).Disabled(!ready)
 	b.Tooltip(tip)
-	bg := tint.Alpha(0.16)
-	if b.Hovered() {
-		bg = tint.Alpha(0.28)
-	}
-	b.Background(bg)
-	if b.Children(func() {
-		fixedText(c, ui.Span{Text: label, Size: 12.5, Weight: 600, Color: ink, Features: "tnum"})
-	}).Clicked() {
-		a.afterBuild(a.reviewMT5LineOrder)
-	}
+	bg, hover := tint.Alpha(0.16), tint.Alpha(0.28)
+	b.Style(mygostyle.Background(bg), mygostyle.Hover(mygostyle.Background(hover)))
+	b.Children(func() {
+		fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))})
+	}).OnClick(func() {
+		defer a.publishUI()
+		a.reviewMT5LineOrder()
+	})
 	// What the order would run at, right after the button that sends it. The
 	// lines are read as they stand this frame, so the figure moves with them
 	// while they still follow the pointer: the multiple is something to read
 	// before the lines are put down, not after.
-	a.mt5LeverageChip(c, t, k, req, err)
+	a.mt5LeverageChip(t, k, req, err)
 }
 
 // mt5LeverageWidth is the room the multiple keeps: the widest figure it is
@@ -552,7 +557,7 @@ const mt5LeverageWidth float32 = 44
 // mt5LeverageChip is what an order would run at: the position's worth against
 // the equity behind it. It says so even where the order cannot be sent yet,
 // since a size that is still being drawn is still a size.
-func (a *application) mt5LeverageChip(c *ui.Context, t *ui.Theme, k palette, req mt5trade.Request, err error) {
+func (a *application) mt5LeverageChip(t *ui.Theme, k palette, req mt5trade.Request, err error) {
 	s := a.mt5View()
 	text, ink := "—", t.TextMuted
 	if err == nil {
@@ -562,9 +567,9 @@ func (a *application) mt5LeverageChip(c *ui.Context, t *ui.Theme, k palette, req
 		}
 	}
 	tip := lang.T("按现在的线和账户净值算：这一单的市值是净值的多少倍")
-	ui.Row(c.Key("mt5-line-leverage")).Shrink(0).Gap(3).AlignItems(ui.Center).Tooltip(tip).Children(func() {
-		fixedText(c, ui.Span{Text: lang.T("杠杆"), Size: 10.5, Color: t.TextMuted})
-		fixedText(c, ui.Span{Text: text, Size: 11.5, Color: ink, Weight: 600}).Width(mt5LeverageWidth)
+	ui.Row().Key("mt5-line-leverage").Style(mygostyle.Shrink(0), mygostyle.Gap(3), mygostyle.Align(mygostyle.Center)).Tooltip(tip).Children(func() {
+		fixedText(ui.Span{Text: lang.T("杠杆"), Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.TextColor(t.TextMuted))})
+		fixedText(ui.Span{Text: text, Style: mygostyle.Of(mygostyle.FontSize(11.5), mygostyle.TextColor(ink), mygostyle.FontWeight(600))}).Style(mygostyle.Width(mt5LeverageWidth))
 	})
 }
 
@@ -639,7 +644,7 @@ func (a *application) mt5LineLockShut(l *mt5LineOrder) {
 // then on it follows the pointer — dragged and let go, it is put down where it
 // was left, and the pair shuts again. Escape puts it back where it was taken
 // from. It reports whether it took the event.
-func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
+func (a *application) mt5LineInput(ev ui.PointerEvent, inPlot bool) bool {
 	// The switch put every line of the module away, and a chart with nothing
 	// on it has nothing to take: a press where a line used to be is a press
 	// on the candles. What was in the pointer's hand was let go with them.
@@ -673,7 +678,7 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 	}
 	m := a.mapper()
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button != 0 || !inPlot {
 			return false
 		}
@@ -729,7 +734,7 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 		s.Line.Moved = false
 		s.Line.Dropped = false
 		return true
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if s.Line.Placing {
 			if !inPlot {
 				return false
@@ -796,7 +801,7 @@ func (a *application) mt5LineInput(ev ui.InputEvent, inPlot bool) bool {
 		// target it leaves behind would stand on the losing side.
 		s.Line.SL, s.Line.TP = mt5LineFix(s.Spec, s.Line.SL, s.Line.TP)
 		return true
-	case ui.InputPointerUp:
+	case ui.PointerRelease:
 		if !s.Line.carried() {
 			return false
 		}
@@ -859,7 +864,7 @@ func (a *application) drawMT5LineOrder(p *ui.Painter, plot ui.Rect, y func(float
 	}
 	for _, l := range []struct {
 		price float64
-		col   ui.Color
+		col   mygostyle.Color
 		yy    *float32
 		off   *int
 	}{
@@ -899,7 +904,7 @@ func (a *application) drawMT5LineOrder(p *ui.Painter, plot ui.Rect, y func(float
 // the stop with what it would lose, the target with what it would make and
 // the ratio between them, and the order itself — on the side the stop asks
 // for, in the lots the panel's mode works out.
-func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5LineOrderOverlay(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	if s.HideLines || a.mt5LineStale() || !a.mt5ChartVisible() {
 		// The tag went with the pair, and the padlock with the tag: a lock
@@ -912,10 +917,9 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 	side, sided := mt5LineSideOf(s.Spec, s.Line.SL)
 	req, err := a.mt5LineOrderRequest()
 	blocked := a.mt5WriteBlocked()
-	// Read afresh: a frame that draws no tag at all leaves the pair with
-	// no hover, which is what a pointer that has left it is. What the frame
-	// finds is used below, once the tags have said where the pointer is.
-	s.Line.TagHover = false
+	// What the frame finds is used below, once the tags have said where the
+	// pointer is: the tags are drawn from TagHover, which the pointer itself
+	// keeps up to date as it enters and leaves them.
 
 	slText := lang.F("止损 %s", mt5PriceText(s.Line.SL, s.Spec.Digits))
 	tpText := lang.F("止盈 %s", mt5PriceText(s.Line.TP, s.Spec.Digits))
@@ -954,25 +958,28 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 	// about the line itself rather than the trade: a short's stop says the
 	// price the terminal will hold, a line in hand says what the next press
 	// does — both in the muted ink of a state and not the line's own color.
-	tag := func(key string, y float32, col ui.Color, tip string, notes []string, texts ...string) {
+	tag := func(key string, y float32, col mygostyle.Color, tip string, notes []string, texts ...string) {
 		// The tags sit on the lines they name, so they let the pointer
 		// through: a press on a tag is a press on the line under it, which
 		// is how the target is taken. The lock is the one thing on a tag
 		// that takes a press of its own, and it takes it because it is
 		// the press that says the line is meant to move.
-		row := ui.Row(c.Key(key)).Absolute().Right(axisW+8).Top(place(y)).Gap(6).AlignItems(ui.Center).
-			Padding(3, 6).Radius(4).Background(k.field).Border(1, col.Alpha(0.7)).
-			PassThrough().Label(tip)
-		_, _, hover := row.PointerPosition()
-		if hover {
-			// The pointer is on this tag, which is what shows the lock
-			// and what keeps it open: a pair walked from the tag to its
-			// line is not a pair the trader has left, and a pair being
-			// read is not one left alone either — the clock runs from
-			// the last frame that found the pointer here.
-			s.Line.TagHover = true
-			s.Line.UnlockAt = time.Now()
-		}
+		row := ui.Row().Key(key).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(place(y)), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Padding(3, 6), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.7))).
+			PassThrough(true).Label(tip).
+			// The tag lets the presses through to the chart below it, and
+			// an element the pointer passes through is one no hover
+			// reaches: what it is over is read from the box it paints in
+			// (mt5UpdateHover).
+			DrawOver(a.mt5KeepPointerBox(mt5PointerBox{Kind: mt5BoxLine, Key: key}))
+		// The pointer on this tag, which is what shows the lock and what
+		// keeps it open: a pair walked from the tag to its line is not a
+		// pair the trader has left, and a pair being read is not one left
+		// alone either — the clock runs from the last frame that found the
+		// pointer here.
+		// The clock that keeps it open runs from the pointer itself
+		// (mt5UpdateHover): a tag being read is not a tag left alone, and a
+		// tag the pointer walked off is one nothing refreshes.
+		hover := s.Line.TagOn == key
 		row.Children(func() {
 			// Hidden until the pointer is on the tag, and shown for as
 			// long as the pair is open: the lock is how a line is moved
@@ -995,10 +1002,15 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 				// press is read by the module's own input, before the
 				// pointer is a button held down and no longer a pointer on
 				// a tag (see mt5Pad).
-				b := mt5PillButton(c, k, key+"-lock", said, mark, col, open, false).PassThrough()
-				if box := b.Bounds(); box.W > 0 && box.H > 0 {
-					s.Line.Pad = mt5Pad{Key: key, R: box}
-				}
+				mt5PillButton(k, key+"-lock", said, mark, col, open, false).PassThrough(true).
+					// Where it is drawn is what the press opens it by, and
+					// a button built this frame has no box yet: the pad is
+					// the one it painted in.
+					DrawOver(func(_ *ui.Painter, r ui.Rect) {
+						if r.W > 0 && r.H > 0 {
+							s.Line.Pad = mt5Pad{Key: key, R: r}
+						}
+					})
 			}
 			for i, text := range texts {
 				if text == "" {
@@ -1008,13 +1020,13 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 				if i > 0 {
 					ink = col
 				}
-				fixedText(c, ui.Span{Text: text, Size: 11, Weight: 400, Color: ink, Features: "tnum"}).PassThrough()
+				fixedText(ui.Span{Text: text, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(400), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))}).PassThrough(true)
 			}
 			for _, note := range notes {
 				if note == "" {
 					continue
 				}
-				fixedText(c, ui.Span{Text: note, Size: 10.5, Weight: 400, Color: t.TextMuted}).PassThrough()
+				fixedText(ui.Span{Text: note, Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.FontWeight(400), mygostyle.TextColor(t.TextMuted))}).PassThrough(true)
 			}
 		})
 	}
@@ -1081,43 +1093,37 @@ func (a *application) mt5LineOrderOverlay(c *ui.Context, t *ui.Theme, k palette)
 	if s.Line.carried() {
 		ready, tip = false, lang.T("先松开鼠标，把这条线放下")
 	}
-	ui.Row(c.Key("mt5-line-order")).Absolute().Right(axisW+8).Top(place(s.Line.EY)).Gap(4).AlignItems(ui.Center).
-		Padding(3, 6).Radius(4).Background(k.field).Border(1, tint.Alpha(0.7)).
+	ui.Row().Key("mt5-line-order").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(place(s.Line.EY)), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center), mygostyle.Padding(3, 6), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.7))).
 		Label(lang.T("按画线下单")).Children(func() {
 		// While the pair is still following the pointer the row says what
 		// a press does, since nothing is the trader's yet.
 		if s.Line.Placing {
-			fixedText(c, ui.Span{Text: lang.T("移动鼠标定位，点击图表落定，Esc 取消"), Size: 11, Weight: 400, Color: t.TextMuted})
+			fixedText(ui.Span{Text: lang.T("移动鼠标定位，点击图表落定，Esc 取消"), Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(400), mygostyle.TextColor(t.TextMuted))})
 		}
 		if s.Line.carried() {
-			fixedText(c, ui.Span{Text: lang.T("松手就落定，Esc 放回原位"), Size: 11, Weight: 400, Color: t.TextMuted})
+			fixedText(ui.Span{Text: lang.T("松手就落定，Esc 放回原位"), Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(400), mygostyle.TextColor(t.TextMuted))})
 		}
-		b := ui.ButtonBase(c.Key("mt5-line-send")).Height(22).PaddingX(8).Shrink(0).Center().Radius(4).
-			Cursor(ui.CursorPointer).Label(label).Border(1, tint.Alpha(0.45)).Disabled(!ready)
+		b := ui.ButtonBase().Key("mt5-line-send").Style(mygostyle.Height(22), mygostyle.PaddingX(8), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.45))).Disabled(!ready)
 		if tip != "" {
 			b.Tooltip(tip)
 		}
-		bg := tint.Alpha(0.16)
-		if b.Hovered() {
-			bg = tint.Alpha(0.28)
-		}
-		b.Background(bg)
-		if b.Children(func() {
-			fixedText(c, ui.Span{Text: label, Size: 11, Weight: 600, Color: ink, Features: "tnum"})
-		}).Clicked() {
-			a.afterBuild(a.reviewMT5LineOrder)
-		}
-		a.mt5LineTPSwitch(c, t, k, "mt5-line-tp-switch", 22, 8, 11)
-		no := ui.ButtonBase(c.Key("mt5-line-cancel")).Height(22).PaddingX(8).Shrink(0).Center().Radius(4).
-			Cursor(ui.CursorPointer).Label(lang.T("取消画线")).Border(1, k.line)
-		if no.Hovered() {
-			no.Background(k.hover)
-		}
-		if no.Children(func() {
-			fixedText(c, ui.Span{Text: lang.T("取消画线"), Size: 11, Weight: 600, Color: t.Text})
-		}).Clicked() {
-			a.afterBuild(func() { s.Line = nil })
-		}
+		bg, hover := tint.Alpha(0.16), tint.Alpha(0.28)
+		b.Style(mygostyle.Background(bg), mygostyle.Hover(mygostyle.Background(hover)))
+		b.Children(func() {
+			fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))})
+		}).OnClick(func() {
+			defer a.publishUI()
+			a.reviewMT5LineOrder()
+		})
+		a.mt5LineTPSwitch(t, k, "mt5-line-tp-switch", 22, 8, 11)
+		no := ui.ButtonBase().Key("mt5-line-cancel").Style(mygostyle.Height(22), mygostyle.PaddingX(8), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("取消画线")).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line))
+		no.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+		no.Children(func() {
+			fixedText(ui.Span{Text: lang.T("取消画线"), Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))})
+		}).OnClick(func() {
+			defer a.publishUI()
+			s.Line = nil
+		})
 	})
 }
 
@@ -1136,7 +1142,7 @@ func mt5LineStopsText(sp mt5trade.Spec, req mt5trade.Request) string {
 // out with a stop alone and the line is gone. It is a switch rather than a
 // delete, so a target drawn and then dropped can be had back where the pair's
 // shape puts it, without drawing the pair again.
-func (a *application) mt5LineTPSwitch(c *ui.Context, t *ui.Theme, k palette, key string, height, padX, size float32) {
+func (a *application) mt5LineTPSwitch(t *ui.Theme, k palette, key string, height, padX, size float32) {
 	s := a.mt5View()
 	if s.Line == nil {
 		return
@@ -1148,17 +1154,16 @@ func (a *application) mt5LineTPSwitch(c *ui.Context, t *ui.Theme, k palette, key
 	if !on {
 		col, icon = t.TextMuted, closeIcon
 	}
-	b := ui.ButtonBase(c.Key(key)).Height(height).PaddingX(padX).Shrink(0).Center().Radius(height/4).
-		Cursor(ui.CursorPointer).Label(label).Tooltip(tip).Border(1, col.Alpha(0.45))
-	if b.Hovered() {
-		b.Background(k.hover)
-	} else if on {
-		b.Background(col.Alpha(0.14))
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Height(height), mygostyle.PaddingX(padX), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(height/4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(tip).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.45)))
+	if on {
+		b.Style(mygostyle.Background(col.Alpha(0.14)))
 	}
-	if b.Children(func() {
-		fixedText(c, ui.Span{Text: label, Size: size, Weight: 600, Color: col})
-		ui.Icon(c, icon).Size(size, size).TextColor(col)
-	}).Clicked() {
-		a.afterBuild(func() { a.mt5LineSetTP(!on) })
-	}
+	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+	b.Children(func() {
+		fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(size), mygostyle.FontWeight(600), mygostyle.TextColor(col))})
+		ui.Icon(icon).Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.TextColor(col))
+	}).OnClick(func() {
+		defer a.publishUI()
+		a.mt5LineSetTP(!on)
+	})
 }

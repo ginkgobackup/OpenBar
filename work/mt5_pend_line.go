@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -112,6 +113,9 @@ func (a *application) mt5PendLineStale() bool {
 // side — and the tag beside it says the side, the kind and the size, so that
 // what it would send is read before it is sent.
 func (a *application) toggleMT5PendLine() {
+	// The draft is a tag the panel builds: it shows when the panel is built
+	// again from this state.
+	defer a.publishUI()
 	s := a.mt5View()
 	if s.PendLine != nil {
 		s.PendLine = nil
@@ -334,7 +338,7 @@ func (a *application) reviewMT5PendLine() {
 // left — so a click on a line or on its tag moves nothing. The line the draft
 // was drawn with follows the pointer without a button and is stood by a press.
 // It reports whether it took the event.
-func (a *application) mt5PendLineInput(ev ui.InputEvent, inPlot bool) bool {
+func (a *application) mt5PendLineInput(ev ui.PointerEvent, inPlot bool) bool {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() || !a.mapReady() || a.mt5PendLineStale() {
 		return false
@@ -346,7 +350,7 @@ func (a *application) mt5PendLineInput(ev ui.InputEvent, inPlot bool) bool {
 		return math.Abs(float64(yy-at)) <= hitTolerance
 	}
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button != 0 || !inPlot {
 			return false
 		}
@@ -376,7 +380,7 @@ func (a *application) mt5PendLineInput(ev ui.InputEvent, inPlot bool) bool {
 			return true
 		}
 		return false
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if !inPlot || !l.holding() {
 			return false
 		}
@@ -406,7 +410,7 @@ func (a *application) mt5PendLineInput(ev ui.InputEvent, inPlot bool) bool {
 			l.TP = price
 		}
 		return false
-	case ui.InputPointerUp:
+	case ui.PointerRelease:
 		// Letting go of a dragged line stands it where it was left; a press
 		// that never moved leaves the line standing where it was, and out of
 		// hand either way. A line still being drawn waits for its press.
@@ -432,7 +436,7 @@ func (a *application) drawMT5PendLine(p *ui.Painter, plot ui.Rect, y func(float6
 		return
 	}
 	l := s.PendLine
-	paint := func(price float64, col ui.Color, pattern string) bool {
+	paint := func(price float64, col mygostyle.Color, pattern string) bool {
 		yy := y(price)
 		if math.IsNaN(float64(yy)) || math.IsInf(float64(yy), 0) {
 			return false
@@ -463,7 +467,7 @@ func (a *application) drawMT5PendLine(p *ui.Painter, plot ui.Rect, y func(float6
 // mt5PendLineOverlay is the draft's tag: the side it will go, the price, the
 // kind that price makes it, the size, and the two protective lines — the same
 // pair a position's pill offers — with the button that sends it.
-func (a *application) mt5PendLineOverlay(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5PendLineOverlay(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	if s.HideLines || !a.mt5ChartVisible() || a.mt5PendLineStale() {
 		return
@@ -497,17 +501,16 @@ func (a *application) mt5PendLineOverlay(c *ui.Context, t *ui.Theme, k palette) 
 	if held {
 		tip = lang.T("移动鼠标定位，点一下图表落定")
 	}
-	tag := ui.Column(c.Key("mt5-pend-line")).Absolute().Right(axisW+8).Top(y).Padding(4, 6).Gap(3).Radius(4).
-		Background(k.field).Border(1, k.accent.Alpha(0.8)).
+	tag := ui.Column().Key("mt5-pend-line").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(y), mygostyle.Padding(4, 6), mygostyle.Gap(3), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.8))).
 		Label(lang.F("%s 挂单 %s @ %s", mt5SideText(l.Side), kindText,
 			mt5PriceText(l.Price, s.Spec.Digits))).
 		Tooltip(tip)
 	tag.Children(func() {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(mygostyle.Gap(5), mygostyle.Align(mygostyle.Center)).Children(func() {
 			for _, o := range []struct {
 				side  mt5trade.Side
 				text  string
-				color ui.Color
+				color mygostyle.Color
 			}{
 				{mt5trade.Buy, lang.T("买"), k.up},
 				{mt5trade.Sell, lang.T("卖"), k.down},
@@ -518,31 +521,31 @@ func (a *application) mt5PendLineOverlay(c *ui.Context, t *ui.Theme, k palette) 
 				if on {
 					col, ink = o.color, mt5FillInk(k, o.color, o.color)
 				}
-				b := ui.ButtonBase(c.Key("mt5-pend-side-"+string(o.side))).Height(18).PaddingX(6).
-					Shrink(0).Center().Radius(3).Cursor(ui.CursorPointer).
-					Label(lang.F("按这个方向挂单：%s", mt5SideText(o.side))).Border(1, col)
+				b := ui.ButtonBase().Key("mt5-pend-side-"+string(o.side)).Style(mygostyle.Height(18), mygostyle.PaddingX(6), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(3), mygostyle.Cursor(mygostyle.CursorPointer)).
+					Label(lang.F("按这个方向挂单：%s", mt5SideText(o.side))).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col))
 				if on {
-					b.Background(o.color)
-				} else if b.Hovered() {
-					b.Background(k.hover)
+					b.Style(mygostyle.Background(o.color))
+				} else {
+					b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 				}
-				if b.Children(func() {
-					fixedText(c, ui.Span{Text: o.text, Size: 11, Weight: 600, Color: ink})
-				}).Clicked() {
+				b.Children(func() {
+					fixedText(ui.Span{Text: o.text, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(ink))})
+				}).OnClick(func() {
+					defer a.publishUI()
 					side := o.side
-					a.afterBuild(func() { a.mt5PendLineSetSide(side) })
-				}
+					a.mt5PendLineSetSide(side)
+				})
 			}
-			fixedText(c, span(mt5PriceText(l.Price, s.Spec.Digits), 11.5, t.Text, 500))
+			fixedText(span(mt5PriceText(l.Price, s.Spec.Digits), 11.5, t.Text, 500))
 			// A buy waits on the other side of the quote, a spread above the
 			// line it was drawn on, and the tag says so here: it sends on the
 			// press, so there is no dialog left to name the price the server
 			// is told. A sell waits at the bid the line stands at, and has no
 			// second price to name.
 			if err == nil && req.Price > 0 && req.Price != mt5LinePrice(s.Spec, l.Price) {
-				fixedText(c, span("→ "+mt5PriceText(req.Price, s.Spec.Digits), 10.5, t.TextMuted, 500))
+				fixedText(span("→ "+mt5PriceText(req.Price, s.Spec.Digits), 10.5, t.TextMuted, 500))
 			}
-			fixedText(c, span(kindText, 10.5, k.accent, 600))
+			fixedText(span(kindText, 10.5, k.accent, 600))
 			label := lang.T("挂单")
 			if err == nil {
 				label = lang.F("挂单 %s", mt5Num(req.Volume))
@@ -557,36 +560,38 @@ func (a *application) mt5PendLineOverlay(c *ui.Context, t *ui.Theme, k palette) 
 				tip = mt5ErrorText(err)
 			}
 			ready := !held && blocked == "" && err == nil
-			send := ui.ButtonBase(c.Key("mt5-pend-send")).Height(18).PaddingX(7).Shrink(0).Center().Radius(3).
-				Cursor(ui.CursorPointer).Label(label).Border(1, k.accent.Alpha(0.5)).
+			send := ui.ButtonBase().Key("mt5-pend-send").Style(mygostyle.Height(18), mygostyle.PaddingX(7), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(3), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.5))).
 				Disabled(!ready)
 			if tip != "" {
 				send.Tooltip(tip)
 			}
-			if send.Hovered() && ready {
-				send.Background(k.accent)
-			} else {
-				send.Background(k.accent.Alpha(0.16))
+			send.Style(mygostyle.Background(k.accent.Alpha(0.16)))
+			if ready {
+				send.Style(mygostyle.Hover(mygostyle.Background(k.accent)))
 			}
-			if send.Children(func() {
+			send.Children(func() {
 				ink := k.accent
 				if !ready {
 					ink = t.TextMuted
-				} else if send.Hovered() {
-					ink = mt5FillInk(k, k.accent, ink)
 				}
-				fixedText(c, ui.Span{Text: label, Size: 11, Weight: 600, Color: ink, Features: "tnum"})
-			}).Clicked() {
-				a.afterBuild(a.reviewMT5PendLine)
-			}
-			if b := mt5PillButton(c, k, "mt5-pend-cancel", lang.T("放弃挂单"),
-				clearIcon, k.down, false, false); b.Clicked() {
-				a.afterBuild(func() { s.PendLine = nil })
-			}
+				word := fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))})
+				if ready {
+					word.Style(mygostyle.Hover(mygostyle.TextColor(mt5FillInk(k, k.accent, ink))))
+				}
+			}).OnClick(func() {
+				defer a.publishUI()
+				a.reviewMT5PendLine()
+			})
+			b := mt5PillButton(k, "mt5-pend-cancel", lang.T("放弃挂单"),
+				clearIcon, k.down, false, false)
+			b.OnClick(func() {
+				defer a.publishUI()
+				s.PendLine = nil
+			})
 		})
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			a.mt5PendStopChip(c, t, k, l, mt5StopSL)
-			a.mt5PendStopChip(c, t, k, l, mt5StopTP)
+		ui.Row().Style(mygostyle.Gap(5), mygostyle.Align(mygostyle.Center)).Children(func() {
+			a.mt5PendStopChip(t, k, l, mt5StopSL)
+			a.mt5PendStopChip(t, k, l, mt5StopTP)
 		})
 	})
 }
@@ -595,7 +600,7 @@ func (a *application) mt5PendLineOverlay(c *ui.Context, t *ui.Theme, k palette) 
 // takes its line in the pointer's hand (or puts it down), the price it stands
 // at, and the ✕ that takes it away. It is the pair a position's pill offers,
 // written out, because a tag on a line being drawn has room a pill does not.
-func (a *application) mt5PendStopChip(c *ui.Context, t *ui.Theme, k palette, l *mt5PendLine, which int) {
+func (a *application) mt5PendStopChip(t *ui.Theme, k palette, l *mt5PendLine, which int) {
 	s := a.mt5View()
 	name, price, col := lang.T("止损"), l.SL, k.down
 	if which == mt5StopTP {
@@ -610,36 +615,39 @@ func (a *application) mt5PendStopChip(c *ui.Context, t *ui.Theme, k palette, l *
 	if price > 0 {
 		tip = lang.F("重新拿起%s线；点一下图表放下，✕ 清掉", name)
 	}
-	b := ui.ButtonBase(c.Key("mt5-pend-stop-"+mt5StopName(which))).Height(18).PaddingX(5).
-		Shrink(0).Center().Radius(3).Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).Border(1, col.Alpha(0.45))
+	b := ui.ButtonBase().Key("mt5-pend-stop-"+mt5StopName(which)).Style(mygostyle.Height(18), mygostyle.PaddingX(5), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(3), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.45)))
 	ink := col
 	switch {
 	case price <= 0:
 		ink = t.TextMuted
-		b.Border(1, k.line)
-		b.Background(k.bg.Alpha(0.4))
+		b.Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line))
+		b.Style(mygostyle.Background(k.bg.Alpha(0.4)))
 	case carrying:
-		b.Background(col.Alpha(0.3))
-		b.Border(1, col)
-	case b.Hovered():
-		b.Background(k.hover)
+		b.Style(mygostyle.Background(col.Alpha(0.3)))
+		b.Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col))
 	}
-	if b.Children(func() {
-		fixedText(c, ui.Span{Text: text, Size: 10.5, Weight: 600, Color: ink, Features: "tnum"})
-	}).Clicked() {
-		a.afterBuild(func() { a.mt5PendLineSetStop(which) })
+	if price > 0 && !carrying {
+		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
+	b.Children(func() {
+		fixedText(ui.Span{Text: text, Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))})
+	}).OnClick(func() {
+		defer a.publishUI()
+		a.mt5PendLineSetStop(which)
+	})
 	if price > 0 {
-		if x := mt5PillButton(c, k, "mt5-pend-stop-off-"+mt5StopName(which),
-			lang.F("清掉%s", name), clearIcon, k.down, false, false); x.Clicked() {
-			a.afterBuild(func() { a.mt5PendLineClearStop(which) })
-		}
+		x := mt5PillButton(k, "mt5-pend-stop-off-"+mt5StopName(which),
+			lang.F("清掉%s", name), clearIcon, k.down, false, false)
+		x.OnClick(func() {
+			defer a.publishUI()
+			a.mt5PendLineClearStop(which)
+		})
 	}
 }
 
 // mt5PendLineButton is the bar's way into the draft: one press puts a line
 // where a stop order is usually wanted, another takes it away.
-func (a *application) mt5PendLineButton(c *ui.Context, t *ui.Theme, k palette, compact bool) {
+func (a *application) mt5PendLineButton(t *ui.Theme, k palette, compact bool) {
 	s := a.mt5View()
 	on := s.PendLine != nil
 	label := lang.T("画线挂单")
@@ -651,22 +659,22 @@ func (a *application) mt5PendLineButton(c *ui.Context, t *ui.Theme, k palette, c
 	if compact {
 		padX = 6
 	}
-	b := ui.ButtonBase(c.Key("mt5-pend-line-toggle")).Height(28).PaddingX(padX).Shrink(0).Center().Radius(6).
-		Cursor(ui.CursorPointer).Label(label).
+	b := ui.ButtonBase().Key("mt5-pend-line-toggle").Style(mygostyle.Height(28), mygostyle.PaddingX(padX), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).
 		Tooltip(lang.T("在现价之外画一条线：线跟随鼠标，点一下图表落定；落下后按住线还能再拖，买/卖在标签上切换，价格越过现价是止损单、不到是限价单；发出后由服务器持有，程序关着也会成交"))
 	switch {
 	case on:
-		b.Background(k.chosen).Border(1, k.accent.Alpha(0.5))
+		b.Style(mygostyle.Background(k.chosen), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.5)))
 		col = k.accent
-	case b.Hovered():
-		b.Background(k.hover)
+	default:
+		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
-	if b.Children(func() {
-		ui.Icon(c, mt5PendIcon).Size(14, 14).TextColor(col)
+	b.Children(func() {
+		ui.Icon(mt5PendIcon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(col))
 		if !compact {
-			fixedText(c, ui.Span{Text: label, Size: 12.5, Weight: 600, Color: col}).MarginLeft(5)
+			fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(col))}).Style(mygostyle.MarginLeft(5))
 		}
-	}).Clicked() {
-		a.afterBuild(a.toggleMT5PendLine)
-	}
+	}).OnClick(func() {
+		defer a.publishUI()
+		a.toggleMT5PendLine()
+	})
 }

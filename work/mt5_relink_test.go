@@ -176,6 +176,7 @@ func TestMT5AnOpenedBarFollowsTheChartsTerminal(t *testing.T) {
 	want := mt5TestTerminals()[1].Title
 	a.set.MT5Terminal = want
 	s.bindTried = false
+	a.publishUI()
 	a.mt5BindAuto()
 	if s.Terminal != want {
 		t.Fatalf("the bar is bound to %q, want the charts' %q", s.Terminal, want)

@@ -17,9 +17,9 @@ import (
 
 // clickAt presses the middle of b and lets the frames that follow act on it.
 func clickAt(tt *ui.Tester, b ui.Rect) {
-	tt.Move(b.X+b.W/2, b.Y+b.H/2)
+	tt.MoveTo(testPoint(b.X+b.W/2, b.Y+b.H/2))
 	tt.Frame()
-	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	tt.ClickAt(testPoint(b.X+b.W/2, b.Y+b.H/2))
 	tt.Frame()
 	tt.Frame()
 }
@@ -66,8 +66,10 @@ func TestMT5BarRecallsTheNumbersItWasSetTo(t *testing.T) {
 	a.file = filepath.Join(t.TempDir(), "settings.json")
 	s := a.mt5View()
 	s.Size = mt5FixedLots
+	a.publishUI()
 	for _, v := range []string{"0.07", "0.13"} {
 		s.Volume = v
+		a.publishUI()
 		a.mt5RememberSize()
 	}
 	if got := a.set.MT5LotSizes; len(got) < 2 || got[0] != 0.13 || got[1] != 0.07 {
@@ -76,6 +78,7 @@ func TestMT5BarRecallsTheNumbersItWasSetTo(t *testing.T) {
 	// Sending the same size again moves it to the front rather than adding a
 	// second of it; the defaults it was set over trail it.
 	s.Volume = "0.07"
+	a.publishUI()
 	a.mt5RememberSize()
 	if got := a.set.MT5LotSizes; got[0] != 0.07 || got[1] != 0.13 || slices.Index(got[1:], 0.07) >= 0 {
 		t.Fatalf("a size used twice is kept as %v", got)
@@ -90,6 +93,7 @@ func TestMT5BarRecallsTheNumbersItWasSetTo(t *testing.T) {
 
 	// The menu is that list, and a row sets the field.
 	s.Size, s.Volume = mt5FixedLots, "0.5"
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	caret, ok := tt.Find(lang.F("最近用过的%s", lang.T("手数")))
@@ -117,6 +121,7 @@ func TestMT5BarRecallsTheNumbersItWasSetTo(t *testing.T) {
 	// The other two ways of sizing have their own numbers: the same figure
 	// means a multiple in one and a share of the balance in another.
 	s.Size, s.Leverage = mt5ByLev, "7"
+	a.publishUI()
 	a.mt5RememberSize()
 	if len(a.set.MT5LevSizes) == 0 || a.set.MT5LevSizes[0] != 7 {
 		t.Fatalf("the multiple was kept as %v", a.set.MT5LevSizes)
@@ -133,8 +138,10 @@ func TestMT5BarOpensAtTheSizeLastSent(t *testing.T) {
 	a.file = filepath.Join(t.TempDir(), "settings.json")
 	s := a.mt5View()
 	s.Size, s.Volume = mt5FixedLots, "0.42"
+	a.publishUI()
 	a.mt5RememberSize()
 	s.Volume, s.Leverage, s.RiskPct = "", "", ""
+	a.publishUI()
 	a.mt5Show()
 	if s.Volume != "0.42" {
 		t.Fatalf("the bar opened at %q lots, want 0.42", s.Volume)
@@ -152,6 +159,7 @@ func TestMT5SizeIsCutToTheStepBeforeItIsShown(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Size, s.Volume = mt5FixedLots, "0.015"
+	a.publishUI()
 	if vol, err := a.mt5SizeFor(mt5trade.Buy, 0, 0); err != nil || vol != 0.01 {
 		t.Fatalf("0.015 lots sized as %v (%v), want the 0.01 the step leaves", vol, err)
 	}
@@ -173,7 +181,9 @@ func TestMT5LeverageOffersThreeNotTwenty(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Size, s.Leverage = mt5ByLev, "1"
+	a.publishUI()
 	s.Recall = true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find(lang.F("%s %s", "3", lang.T("倍"))); !ok {
@@ -191,6 +201,7 @@ func TestMT5ConfirmSwitchIsKept(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Open, s.Confirm = true, true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	row, ok := tt.Find(lang.T("开启二次确认"))
@@ -221,6 +232,7 @@ func TestMT5DemoConfirmSwitchShowsWhatItDoes(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Open = true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	row, ok := tt.Find(lang.T("开启二次确认"))
@@ -232,8 +244,10 @@ func TestMT5DemoConfirmSwitchShowsWhatItDoes(t *testing.T) {
 	}
 	// The switch is drawn, not read: on and off have to be two pictures.
 	s.Confirm = true
+	a.publishUI()
 	on := rowPixels(tt, row)
 	s.Confirm = false
+	a.publishUI()
 	off := rowPixels(tt, row)
 	if bytes.Equal(on, off) {
 		t.Fatal("the switch looks the same whether the bar asks or sends at once")
@@ -254,7 +268,9 @@ func TestMT5RealConfirmSwitchCannotBeTurnedOff(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Open, s.Confirm = true, false
+	a.publishUI()
 	s.Account = mt5trade.Account{Login: 50152895, Server: "TradeMaxGlobal-Live", Currency: "USD", Balance: 2000}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	row, ok := tt.Find(lang.T("开启二次确认"))
@@ -264,10 +280,12 @@ func TestMT5RealConfirmSwitchCannotBeTurnedOff(t *testing.T) {
 	// A demo switch left off reads as off; this one may not.
 	offDemo := rowPixels(tt, row)
 	s.Account = mt5trade.Account{Login: 60150934, Server: "TradeMaxGlobal-Demo", Demo: true, Currency: "USD", Balance: 15156.27}
+	a.publishUI()
 	if demo := rowPixels(tt, row); bytes.Equal(offDemo, demo) {
 		t.Fatal("a real account's switch reads off over an account that always asks")
 	}
 	s.Account = mt5trade.Account{Login: 50152895, Server: "TradeMaxGlobal-Live", Currency: "USD", Balance: 2000}
+	a.publishUI()
 	tt.Frame()
 	row, ok = tt.Find(lang.T("开启二次确认"))
 	if !ok {
@@ -301,10 +319,12 @@ func mt5TestPanelsOpen(t *testing.T, w, h int, layout string) (*application, *ui
 	}
 	s := a.mt5View()
 	s.Open, s.Reduce.Open = true, true
+	a.publishUI()
 	s.Pending = &mt5Pending{
 		Request: mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Sell, Kind: mt5trade.Market, Volume: 0.44},
 		Account: s.Account, Spec: s.Spec,
 	}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	return a, tt
@@ -458,6 +478,7 @@ func TestMT5AccountPanelIsDragged(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Open = true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	// A caption rather than the switch under it: a press on a button is the
@@ -470,11 +491,11 @@ func TestMT5AccountPanelIsDragged(t *testing.T) {
 	before := grip
 	x, y := grip.X+grip.W/2, grip.Y+grip.H/2
 	const dx, dy = 41.0, 27.0
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	tt.Frame()
-	tt.Move(x+dx, y+dy)
+	tt.MoveTo(testPoint(x+dx, y+dy))
 	tt.Frame()
 	tt.Frame()
 	held, ok := tt.Find(lang.T("下单前二次确认"))
@@ -484,7 +505,7 @@ func TestMT5AccountPanelIsDragged(t *testing.T) {
 	if gx, gy := float64(held.X-before.X), float64(held.Y-before.Y); math.Abs(gx-dx) > 2 || math.Abs(gy-dy) > 2 {
 		t.Fatalf("the panel moved (%.1f, %.1f) for a drag of (%.0f, %.0f)", gx, gy, dx, dy)
 	}
-	tt.Release(x+dx, y+dy)
+	tt.Release(testPoint(x+dx, y+dy))
 	tt.Frame()
 	if at := s.AccountAt; at.X == 0 && at.Y == 0 {
 		t.Fatal("the panel did not keep where the pointer put it")
@@ -495,16 +516,16 @@ func TestMT5AccountPanelIsDragged(t *testing.T) {
 	// outside it is a move the window never hears of.
 	const step = 30.0
 	hold := func(px, py float32) {
-		tt.Press(px, py)
+		tt.Press(testPoint(px, py), 0)
 		tt.Frame()
 		for i := 0; i < 12; i++ {
 			px -= step
 			py -= step
-			tt.Move(px, py)
+			tt.MoveTo(testPoint(px, py))
 			tt.Frame()
 			tt.Frame()
 		}
-		tt.Release(px, py)
+		tt.Release(testPoint(px, py))
 		tt.Frame()
 		tt.Frame()
 	}
@@ -533,7 +554,9 @@ func TestMT5DrawnOrderReadsItsLeverage(t *testing.T) {
 	s := a.mt5View()
 	// Sized by risk, so the figure moves with the stop the pointer carries.
 	s.Size, s.RiskPct, s.Volume = mt5ByRisk, "1", "0.01"
+	a.publishUI()
 	s.Line = &mt5LineOrder{SL: 3780.00, TP: 3790.00, Symbol: "XAUUSD", Placing: true}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText(lang.T("杠杆")) {
@@ -556,6 +579,7 @@ func TestMT5DrawnOrderReadsItsLeverage(t *testing.T) {
 	// The stop comes halfway to the price: the size doubles, and the
 	// multiple with it, with the lines still in the air.
 	s.Line.SL = 3781.00
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	far := read()

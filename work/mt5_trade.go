@@ -149,13 +149,15 @@ type mt5TradeState struct {
 	TagYs []float32
 
 	// HoverPill is the position whose pill the pointer is on, and HoverStop
-	// the one whose protective tag it is on, 0 for neither, as this frame
-	// built them. The pills are built first, so a tag lights from the pill
-	// under the pointer in the same frame; a pill reads a tag one frame
-	// behind, and that frame is asked for when the pointer lands on a tag,
-	// since a hover that changes what is drawn has to be drawn again.
-	HoverPill int64
-	HoverStop int64
+	// the one whose protective tag it is on, 0 for neither. Both are written
+	// by the pointer as it moves (mt5UpdateHover): the pill and the tags are
+	// laid over the market and let the presses through to it, so no hover
+	// reaches them, and the panel is built again as its state is written
+	// rather than on every frame. HoverStopWhich is which of the two tags it
+	// is on, since a position's stop and its target are two tags apart.
+	HoverPill      int64
+	HoverStop      int64
+	HoverStopWhich int
 
 	// Place is the line being drawn for a stop the pointer is putting on a
 	// position, as the last frame drew it: where it stands, and which of the
@@ -181,9 +183,13 @@ type mt5TradeState struct {
 
 	// OrderCarry is a waiting order's protective price in the pointer's hand,
 	// and OrderArm the order whose ✕ is waiting for its second press.
+	// OrderTagOn is the order whose tag the pointer is on: the ✕ is armed
+	// there and gives the arm up when the pointer leaves, so what counts as
+	// leaving has to be the tag as it was drawn.
 	OrderCarry *mt5OrderStopCarry
 	OrderArm   int64
 	OrderArmAt time.Time
+	OrderTagOn int64
 	// The follow is the panel reading the terminal on its own, so that a gain
 	// moves as the market does rather than when a button is pressed. It is
 	// kept apart from Querying on purpose: a read nobody asked for must not
@@ -215,6 +221,25 @@ type mt5TradeState struct {
 	// setting either, so it is not written down — a bar opens again with the
 	// app, and a handle nobody was told about is a bar nobody can find.
 	BarHidden bool
+
+	// Drawn counts the writes to this state, and is what the chart compares to
+	// know whether the lines and the tags it painted of the trade are still
+	// the trade's. The chart keeps its canvas between frames, so a state that
+	// changed without the canvas being told is a line at a price that is no
+	// longer held.
+	Drawn int64
+	// Painted is the write the last frame drew. A frame builds its tags before
+	// it paints its lines, so a frame that paints a read the tags were not
+	// built from is a frame whose tags are laid out over a chart that had none
+	// — and it is the paint that knows, since it is the paint that sees both.
+	Painted int64
+	// PaintedAt is what the last frame painted, folded into one figure: the
+	// prices its tags were laid out at, and which line each of them names. A
+	// read of the terminal is not the only thing the tags are built from —
+	// where the pointer has carried a line, and where the prices it draws
+	// have moved to, are written by the paint itself — so the tags are built
+	// again when what the paint wrote is not what the last build read.
+	PaintedAt uint64
 }
 
 // mt5Pending is an order as the confirmation dialog shows it: everything the
@@ -268,6 +293,170 @@ func (a *application) mt5View() *mt5TradeState {
 // the buttons that go dead with it, would wait for the server's answer or the
 // next tick. That is the one frame this is for.
 func (a *application) repaint() { a.post(func() {}) }
+
+// What a box read by the pointer is, when it is a thing laid over the
+// market that lets the pointer through to it.
+const (
+	mt5BoxLine   = iota + 1 // a drawn line's tag
+	mt5BoxReduce            // a reduce line's tag
+	mt5BoxStop              // a position's stop or target
+	mt5BoxPill              // a position's pill
+)
+
+// mt5PointerBox is where one of those was laid out, and what it is: the
+// pointer is read against these, since an element that lets the pointer
+// through is an element the engine never hovers.
+type mt5PointerBox struct {
+	R      ui.Rect
+	Kind   int
+	Key    string
+	Ticket int64
+	Which  int
+	// Seq is when it was painted, against the other boxes: two tags of one
+	// position step aside from each other by their own reckoning and can
+	// still come to stand over one another, and the one the pointer is on is
+	// the one drawn last, as it is the one read where they cross.
+	Seq int
+}
+
+// ptrInChart says whether the pointer last heard of is inside the chart's own
+// box. What is laid over the chart and takes the pointer of its own — a tag's
+// ✕, a padlock, a panel's button — is inside it, and the pointer stopped
+// being reported to the chart the moment it reached one: the place it is
+// still remembered at is the place to judge it by.
+func (a *application) ptrInChart() bool {
+	return a.ptrX >= 0 && a.ptrY >= 0 && a.ptrX < a.bounds.W && a.ptrY < a.bounds.H
+}
+
+// mt5PointerIn says whether the pointer the chart last heard from is in b.
+// The box is a DIPs box in the window and the pointer is read in the chart,
+// so the chart's own place in the window is added to it.
+func (a *application) mt5PointerIn(b ui.Rect) bool {
+	if !a.ptrIn || b.W <= 0 || b.H <= 0 {
+		return false
+	}
+	x, y := a.ptrX+a.bounds.X, a.ptrY+a.bounds.Y
+	return x >= b.X && y >= b.Y && x < b.X+b.W && y < b.Y+b.H
+}
+
+// mt5KeepPointerBox records a box as it paints, for the pointer to be read
+// against: an element built this frame has no box until the tree is laid
+// out, so the box a thing is found by is the one it painted in.
+func (a *application) mt5KeepPointerBox(bx mt5PointerBox) func(*ui.Painter, ui.Rect) {
+	return func(_ *ui.Painter, r ui.Rect) {
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		if a.mt5Boxes == nil {
+			a.mt5Boxes = make(map[string]mt5PointerBox, 8)
+		}
+		bx.R = r
+		a.mt5BoxSeq++
+		bx.Seq = a.mt5BoxSeq
+		a.mt5Boxes[bx.Key] = bx
+	}
+}
+
+// mt5DropPointerBoxes forgets the boxes of one kind, as the overlay that
+// lays them out is built again: the ones it does not lay out this time are
+// ones that are gone, and a box left behind is a tag the pointer finds
+// after it has been taken off the chart.
+func (a *application) mt5DropPointerBoxes(kind int) {
+	for k, b := range a.mt5Boxes {
+		if b.Kind == kind {
+			delete(a.mt5Boxes, k)
+		}
+	}
+}
+
+// mt5UpdateHover reads the pointer against the boxes painted last, and
+// writes what it is over into the trade's state. It runs from the pointer
+// itself rather than from a build: the things it reads are laid over the
+// market and let the pointer through to it, so the engine never hovers one,
+// and the panel is built again as its state is written, not on every frame.
+func (a *application) mt5UpdateHover() {
+	s := a.mt5View()
+	var line, reduce string
+	var pill, stop int64
+	var stopWhich int
+	if a.mt5ChartVisible() {
+		seen := map[int]int{} // the last one painted of each kind
+		for _, b := range a.mt5Boxes {
+			if !a.mt5PointerIn(b.R) {
+				continue
+			}
+			if b.Seq < seen[b.Kind] {
+				continue
+			}
+			seen[b.Kind] = b.Seq
+			switch b.Kind {
+			case mt5BoxLine:
+				line = b.Key
+			case mt5BoxReduce:
+				reduce = b.Key
+			case mt5BoxStop:
+				stop, stopWhich = b.Ticket, b.Which
+			case mt5BoxPill:
+				pill = b.Ticket
+			}
+		}
+	}
+	changed := false
+	now := time.Now()
+	if s.Line != nil {
+		if line != "" {
+			if s.Line.TagOn != line || !s.Line.TagHover {
+				s.Line.TagOn, s.Line.TagHover = line, true
+				changed = true
+			}
+			s.Line.UnlockAt = now
+		} else if s.Line.TagOn != "" {
+			s.Line.TagOn, s.Line.TagHover = "", false
+			changed = true
+		}
+		// A lock the pointer has left is a lock nothing is holding: it is
+		// shut here, on the way out, rather than as the frame is built, so
+		// that walking the pointer from the padlock to the line it opens
+		// does not shut it halfway. A pair left alone past its time shuts
+		// too, which the clock is for.
+		if s.Line.Unlocked && !s.Line.TagHover && !s.Line.carried() {
+			if a.mt5LineAt(s.Line, a.ptrY, mt5LineTagH+8) == mt5LineDragNone {
+				s.Line.Unlocked = false
+				changed = true
+			} else {
+				s.Line.UnlockAt = now
+			}
+		}
+		a.mt5LineLockShut(s.Line)
+	}
+	if reduce != "" {
+		if s.Reduce.Lock.On != reduce || !s.Reduce.Lock.Hover {
+			s.Reduce.Lock.On, s.Reduce.Lock.Hover = reduce, true
+			changed = true
+		}
+		if s.Reduce.Lock.holds(reduce) {
+			s.Reduce.Lock.At = now
+		}
+	} else if s.Reduce.Lock.On != "" {
+		s.Reduce.Lock.On, s.Reduce.Lock.Hover = "", false
+		changed = true
+	}
+	if stop != s.HoverStop || stopWhich != s.HoverStopWhich {
+		s.HoverStop, s.HoverStopWhich = stop, stopWhich
+		changed = true
+	}
+	if stop != 0 && s.StopLock.holds(stop, stopWhich) {
+		s.StopLock.Hover = true
+		s.StopLock.At = now
+	}
+	if pill != s.HoverPill {
+		s.HoverPill = pill
+		changed = true
+	}
+	if changed {
+		a.refreshMT5View()
+	}
+}
 
 // mt5Client is the client for the terminal the panel is bound to. A client is
 // made per call: it holds a connection, and the calls are few, so a shared one
@@ -482,8 +671,11 @@ func (a *application) mt5PinToggle() {
 	a.mt5Pin = a.cell
 }
 
-// toggleMT5Trade shows or hides the panel.
+// toggleMT5Trade shows or hides the panel. It is the one way in and out that
+// is not a control of the bar's own — 工具 › MT5 下单 — so it says what it
+// changed rather than leaving that to the control, which is drawn elsewhere.
 func (a *application) toggleMT5Trade() {
+	defer a.publishUI()
 	s := a.mt5View()
 	if s.On {
 		s.On = false
@@ -1148,6 +1340,9 @@ func direction(side mt5trade.Side) float64 {
 // what the bar sends is asked about, and what the pill does is asked about by
 // the pill itself (mt5ReduceArm).
 func (a *application) reviewMT5Entry(side mt5trade.Side) {
+	// The dialog is a window the panel builds: it shows when the panel is
+	// built again from this state.
+	defer a.publishUI()
 	s := a.mt5View()
 	if !a.mt5CanWrite() {
 		return

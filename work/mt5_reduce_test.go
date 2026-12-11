@@ -25,7 +25,9 @@ func mt5TestReduce(t *testing.T) (*application, *ui.Tester, mt5trade.Position, m
 	s := a.mt5View()
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	s.Spec.Point, s.Spec.TickSize, s.Spec.TickValue = 0.01, 0.01, 1
+	a.publishUI()
 	own := mt5trade.Position{
 		Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Buy, Volume: 0.44,
 		PriceOpen: mid - 1, PriceNow: mid, SL: mid - 2, TP: mid + 4, Profit: 12.5,
@@ -36,6 +38,7 @@ func mt5TestReduce(t *testing.T) (*application, *ui.Tester, mt5trade.Position, m
 		PriceOpen: mid + 1, PriceNow: mid, Profit: -3.25, Magic: 0, OpenTime: 2,
 	}
 	s.Positions = []mt5trade.Position{own, manual}
+	a.publishUI()
 	a.mt5ReduceOpen(true)
 	tt.Frame()
 	tt.Frame()
@@ -91,6 +94,7 @@ func TestMT5ReduceTakesEveryPositionOver(t *testing.T) {
 	// A position from another program is taken over as well.
 	foreign := mt5trade.Position{Ticket: 776216111, Symbol: "XAUUSD", Side: mt5trade.Buy, Volume: 0.10, Magic: 12345}
 	s.Positions = append(s.Positions, foreign)
+	a.publishUI()
 	a.mt5ReduceArm("reduce", foreign, armFromPanel)
 	if s.Reduce.ArmedTicket != foreign.Ticket {
 		t.Fatalf("a position from another program was not armed: %q on #%d", s.Reduce.Armed, s.Reduce.ArmedTicket)
@@ -143,6 +147,7 @@ func TestMT5FifoAccountClosesOnlyTheOldest(t *testing.T) {
 	a, _, own, newer := mt5TestReduce(t)
 	s := a.mt5View()
 	s.Account.FIFO = true
+	a.publishUI()
 	if why := mt5FifoBlock(s, newer); why != lang.F("这个账户按最老的持仓先平：只能先平 #%d", own.Ticket) {
 		t.Fatalf("a newer position was let through on a FIFO account: %q", why)
 	}
@@ -150,6 +155,7 @@ func TestMT5FifoAccountClosesOnlyTheOldest(t *testing.T) {
 		t.Fatalf("the oldest position was refused: %s", why)
 	}
 	s.Account.FIFO = false
+	a.publishUI()
 	if why := mt5FifoBlock(s, newer); why != "" {
 		t.Fatalf("a hedge account refused a chosen position: %s", why)
 	}
@@ -217,6 +223,7 @@ func TestMT5ReducePanelListsEveryPosition(t *testing.T) {
 	shot(t, tt, "mt5-reduce-panel")
 	// The list is the chart's market alone.
 	s.Positions = append(s.Positions, mt5trade.Position{Ticket: 5, Symbol: "EURUSD", Volume: 1})
+	a.publishUI()
 	if got := a.mt5ReducePositions(); len(got) != 2 {
 		t.Fatalf("%d positions listed, want the two of this market", len(got))
 	}
@@ -255,6 +262,7 @@ func TestMT5ReduceStopsNamesThePriceTheLineStandsAt(t *testing.T) {
 	s := a.mt5View()
 	short.SL = mt5LinePrice(s.Spec, s.Spec.Bid+3+mt5LineSpread(s.Spec))
 	s.Positions = []mt5trade.Position{s.Positions[0], short}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 
@@ -419,6 +427,7 @@ func TestMT5ReducePanelClosesWhenTheMarketIsFlat(t *testing.T) {
 		t.Fatal("the panel did not open on its positions")
 	}
 	s.Positions = nil
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if s.Reduce.Open {
@@ -431,6 +440,7 @@ func TestMT5ReducePanelClosesWhenItIsIdle(t *testing.T) {
 	a, tt, _, _ := mt5TestReduce(t)
 	s := a.mt5View()
 	s.Reduce.Activity = time.Now().Add(-mt5ReduceIdle - time.Minute)
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if s.Reduce.Open {
@@ -467,6 +477,7 @@ func TestMT5ReduceIsOpenedFromTheToolbar(t *testing.T) {
 		t.Fatalf("the toolbar does not offer the position panel: %v", tt.Texts())
 	}
 	s.Open = true // the account panel, on top of the toolbar
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	offers := 0
@@ -505,11 +516,11 @@ func TestMT5ReducePanelIsDragged(t *testing.T) {
 		t.Fatalf("the panel's count of positions is not shown: %v", tt.Texts())
 	}
 	x, y := count.X+count.W/2, count.Y+count.H/2
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	tt.Frame()
-	tt.Move(x+60, y+40)
+	tt.MoveTo(testPoint(x+60, y+40))
 	tt.Frame()
-	tt.Release(x+60, y+40)
+	tt.Release(testPoint(x+60, y+40))
 	tt.Frame()
 	tt.Frame()
 	if !s.Reduce.Open {
@@ -523,11 +534,11 @@ func TestMT5ReducePanelIsDragged(t *testing.T) {
 		t.Fatalf("the panel was dragged out of the plot: %+v", moved)
 	}
 	// However far it is thrown, it stays where it can be caught again.
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	tt.Frame()
-	tt.Move(a.plotW*4, a.plotH*4)
+	tt.MoveTo(testPoint(a.plotW*4, a.plotH*4))
 	tt.Frame()
-	tt.Release(a.plotW*4, a.plotH*4)
+	tt.Release(testPoint(a.plotW*4, a.plotH*4))
 	tt.Frame()
 	tt.Frame()
 	if at := s.Reduce.PanelAt; at.X > a.plotW || at.Y > a.plotH {
@@ -553,11 +564,11 @@ func TestMT5ReducePanelMovesWhatIsPinnedToIt(t *testing.T) {
 	}
 	x, y := count.X+count.W/2, count.Y+count.H/2
 	const dx, dy = 40.0, 16.0
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	tt.Frame()
-	tt.Move(x+dx, y+dy)
+	tt.MoveTo(testPoint(x+dx, y+dy))
 	tt.Frame()
 	tt.Frame()
 	after, ok := tt.Find(lang.T("平仓"))
@@ -567,14 +578,14 @@ func TestMT5ReducePanelMovesWhatIsPinnedToIt(t *testing.T) {
 	if gx, gy := float64(after.X-before.X), float64(after.Y-before.Y); math.Abs(gx-dx) > 2 || math.Abs(gy-dy) > 2 {
 		t.Fatalf("the panel's buttons moved (%.1f, %.1f) for a drag of (%.0f, %.0f)", gx, gy, dx, dy)
 	}
-	tt.Release(x+dx, y+dy)
+	tt.Release(testPoint(x+dx, y+dy))
 	tt.Frame()
 	// A tip is placed from the box its button was laid out in, so the boxes
 	// having moved (above) is what carries the tips along. The pointer can
 	// still find the button where it now is, and its tip is on it.
 	if btn, ok := tt.Find(lang.T("减仓")); ok {
 		tx, ty := btn.X+btn.W/2, btn.Y+btn.H/2
-		tt.Move(tx, ty)
+		tt.MoveTo(testPoint(tx, ty))
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -594,16 +605,16 @@ func TestMT5ReducePanelMovesWhatIsPinnedToIt(t *testing.T) {
 	// A press on a button is the button's: the panel stays where it is.
 	held := s.Reduce.PanelAt
 	bx, by := after.X+after.W/2, after.Y+after.H/2
-	tt.Move(bx, by)
+	tt.MoveTo(testPoint(bx, by))
 	tt.Frame()
-	tt.Press(bx, by)
+	tt.Press(testPoint(bx, by), 0)
 	tt.Frame()
-	tt.Move(bx+20, by+10)
+	tt.MoveTo(testPoint(bx+20, by+10))
 	tt.Frame()
 	if moved := s.Reduce.PanelAt; moved != held {
 		t.Fatalf("a press on 平仓 moved the panel from %+v to %+v", held, moved)
 	}
-	tt.Release(bx+20, by+10)
+	tt.Release(testPoint(bx+20, by+10))
 	tt.Frame()
 }
 
@@ -619,7 +630,7 @@ func TestMT5ReduceButtonLightsUpUnderThePointer(t *testing.T) {
 	}
 	x, y := b.X+b.W/2, b.Y+b.H-4
 	rest := mt5Spread(mt5Pixel(tt, x, y))
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
 	tt.Frame()
 	hot := mt5Spread(mt5Pixel(tt, x, y))
@@ -634,7 +645,7 @@ func TestMT5ReduceButtonLightsUpUnderThePointer(t *testing.T) {
 	// that has been pressed once must not look like one only pointed at.
 	if flat, ok := tt.Find(lang.T("平仓")); ok {
 		fx, fy := flat.X+flat.W/2, flat.Y+flat.H-4
-		tt.Move(fx, fy)
+		tt.MoveTo(testPoint(fx, fy))
 		tt.Frame()
 		tt.Frame()
 		shot(t, tt, "mt5-reduce-hover-red")

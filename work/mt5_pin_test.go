@@ -51,24 +51,31 @@ func mt5PinApp(t *testing.T) (*application, *ui.Tester) {
 	// reaches the next one.
 	*s = mt5TradeState{Confirm: true}
 	s.On = true
+	a.publishUI()
 	s.Terminal = "60150934 - TradeMaxGlobal-Demo: 模拟账户 - Hedge - TradeMax Global Limited - [XAUUSD,M5]"
+	a.publishUI()
 	s.Login = 60150934
+	a.publishUI()
 	s.Account = mt5trade.Account{
 		Login: 60150934, Server: "TradeMaxGlobal-Demo", Demo: true,
 		Currency: "USD", Balance: 15156.27, Equity: 15156.27, FreeMargin: 15000,
 		Leverage: 500, Trading: true, Expert: true, Hedge: true,
 	}
+	a.publishUI()
 	s.Spec = mt5trade.Spec{
 		Symbol: "XAUUSD", Digits: 2, Point: 0.01, MinVolume: 0.01, VolumeStep: 0.01,
 		MaxVolume: 80, Bid: 3782.55, Ask: 3782.86, FillingMode: 2, TradeMode: 4,
 		TickSize: 0.01, TickValue: 1,
 	}
+	a.publishUI()
 	// A shape that stands in the plot: the band spans every chart at once, so
 	// there is nothing about it to pin. This is the card's behaviour the pin
 	// is for — the bar stays on the chart that was worked in while the others
 	// are read.
 	a.set.MT5Bar = mt5BarCard
+	a.publishUI()
 	s.Side, s.Volume = mt5trade.Buy, "0.01"
+	a.publishUI()
 	withMT5Terminals(t, []market.MT5Terminal{{Title: s.Terminal}})
 	a.setActive(0)
 	return a, newTester(a, false)
@@ -165,6 +172,7 @@ func TestMT5PinButtonOnlyOnALayout(t *testing.T) {
 	s := a.mt5View()
 	*s = mt5TradeState{Confirm: true}
 	s.On = true
+	a.publishUI()
 	a.on(a.cells[0], func() {
 		a.open("MT5:XAUUSD", "1h")
 		a.loading, a.bars, a.atStart, a.stream = false, fakeBars(300, 3_600_000), true, live

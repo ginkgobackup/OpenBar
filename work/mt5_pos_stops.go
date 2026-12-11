@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -407,7 +408,7 @@ func (a *application) mt5StopTagYs(levels []mt5PosStop) []float32 {
 // number is a press on the line — the line is what is taken, and dragging it is
 // what moves it. Its ✕ takes the stop off the server, which used to mean taking
 // the line in hand and then pressing another button.
-func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5PosStopsOverlay(t *ui.Theme, k palette) {
 	if !a.mt5ChartVisible() {
 		return
 	}
@@ -422,16 +423,20 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		s.StopPad = mt5Pad{}
 		return
 	}
-	// Which position the pointer names: the pill it is on, this frame, or the
-	// tag it was on when the last frame was built. Everything drawn here is
-	// read against it, so that a stop says whether it belongs to the position
-	// the pointer is on.
+	// Which position the pointer names: the pill it is on, or the tag it is
+	// on. Both are written by the pointer itself (mt5UpdateHover), since a
+	// tag lets the presses through to the chart under it and an element the
+	// pointer passes through is one no hover reaches. Everything drawn here
+	// is read against it, so that a stop says whether it belongs to the
+	// position the pointer is on.
 	named := mt5Named(s)
-	was := s.HoverStop
-	s.HoverStop = 0
-	// The hover is this frame's, as the tags are this frame's: a pointer that
-	// has left a tag left the lock it held there.
+	// A lock is held by being read: the rows below say which one the pointer
+	// is on, and a frame that says nothing on the way out is a lock that
+	// nobody is holding any more. The clock is wound by the row that finds
+	// the pointer, so a trader reading a price does not have the lock shut
+	// under the hand.
 	s.StopLock.Hover = false
+	a.mt5DropPointerBoxes(mt5BoxStop)
 	ys := a.mt5StopTagYs(s.StopLevels)
 	for i := range s.StopLevels {
 		lv := s.StopLevels[i]
@@ -465,21 +470,20 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		// where the line is what is taken and a drag is what moves it, and
 		// the hover the tag lights on is read from where the pointer is
 		// rather than from what it is over.
-		row := ui.Row(c.Key(lv.Key)).Absolute().Right(axisW+8).Top(tagY).Height(mt5StopTagH).
-			Padding(0, 6).Gap(5).AlignItems(ui.Center).Radius(4).Background(k.field).
-			Border(1, k.line).PassThrough().
+		row := ui.Row().Key(lv.Key).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(tagY), mygostyle.Height(mt5StopTagH), mygostyle.Padding(0, 6), mygostyle.Gap(5), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).PassThrough(true).
 			// The name says whose stop it is, and which: the tag itself has
 			// room for two letters and a price.
-			Label(lang.F("%s #%d %s", mt5StopName(lv.Which), lv.Ticket, mt5PriceText(lv.Price, s.Spec.Digits)))
-		_, _, hover := row.PointerPosition()
+			Label(lang.F("%s #%d %s", mt5StopName(lv.Which), lv.Ticket, mt5PriceText(lv.Price, s.Spec.Digits))).
+			// Where it is drawn is what the pointer is read against: the
+			// tag lets the presses through to the chart under it.
+			DrawOver(a.mt5KeepPointerBox(mt5PointerBox{Kind: mt5BoxStop, Key: lv.Key, Ticket: lv.Ticket, Which: lv.Which}))
+		hover := s.HoverStop == lv.Ticket && s.HoverStopWhich == lv.Which
 		if hover {
-			// A pointer on it means this position is the one being read,
-			// whatever the last frame said: its pill and its other stop
-			// light with it in the frame that follows.
+			// A pointer on it means this position is the one being read: its
+			// pill and its other stop light with it.
 			named = lv.Ticket
-			s.HoverStop = lv.Ticket
-			// A lock being read is not a lock left alone: the clock runs
-			// from the last frame that found the pointer on the tag.
+			// And a pointer on the tag of a line whose padlock is open is
+			// what holds that lock open.
 			if s.StopLock.holds(lv.Ticket, lv.Which) {
 				s.StopLock.Hover = true
 				s.StopLock.At = time.Now()
@@ -493,18 +497,18 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		col = mt5Dim(dim, col)
 		switch {
 		case carried:
-			row.Border(1, col.Alpha(0.9))
+			row.Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.9)))
 		case lit:
 			// The tag borrows the colour of its own line: two stops of one
 			// position then read as a pair without the ticket being read.
-			row.Background(col.Alpha(0.14)).Border(1, col.Alpha(0.95))
+			row.Style(mygostyle.Background(col.Alpha(0.14)), mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.95)))
 		case dim:
-			row.Background(k.field.Alpha(0.55)).Border(1, col.Alpha(0.18))
+			row.Style(mygostyle.Background(k.field.Alpha(0.55)), mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.18)))
 		default:
-			row.Border(1, col.Alpha(0.45))
+			row.Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.45)))
 		}
 		if hover {
-			row.Background(k.chip)
+			row.Style(mygostyle.Background(k.chip))
 		}
 		// The tag is a read-out, not a button: the line under it is what the
 		// pointer takes, and the tag says which line that is. Nothing here
@@ -528,42 +532,40 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 				// press is read by the module's own input, before anything
 				// laid over the chart can take it, and before the pointer
 				// is a button held down and no longer a pointer on a tag.
-				b := mt5PillButton(c, k, lv.Key+"-lock", said, mark, col, open, false).PassThrough()
-				if box := b.Bounds(); box.W > 0 && box.H > 0 {
-					s.StopPad = mt5Pad{Ticket: lv.Ticket, Which: lv.Which, R: box}
-				}
+				// The box is taken as it paints: at the build the element
+				// has not been laid out yet, and a box read there is none.
+				mt5PillButton(k, lv.Key+"-lock", said, mark, col, open, false).PassThrough(true).
+					DrawOver(func(_ *ui.Painter, r ui.Rect) {
+						if r.W > 0 && r.H > 0 {
+							s.StopPad = mt5Pad{Ticket: lv.Ticket, Which: lv.Which, R: r}
+						}
+					})
 			}
-			ui.Icon(c, gripIcon).Size(9, 9).TextColor(col.Alpha(0.5)).PassThrough()
-			fixedText(c, span(mt5StopShort(lv.Which), 10.5, col, 650)).PassThrough()
-			fixedText(c, span(mt5PriceText(lv.Price, s.Spec.Digits), 11, mt5Dim(dim, t.Text), 400)).PassThrough()
+			ui.Icon(gripIcon).Style(mygostyle.Width(9), mygostyle.Height(9), mygostyle.TextColor(col.Alpha(0.5))).PassThrough(true)
+			fixedText(span(mt5StopShort(lv.Which), 10.5, col, 650)).PassThrough(true)
+			fixedText(span(mt5PriceText(lv.Price, s.Spec.Digits), 11, mt5Dim(dim, t.Text), 400)).PassThrough(true)
 			// What the stop is worth if it is the price that closes the
 			// position: the number the line is placed for, and the one that
 			// changes while it is being dragged. It carries no tip of its
 			// own: a number that took the pointer would be a dead spot in
 			// the middle of the handle.
 			if est, ok := mt5ProfitAtChart(s.Spec, lv.Pos, lv.Price); ok {
-				fixedText(c, span(mt5SignedMoney(est, s.Account.Currency), 10.5, mt5Dim(dim, k.move(est)), 500)).PassThrough()
+				fixedText(span(mt5SignedMoney(est, s.Account.Currency), 10.5, mt5Dim(dim, k.move(est)), 500)).PassThrough(true)
 			}
 			if hint != "" {
-				fixedText(c, span(hint, 10.5, ink, 600)).PassThrough()
+				fixedText(span(hint, 10.5, ink, 600)).PassThrough(true)
 			}
 			if hover && !carried {
-				b := mt5PillButton(c, k, lv.Key+"-off",
+				b := mt5PillButton(k, lv.Key+"-off",
 					lang.F("把 #%d 的%s从服务器上删掉", lv.Ticket, mt5StopName(lv.Which)),
 					clearIcon, k.down, false, !a.mt5CanWrite())
-				if b.Clicked() {
+				b.OnClick(func() {
+					defer a.publishUI()
 					target, which := lv.Pos, lv.Which
-					a.afterBuild(func() { a.mt5StopRemoveAt(target, which) })
-				}
+					a.mt5StopRemoveAt(target, which)
+				})
 			}
 		})
-	}
-	// The pills were built before these, so one of them lighting from a tag
-	// takes the frame after this one: a pointer that comes to rest on a tag is
-	// a pointer that may send nothing else, and the frame it lit would never
-	// be drawn without asking for it.
-	if s.HoverStop != was {
-		c.Invalidate()
 	}
 	// The tags have said where the pointer is, so this is the frame that can
 	// tell a lock still being read from one nobody has touched.
@@ -600,21 +602,19 @@ func (a *application) mt5PosStopsOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		// market the line can never be stood down from. So it passes the
 		// pointer to the chart and the chart's own press stands the line.
 		// Escape is the way out, as it is for every line in hand.
-		row := ui.Row(c.Key(gv.Key)).Absolute().Right(axisW+8).Top(gv.Y).Height(mt5StopTagH).
-			Padding(0, 6).Gap(5).AlignItems(ui.Center).Radius(4).Background(k.field).
-			Border(1, col.Alpha(0.6)).PassThrough().
+		row := ui.Row().Key(gv.Key).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(gv.Y), mygostyle.Height(mt5StopTagH), mygostyle.Padding(0, 6), mygostyle.Gap(5), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.6))).PassThrough(true).
 			Label(lang.F("%s %s", name, mt5PriceText(gv.Price, s.Spec.Digits)))
 		row.Children(func() {
-			fixedText(c, span(name, 10.5, col, 650)).PassThrough()
-			fixedText(c, span(mt5PriceText(gv.Price, s.Spec.Digits), 11, t.Text, 400)).PassThrough()
+			fixedText(span(name, 10.5, col, 650)).PassThrough(true)
+			fixedText(span(mt5PriceText(gv.Price, s.Spec.Digits), 11, t.Text, 400)).PassThrough(true)
 			// The risk or the reward of the line as it stands: a stop is
 			// placed at a price because of what it costs, and that is worth
 			// reading before the press that commits it.
 			if est, ok := mt5ProfitAtChart(s.Spec, gv.Pos, gv.Price); ok {
-				fixedText(c, span(mt5SignedMoney(est, s.Account.Currency), 10.5, k.move(est), 500)).PassThrough()
+				fixedText(span(mt5SignedMoney(est, s.Account.Currency), 10.5, k.move(est), 500)).PassThrough(true)
 			}
 			if hint != "" {
-				fixedText(c, span(hint, 10.5, ink, 600)).PassThrough()
+				fixedText(span(hint, 10.5, ink, 600)).PassThrough(true)
 			}
 		})
 	}
@@ -708,7 +708,7 @@ func mt5StopShort(which int) string {
 // click is a line nothing happened to. A line being drawn follows the pointer
 // without a button and is stood by a press. It reports whether it took the
 // event.
-func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
+func (a *application) mt5PosStopInput(ev ui.PointerEvent, inPlot bool) bool {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() || !a.mapReady() {
 		return false
@@ -720,7 +720,7 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 	// The padlock is pressed by where it was drawn, before any line is taken:
 	// it is drawn while the pointer is on its tag, and the press is the frame
 	// in which the pointer is a button held down — see mt5Pad.
-	if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+	if ev.Kind == ui.PointerPress && ev.Button == 0 {
 		if pad := s.StopPad; pad.hits(ev.X+a.bounds.X, ev.Y+a.bounds.Y) {
 			a.mt5StopToggleLock(pad.Ticket, pad.Which)
 			a.repaint()
@@ -730,10 +730,10 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 	// A lock follows the pointer even with no line in hand: it is held by a
 	// pointer within reach of the line it names, and shut by one that has
 	// walked off it.
-	if s.StopCarry == nil && ev.Kind == ui.InputPointerMove {
+	if s.StopCarry == nil && ev.Kind == ui.PointerMove {
 		a.mt5StopLockLeave(ev.Y)
 	}
-	if s.StopCarry == nil && ev.Kind != ui.InputPointerDown {
+	if s.StopCarry == nil && ev.Kind != ui.PointerPress {
 		return false
 	}
 	// The lines drawn for the next order are the pointer's while they are
@@ -743,7 +743,7 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 	}
 	m := a.mapper()
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button != 0 || !inPlot {
 			return false
 		}
@@ -787,7 +787,7 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 			From: lv.Price, Symbol: lv.Pos.Symbol, PressY: ev.Y,
 		}
 		return true
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if s.StopCarry == nil {
 			return false
 		}
@@ -816,7 +816,7 @@ func (a *application) mt5PosStopInput(ev ui.InputEvent, inPlot bool) bool {
 			}
 		}
 		return true
-	case ui.InputPointerUp:
+	case ui.PointerRelease:
 		// The release is what puts a dragged stop down, and putting it down
 		// is what sends it: one press and one drag are the whole gesture,
 		// the way a terminal holds a line to the pointer. A line let go of
@@ -921,6 +921,10 @@ func (a *application) mt5StopCommit() {
 // and clear of the price, so that it can be seen; which of the two it becomes
 // is read from where it is put, not chosen beforehand.
 func (a *application) mt5StopPlace(p mt5trade.Position) {
+	// The line is painted from this state rather than built from it, so the
+	// write has to ask for the frame: a line nobody is shown is a line
+	// nobody can put down.
+	defer a.publishUI()
 	s := a.mt5View()
 	if !a.mt5ChartVisible() || !a.mapReady() {
 		s.Message = lang.T("MT5 下单只能在 MetaTrader 5 的品种图上")

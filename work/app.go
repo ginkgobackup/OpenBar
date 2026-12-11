@@ -43,16 +43,18 @@ const (
 // application is the window's state. Everything here belongs to the main
 // thread: background work hands its results over with post.
 type application struct {
-	bin   market.Binance
-	yahoo market.Yahoo     // CME futures and US stocks
-	east  market.Eastmoney // the search by Chinese names
-	tq    *market.TqSdk    // China's futures, with a 快期 account
-	mt5   *market.MT5      // a MetaTrader 5 terminal on this machine, Windows only
+	chartContext *ui.Context
+	bin          market.Binance
+	yahoo        market.Yahoo     // CME futures and US stocks
+	east         market.Eastmoney // the search by Chinese names
+	tq           *market.TqSdk    // China's futures, with a 快期 account
+	mt5          *market.MT5      // a MetaTrader 5 terminal on this machine, Windows only
 	// reopenMT5 opens every MT5 chart again, on the terminal the feed is
 	// bound to now: what was read from the last account is not what this one
 	// quotes. It is a field rather than a call because a test that opens a
 	// chart loses the bars it drew and starts a feed there is no terminal for.
 	reopenMT5 func()
+	postModel func(func()) // dispatch on the main thread without requesting a window frame
 	post      func(func()) // runs fn on the main thread
 	spawn     func(func()) // starts background work; the tests drop it
 	file      string
@@ -100,6 +102,7 @@ type application struct {
 	// The symbol search over the charts: open, shown last frame, and whether
 	// it is adding a comparison overlay instead of switching the main symbol.
 	symSearch, symShown, symSearchCompare bool
+	exMenu                                bool    // the symbol search's menu of exchanges is open
 	winW                                  float32 // the window's width in the content's DIPs, as the last frame had it
 	bar                                   barFit  // how much the top bar folds to fit
 	watchBand                             ui.Rect // the watchlist's band under the charts, as the last frame had it
@@ -107,44 +110,52 @@ type application struct {
 	clock                                 int64   // Binance's clock minus this machine's, ms
 
 	// The watchlist and the search.
-	infos      map[string]market.Symbol
-	quotes     map[string]market.Ticker
-	all        []market.Ticker
-	allState   int             // 0 not asked, 1 loading, 2 loaded, 3 failed
-	perps      []market.Ticker // every perpetual, for the search
-	perpState  int             // as allState
-	others     []market.Ticker // the other exchanges' markets, for the search
-	funding    market.Funding  // the perpetual on the chart's, once in
-	fundingOf  string          // whose funding is in funding
-	searchKind string          // the watchlist search's section shown whole, empty for every one
-	query      string          // what is typed in the search box
-	qb         searchBox       // the box's caret, selection and composition
-	stopWatch  context.CancelFunc
-	icons      icons                          // the coins' icons
-	usFound    map[string][]market.Instrument // Yahoo's answers for US stocks, by query, until usList is in
-	usNames    map[string]string              // the stocks' names, from those answers
-	usAsking   string                         // the query being asked
-	zhFound    map[string][]market.Instrument // what Eastmoney's search found for queries in Chinese, by query
-	zhNames    map[string]string              // the US stocks' Chinese names, from those answers
-	zhAsking   string                         // the query being asked
-	usList     []market.Instrument            // the US stocks and ETFs, from Nasdaq's list
-	usByID     map[string]int                 // where in usList each ID is
-	usLoading  bool
-	usFailed   time.Time // when the list last did not come
-	usFetch    func(context.Context) ([]byte, error)
-	mt5Listed  []market.MT5Symbol // the MT5 terminal's markets, beyond the known ones
-	mt5Asking  bool
-	mt5Asked   time.Time
+	infos     map[string]market.Symbol
+	quotes    map[string]market.Ticker
+	all       []market.Ticker
+	allState  int             // 0 not asked, 1 loading, 2 loaded, 3 failed
+	perps     []market.Ticker // every perpetual, for the search
+	perpState int             // as allState
+	others    []market.Ticker // the other exchanges' markets, for the search
+	funding   market.Funding  // the perpetual on the chart's, once in
+	fundingOf string          // whose funding is in funding
+	query     string          // what is typed in the search box
+	qb        searchBox       // the box's caret, selection and composition
+	stopWatch context.CancelFunc
+	icons     icons                          // the coins' icons
+	usFound   map[string][]market.Instrument // Yahoo's answers for US stocks, by query, until usList is in
+	usNames   map[string]string              // the stocks' names, from those answers
+	usAsking  string                         // the query being asked
+	zhFound   map[string][]market.Instrument // what Eastmoney's search found for queries in Chinese, by query
+	zhNames   map[string]string              // the US stocks' Chinese names, from those answers
+	zhAsking  string                         // the query being asked
+	usList    []market.Instrument            // the US stocks and ETFs, from Nasdaq's list
+	usByID    map[string]int                 // where in usList each ID is
+	usLoading bool
+	usFailed  time.Time // when the list last did not come
+	usFetch   func(context.Context) ([]byte, error)
+	mt5Listed []market.MT5Symbol // the MT5 terminal's markets, beyond the known ones
+	mt5Asking bool
+	mt5Asked  time.Time
 	// The search's instrument lists, cached on disk so it works before they
 	// come. The fetchers are fields so it can be tested without a network.
 	allFetch, perpFetch, othersFetch func(context.Context) ([]market.Ticker, error)
 	searchGen                        int // grows as what the search looks through changes
-	watchList                        ui.ListState
+	watchRevision                    *ui.Signal[int]
+	mt5Revision                      *ui.Signal[int]
+	mt5BumpPosted                    bool
+	mt5Boxes                         map[string]mt5PointerBox
+	mt5BoxSeq                        int
+	panelAt                          map[string]*mt5PanelHand
+	mt5BumpHeld                      bool
+	popupSignals                     map[*bool]*ui.Signal[bool]
+	uiReaders                        map[any]func()
+	foldSignal                       *ui.Signal[int]
+	legendLayout                     *ui.Signal[int]
 	found                            foundCache
-	priced                           map[string]time.Time // when the results' prices were asked for
-	dayOpens                         map[string]dayOpen   // Binance's markets' prices as the day began, by symbol
-	ext                              map[string]extState  // US stocks' pre-market and after-hours prices, by symbol
-	paper                            paperForm            // the live paper trading bar's order being made
+	dayOpens                         map[string]dayOpen  // Binance's markets' prices as the day began, by symbol
+	ext                              map[string]extState // US stocks' pre-market and after-hours prices, by symbol
+	paper                            paperForm           // the live paper trading bar's order being made
 	trading                          tradingState
 	realTrade                        realTradingState
 
@@ -177,19 +188,20 @@ type application struct {
 	clipSym string
 	// The column's text tools under 文字: their menu.
 	textMenu           bool
+	lineMenu, projMenu bool
 	brushMenu, fibMenu bool // and those under 画笔 and 斐波那契回撤
 	// The object tree: open.
 	treeOpen bool
 
 	// The indicators: the list to add them from and the dialog setting one,
-	// with it as it was, for 取消. later is what the frame being built
-	// changes once it is built.
+	// with it as it was, for 取消.
 	indList    bool
 	indQuery   string
 	indSeen    string
 	indIdx     int
 	indReveal  bool
 	indFocus   bool
+	indPage    string // the dialog's page: indPageFav, a category…; "" until it opens
 	indDialog  bool
 	indEditing bool
 	indEdit    int64
@@ -201,7 +213,6 @@ type application struct {
 	scr        screenerState
 	ob         orderBookState
 	gex        gexState
-	later      []func()
 
 	// A template or a workspace being named, to keep.
 	tplNaming, tplFocus bool
@@ -246,8 +257,6 @@ type application struct {
 	langBefore                                                                    string
 	lang                                                                          language
 	page                                                                          int
-	picks                                                                         map[string]*choice[string]
-	colors                                                                        map[string]*choice[ui.Color]
 
 	upd updates
 
@@ -262,10 +271,9 @@ type application struct {
 
 	intra    *intraday // the days' minutes, double-clicked open; nil closed
 	onCharts bool      // the pointer is over the charts, no dialog on top of them
-	// menuPrice is the price pressed on the candles, NaN off them: the chart
-	// menu's alert price, kept from the press because the pointer has left
-	// the candles by the time an item is chosen.
-	menuPrice float64
+	// menuDrawing is the drawing right-clicked, 0 for none: the menu puts it
+	// over or under the others and the candles.
+	menuDrawing int64
 
 	// The price alerts: the dialog and its form, the ⊕ by the price axis,
 	// each market's last price heard, for telling a crossing, and the
@@ -275,17 +283,18 @@ type application struct {
 
 	// 转到日期: open, the date typed, what is wrong with it, and whether
 	// its field takes the focus.
-	gotoOpen       bool
-	gotoText       string
-	gotoErr        string
-	gotoFocus      bool
-	plus           plusState
-	alertPrev      map[string]float64
-	indAlertPrev   map[int64]float64
-	indAlertSeen   map[int64]bool
-	indAlertSeries map[int64]*series
-	alertID        int64
-	webhookHTTP    *http.Client // posts the alerts' webhooks
+	gotoOpen        bool
+	gotoText        string
+	gotoErr         string
+	gotoFocus       bool
+	plus            plusState
+	alertPrev       map[string]float64
+	indAlertPrev    map[int64]float64
+	indAlertSeen    map[int64]bool
+	evaluatedAlerts []priceAlert
+	indAlertSeries  map[int64]*series
+	alertID         int64
+	webhookHTTP     *http.Client // posts the alerts' webhooks
 
 	// Per-symbol chart notes / trade journal: see notes.go.
 	notesOpen  bool
@@ -328,14 +337,12 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	a := &application{
 		bin: bin, yahoo: market.NewYahoo(bin.HTTP), east: market.Eastmoney{HTTP: bin.HTTP},
 		tq: tq, mt5: mt5, mt5SkewInput: skewInput, post: post, file: file, set: set,
-		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, priced: map[string]time.Time{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
+		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
 		usFetch:        func(ctx context.Context) ([]byte, error) { return market.USList(ctx, bin.HTTP) },
 		spawn:          func(f func()) { go f() },
 		infos:          map[string]market.Symbol{},
 		quotes:         map[string]market.Ticker{},
-		picks:          map[string]*choice[string]{},
-		colors:         map[string]*choice[ui.Color]{},
 		ptTimes:        map[string]*string{},
 		feeds:          map[string]*sharedFeed{},
 		nextID:         maxDrawingID(set.Drawings),
@@ -355,7 +362,6 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		saveXLSX:       func(string, []byte) (string, error) { return "", nil },
 		icons:          newIcons("", bin.Icons, bin.Icon),
 		lang:           ownLanguage(),
-		menuPrice:      math.NaN(),
 	}
 	// Read the clients at call time: tests and proxies can replace them after
 	// the application is built.
@@ -400,6 +406,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	a.symTab = -1
 	a.active, a.maxed = min(max(set.Active, 0), len(a.cells)-1), -1
 	a.cell = a.activeCell()
+	a.post = func(fn func()) { post(func() { fn(); a.publishUI() }) }
 	return a
 }
 
@@ -461,7 +468,19 @@ func (a *application) openTab(t *tab) {
 // shutdown cancels background scans, compare streams, order book polling, and the local API server when the window closes.
 func (a *application) shutdown() {
 	for _, cl := range a.allCells() {
-		a.on(cl, a.stopCompares)
+		a.on(cl, a.park)
+	}
+	for sym, f := range a.books {
+		f.stop()
+		delete(a.books, sym)
+	}
+	for sym, f := range a.liqs {
+		f.stop()
+		delete(a.liqs, sym)
+	}
+	if a.stopWatch != nil {
+		a.stopWatch()
+		a.stopWatch = nil
 	}
 	a.closeScreener()
 	a.stopOrderBook()
@@ -473,10 +492,47 @@ func (a *application) shutdown() {
 	a.stopMT5ReduceWatch()
 }
 
+// refreshQuoteContext follows the markets whose session opens or extended prices are shown.
+func (a *application) refreshQuoteContext() {
+	sym := a.activeCell().symbol
+	syms := append(append(a.watchedSymbols(), sym), a.tabSymbols()...)
+	day := a.dayStart(time.Now())
+	maps.DeleteFunc(a.dayOpens, func(_ string, o dayOpen) bool { return o.day != day })
+	a.askDayOpens(syms)
+	a.askExtended(sym)
+	const extLimit = 128
+	if len(a.ext) > extLimit {
+		keep := make(map[string]bool, len(syms))
+		for _, s := range syms {
+			keep[s] = true
+		}
+		for _, c := range a.allCells() {
+			keep[c.symbol] = true
+		}
+		maps.DeleteFunc(a.ext, func(s string, _ extState) bool { return !keep[s] })
+	}
+}
+
 // save writes the settings, the charts' as they are. While the settings
 // dialog is open the chart is saved as it was: what the dialog shows is
 // 确认's to keep.
 func (a *application) save() {
+	a.syncIndicatorAlerts()
+	if a.chartContext != nil {
+		a.refreshQuoteContext()
+		a.on(a.activeCell(), a.strategySignalHook)
+		a.syncBooks()
+		a.syncLiqs()
+		for _, cl := range a.cells {
+			if cl.chartEl.Valid() {
+				a.on(cl, a.syncChart)
+				cl.legendRevision.Set(cl.legendRevision.Peek() + 1)
+				cl.repaintData()
+			}
+		}
+	}
+	defer a.publishUI()
+	a.refreshWatch()
 	if err := saveSettings(a.file, a.current()); err != nil {
 		a.saveErr = err.Error()
 		if !a.saveRetry {
@@ -519,7 +575,6 @@ func (a *application) current() settings {
 // feed another cell has for them, if one does.
 func (a *application) open(sym, iv string) {
 	a.park()
-	a.gen++
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	changed := sym != a.symbol
 	if changed { // undo stays with the market it was done on
@@ -570,11 +625,23 @@ func (a *application) open(sym, iv string) {
 // park stops the cell's requests: what is on its way, and its feed unless
 // another cell takes it. The cell keeps its market, for showing it again.
 func (a *application) park() {
+	a.gen++ // Discard callbacks already posted by the old subscriptions.
 	if a.stop != nil {
 		a.stop()
 		a.stop = nil
 	}
 	a.stopCompares()
+	a.stopLiqMap()
+	a.stopDerivs()
+	if a.fp != nil {
+		a.saveFootprint(a.fp)
+		a.fp.stop()
+		a.fp = nil
+	}
+	if a.sp != nil {
+		a.sp.stop()
+		a.sp = nil
+	}
 	a.leaveFeed()
 }
 
@@ -591,7 +658,7 @@ func (a *application) followFunding(ctx context.Context, f *sharedFeed, perp mar
 		got, err := perp.Funding(ctx, sym)
 		got.Hours = hours
 		if err == nil {
-			a.post(func() {
+			a.postStream(sym, nil, func() {
 				a.each(f, func() { a.funding, a.fundingOf = got, sym })
 			})
 		}
@@ -615,17 +682,22 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 	if ctx.Err() != nil {
 		return
 	}
-	a.post(func() {
+	a.postStream(sym, nil, func() {
 		if err != nil && a.feeds[f.key] == f {
 			delete(a.feeds, f.key)
 		}
+		page := &feedPage{bars: slices.Clone(bars)}
 		a.each(f, func() {
 			a.loading = false
 			if err != nil {
 				a.err = shorten(errText(err), 160)
 				return
 			}
-			a.bars, a.atStart = slices.Clone(bars), len(bars) < 1000
+			a.feedPage, a.bars, a.atStart = page, page.bars, len(bars) < 1000
+			a.historyChanged()
+			if a.cell == a.activeCell() {
+				a.strategySignalHook()
+			}
 		})
 		if err == nil {
 			a.seedIndicatorAlerts(sym, iv, bars)
@@ -639,16 +711,20 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 		heard := false
 		feed.Stream(ctx, sym, iv, func(bar market.Bar, closed bool, _ int64) {
 			heard = true
-			a.post(func() {
+			a.postStream(sym, nil, func() {
+				a.receiveBars(f, []market.Bar{bar}, false)
 				var liveBars []market.Bar
 				a.each(f, func() {
 					a.stream = live
-					a.addBars([]market.Bar{bar})
+					if a.cell == a.activeCell() {
+						a.strategySignalHook()
+					}
 					liveBars = a.live()
 					// The watchlist's quote keeps up with the chart's newest bar.
 					if q, ok := a.quotes[sym]; ok && bar.T == liveBars[len(liveBars)-1].T && a.fresherThanQuote(bar) {
 						q.Last = bar.C
 						a.quotes[sym] = q
+						a.refreshWatch()
 					}
 				})
 				a.onPrice(sym, bar.C)
@@ -663,7 +739,7 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 		if heard {
 			pause = time.Second
 		}
-		a.post(func() {
+		a.postStream(sym, nil, func() {
 			a.each(f, func() { a.stream = reconnecting })
 		})
 		select {
@@ -673,19 +749,54 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 		}
 		pause = min(pause*2, 30*time.Second)
 		if got, err := feed.Klines(ctx, sym, iv, 0, 1000); err == nil && len(got) > 0 {
-			a.post(func() {
-				a.each(f, func() {
-					// Away longer than a page: start over rather than leave a
-					// hole, the replay of the bars before it too.
-					if live := a.live(); len(live) == 0 || got[0].T > live[len(live)-1].T {
-						a.replay, a.glide = replayState{}, glide{}
-						a.bars, a.atStart, a.view.offset = slices.Clone(got), len(got) < 1000, a.home()
-						return
-					}
-					a.addBars(got)
-				})
+			a.postStream(sym, nil, func() {
+				a.receiveBars(f, got, true)
 			})
 		}
+	}
+}
+
+// receiveBars merges each feed-owned page once. A cell that loaded an older
+// page has a different start, and a replay displays its own cut of the page.
+func (a *application) receiveBars(f *sharedFeed, got []market.Bar, refetch bool) {
+	var bricks map[*cell]int
+	if a.set.Chart.Type == "renko" {
+		for _, c := range f.cells {
+			if c.view.offset < 0 && !c.replay.active && (c.feedPage != nil || refetch) {
+				if bricks == nil {
+					bricks = make(map[*cell]int)
+				}
+				a.on(c, func() { before, _ := a.displayBars(); bricks[c] = len(before) })
+			}
+		}
+	}
+	f.revision++
+	for _, c := range f.cells {
+		a.on(c, func() {
+			p := c.feedPage
+			if p == nil && !refetch {
+				a.addBars(got)
+			} else {
+				if p == nil {
+					p = &feedPage{bars: c.live()}
+					c.feedPage = p
+				}
+				p.update(f.revision, got, refetch)
+				switch {
+				case p.reset:
+					c.replay, c.glide = replayState{}, glide{}
+					c.bars, c.atStart, c.view.offset = p.bars, len(got) < 1000, a.home()
+				case c.replay.active:
+					c.replay.full = p.bars
+				default:
+					c.bars = p.bars
+					a.scrollAfterMerge(p.added, bricks[c])
+				}
+			}
+			if a.set.Chart.Type == "renko" && c.view.offset < 0 && !slices.Contains(a.cells, c) {
+				c.dispCache = displayBarCache{}
+			}
+		})
 	}
 }
 
@@ -705,8 +816,12 @@ func (a *application) addBars(got []market.Bar) {
 	}
 	var added int
 	a.bars, added = merge(a.bars, got)
+	a.scrollAfterMerge(added, beforeN)
+}
+
+func (a *application) scrollAfterMerge(added, beforeN int) {
 	if a.view.offset < 0 {
-		if renkoScrolled {
+		if a.set.Chart.Type == "renko" {
 			if beforeN > 0 {
 				afterBars, _ := a.displayBars()
 				added = len(afterBars) - beforeN
@@ -766,6 +881,9 @@ func (a *application) loadOlder() {
 // olderCame puts the page before the first bar in front of it.
 func (a *application) olderCame(got []market.Bar, err error) {
 	a.older = false
+	if err == nil {
+		defer a.historyChanged()
+	}
 	if a.replay.active { // asked before the cut: asked again after the replay
 		return
 	}
@@ -802,6 +920,9 @@ func (a *application) olderCame(got []market.Bar, err error) {
 		}
 	}
 	a.bars = append(got, a.bars...)
+	if a.share != nil {
+		a.feedPage = &feedPage{bars: a.bars}
+	}
 	if pinRenko {
 		if after, _ := a.displayBars(); len(after) > 0 {
 			a.view.offset = indexAt(after, edgeT, a.intervalMs()) - float32(len(after)-1)
@@ -850,14 +971,13 @@ func (a *application) watchQuotes() {
 }
 
 // follow passes on the quotes of list at most twice a second, each time
-// all that came in since (each pass rebuilds the window), reconnecting with
+// all that came in since, reconnecting with
 // a growing pause until ctx ends.
 // Timers for quote batching and search debouncing (overridable in tests).
 var (
 	followFlushDelay = 500 * time.Millisecond
 	searchUSDelay    = 200 * time.Millisecond
 	searchZhDelay    = 150 * time.Millisecond
-	priceHitsDelay   = 150 * time.Millisecond
 )
 
 func (a *application) follow(ctx context.Context, feed market.Feed, list []string) {
@@ -872,6 +992,7 @@ func (a *application) follow(ctx context.Context, feed market.Feed, list []strin
 		if len(batch) > 0 {
 			a.post(func() {
 				maps.Copy(a.quotes, batch)
+				a.refreshWatch()
 				for _, t := range batch {
 					a.onPrice(t.Symbol, t.Last)
 				}
@@ -1008,6 +1129,7 @@ func (a *application) loadUS() {
 			byID[in.ID] = i
 		}
 		a.post(func() {
+			defer a.publishUI()
 			a.usLoading = false
 			if list == nil {
 				a.usFailed = time.Now()
@@ -1030,6 +1152,7 @@ func (a *application) searchUS(query string) {
 	a.spawn(func() {
 		time.Sleep(searchUSDelay)
 		a.post(func() {
+			defer a.publishUI()
 			if a.searchQuery() != q { // typed on: that query asks
 				if a.usAsking == q {
 					a.usAsking = ""
@@ -1041,6 +1164,7 @@ func (a *application) searchUS(query string) {
 				defer cancel()
 				found, err := a.yahoo.Search(ctx, q)
 				a.post(func() {
+					defer a.publishUI()
 					if a.usAsking == q {
 						a.usAsking = ""
 					}
@@ -1076,6 +1200,7 @@ func (a *application) searchZh(query string) {
 	a.spawn(func() {
 		time.Sleep(searchZhDelay)
 		a.post(func() {
+			defer a.publishUI()
 			if a.searchQuery() != q { // typed on: that query asks
 				if a.zhAsking == q {
 					a.zhAsking = ""
@@ -1087,6 +1212,7 @@ func (a *application) searchZh(query string) {
 				defer cancel()
 				got, err := a.east.Suggest(ctx, q, 30)
 				a.post(func() {
+					defer a.publishUI()
 					if a.zhAsking == q {
 						a.zhAsking = ""
 					}
@@ -1114,49 +1240,6 @@ func (a *application) searchZh(query string) {
 // share's 600795, Hong Kong's 00700.
 func codeQuery(q string) bool {
 	return len(q) >= 3 && !strings.ContainsFunc(q, func(r rune) bool { return r < '0' || r > '9' })
-}
-
-// priceHits asks Yahoo and Eastmoney for the prices of the futures, stocks
-// and indices among the first results that have none, a moment after the
-// typing stops: the results show at once, the prices a moment after.
-func (a *application) priceHits(q string, hits []market.Ticker) {
-	var ids []string
-	for _, h := range hits[:min(len(hits), 15)] {
-		if _, ok := a.quotes[h.Symbol]; !ok && market.IsListed(h.Symbol) && time.Since(a.priced[h.Symbol]) > 30*time.Second {
-			ids = append(ids, h.Symbol)
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	for _, id := range ids {
-		a.priced[id] = time.Now()
-	}
-	a.spawn(func() {
-		time.Sleep(priceHitsDelay)
-		a.post(func() {
-			if a.searchQuery() != q { // typed on: ask for these again when they show
-				for _, id := range ids {
-					delete(a.priced, id)
-				}
-				return
-			}
-			a.spawn(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				got, _ := a.yahoo.Quotes(ctx, ids) // each takes its own
-				more, _ := a.east.Quotes(ctx, ids)
-				got = append(got, more...)
-				a.post(func() {
-					for _, t := range got {
-						if _, ok := a.quotes[t.Symbol]; !ok { // the watchlist's own are fresher
-							a.quotes[t.Symbol] = t
-						}
-					}
-				})
-			})
-		})
-	})
 }
 
 // foundCache is the search's last results, for the query, the generation of
@@ -1312,10 +1395,12 @@ func (a *application) lookup(ctx context.Context, names []string) {
 		return
 	}
 	a.post(func() {
+		defer a.publishUI()
 		for _, s := range syms {
 			a.infos[s.Name] = s
 		}
 		a.searchGen++
+		a.refreshWatch()
 		a.writeSymbolCache(a.marketCacheFile("symbol-info.json"), a.infos)
 	})
 }
@@ -1338,6 +1423,7 @@ func (a *application) loadPerps() {
 		defer cancel()
 		all, err := a.perpFetch(ctx)
 		a.post(func() {
+			defer a.publishUI()
 			if err != nil {
 				a.perpState = 3
 				return
@@ -1354,7 +1440,10 @@ func (a *application) loadPerps() {
 func fetchOtherTickers(ctx context.Context, h *http.Client) ([]market.Ticker, error) {
 	feeds := make([]market.Crypto, 0, 2*(len(market.Exchanges)-1))
 	for _, ex := range market.Exchanges[1:] {
-		feeds = append(feeds, ex.Spot(h), ex.Perp(h))
+		if ex.Spot != nil {
+			feeds = append(feeds, ex.Spot(h))
+		}
+		feeds = append(feeds, ex.Perp(h))
 	}
 	got, errs := make([][]market.Ticker, len(feeds)), make([]error, len(feeds))
 	var wg sync.WaitGroup
@@ -1393,6 +1482,7 @@ func (a *application) loadExchanges() {
 		defer cancel()
 		all, err := a.othersFetch(ctx)
 		a.post(func() {
+			defer a.publishUI()
 			if err != nil {
 				return // the old list stays, without prices, until the venues answer
 			}
@@ -1420,6 +1510,7 @@ func (a *application) loadAll() {
 		defer cancel()
 		all, err := a.allFetch(ctx)
 		a.post(func() {
+			defer a.publishUI()
 			if err != nil {
 				a.allState = 3
 				return
@@ -1442,15 +1533,6 @@ func (a *application) syncClock() {
 	}
 	off := server - t0.Add(time.Since(t0)/2).UnixMilli()
 	a.post(func() { a.clock = off })
-}
-
-// pick shows sym and keeps it on the watchlist, at the top when it is new.
-func (a *application) pick(sym string) {
-	a.clearSearch()
-	a.watch(sym)
-	if sym != a.symbol {
-		a.openSynced(sym, a.interval)
-	}
 }
 
 // watch keeps sym on the watchlist shown, new at the top of its market's
@@ -1507,17 +1589,20 @@ func (a *application) unwatch(sym string) {
 
 // openSymSearch opens the symbol search over the charts, typed seed in it.
 func (a *application) openSymSearch(seed string) {
+	defer a.publishUI()
 	if a.symSearch {
 		return
 	}
 	a.clearSearch()
-	a.query, a.symSearch, a.symSearchCompare = seed, true, false
+	a.setSearchQuery(seed)
+	a.symSearch, a.symSearchCompare = true, false
 	a.qb.seed, a.qb.seeded = seed, time.Now()
 }
 
 // choose shows sym on the chart from the symbol search, which closes,
 // leaving the watchlist as it is. In compare mode it overlays sym instead.
 func (a *application) choose(sym string) {
+	defer a.publishUI()
 	compare := a.symSearchCompare
 	tab := a.symTab
 	a.symSearch, a.symSearchCompare, a.symTab = false, false, -1

@@ -25,6 +25,7 @@ func TestMT5BarShapesDrawEveryControlInsideThePlot(t *testing.T) {
 	} {
 		a, tt := mt5TestOpenIn(t, 1500, 900)
 		a.set.MT5Bar = style.key
+		a.publishUI()
 		tt.Frame()
 		tt.Frame()
 		if shown, _ := a.mt5BarShown(); shown != style.key {
@@ -106,6 +107,7 @@ func TestMT5BarShapeFallsBackToTheStripWhenThePlotIsSmall(t *testing.T) {
 		{mt5BarCapsule, mt5BarCapsule},
 	} {
 		a.set.MT5Bar = style.key
+		a.publishUI()
 		tt.Frame()
 		tt.Frame()
 		if shown, _ := a.mt5BarShown(); shown != style.want {
@@ -136,6 +138,7 @@ func TestMT5BarShapeFallsBackToTheStripWhenThePlotIsSmall(t *testing.T) {
 func TestMT5BarShapeCanBeDraggedOffTheCandles(t *testing.T) {
 	a, tt := mt5TestOpenIn(t, 1500, 900)
 	a.set.MT5Bar = mt5BarCard
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	bar, ok := tt.Find(lang.T("MT5 下单工具栏"))
@@ -146,11 +149,11 @@ func TestMT5BarShapeCanBeDraggedOffTheCandles(t *testing.T) {
 	// not on one of the buttons that stand in it.
 	x, y := bar.X+4, bar.Y+4
 	const dx, dy = 60.0, -80.0
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	tt.Frame()
-	tt.Move(x+dx, y+dy)
+	tt.MoveTo(testPoint(x+dx, y+dy))
 	tt.Frame()
 	tt.Frame()
 	held, ok := tt.Find(lang.T("MT5 下单工具栏"))
@@ -160,7 +163,7 @@ func TestMT5BarShapeCanBeDraggedOffTheCandles(t *testing.T) {
 	if gx, gy := float64(held.X-bar.X), float64(held.Y-bar.Y); gx != dx || gy != dy {
 		t.Fatalf("the card moved (%.1f, %.1f) for a drag of (%.0f, %.0f)", gx, gy, dx, dy)
 	}
-	tt.Release(x+dx, y+dy)
+	tt.Release(testPoint(x+dx, y+dy))
 	tt.Frame()
 	s := a.mt5View()
 	if s.BarAt.X == 0 && s.BarAt.Y == 0 {
@@ -172,16 +175,16 @@ func TestMT5BarShapeCanBeDraggedOffTheCandles(t *testing.T) {
 	// caught again: a card dragged under the price axis is a card whose 卖出
 	// cannot be pressed.
 	hold := func(px, py float32) {
-		tt.Press(px, py)
+		tt.Press(testPoint(px, py), 0)
 		tt.Frame()
 		for i := 0; i < 14; i++ {
 			px += 40
 			py += 40
-			tt.Move(px, py)
+			tt.MoveTo(testPoint(px, py))
 			tt.Frame()
 			tt.Frame()
 		}
-		tt.Release(px, py)
+		tt.Release(testPoint(px, py))
 		tt.Frame()
 		tt.Frame()
 	}
@@ -248,6 +251,7 @@ func TestMT5TopBandSpansEveryChartOfTheLayout(t *testing.T) {
 	a, tt := mt5TestOpenIn(t, 1500, 900)
 	a.setLayout("4")
 	a.set.MT5Bar = mt5BarTop
+	a.publishUI()
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
@@ -300,6 +304,7 @@ func TestMT5TopBandKeepsTheAccountPanelWhole(t *testing.T) {
 	a, tt := mt5TestOpenIn(t, 1500, 900)
 	a.setLayout("8")
 	a.set.MT5Bar = mt5BarTop
+	a.publishUI()
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
@@ -338,6 +343,7 @@ func TestMT5TopBandTakesTheRowsItsControlsNeed(t *testing.T) {
 	for _, w := range []int{960, 1100, 1500} {
 		a, tt := mt5TestOpenIn(t, w, 700)
 		a.set.MT5Bar = mt5BarTop
+		a.publishUI()
 		for i := 0; i < 3; i++ {
 			tt.Frame()
 		}
@@ -426,6 +432,7 @@ func TestMT5BarIsThePagesBandWhenNothingIsChosen(t *testing.T) {
 	// The strip asked for by name is the way back into the chart: nothing
 	// chosen would put the band there again, so the chip must say the strip.
 	a.set.MT5Bar = mt5BarStripAsked
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if shown, _ := a.mt5BarShown(); shown != mt5BarStrip {
@@ -473,6 +480,7 @@ func TestMT5BarShapeChipsStayPressableOnALayout(t *testing.T) {
 	a, tt := mt5TestOpenIn(t, 1500, 900)
 	a.setLayout("4")
 	a.set.MT5Bar = mt5BarStripAsked
+	a.publishUI()
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
@@ -516,6 +524,7 @@ func TestMT5BarShapeSurvivesARestart(t *testing.T) {
 	a.file = file
 	a.setLayout("4")
 	a.set.MT5Bar = mt5BarStripAsked
+	a.publishUI()
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
@@ -571,6 +580,7 @@ func TestMT5RailPacksItsHandlesAndFillsItsField(t *testing.T) {
 		a, tt := mt5TestOpenIn(t, 1500, 900)
 		a.setLayout(layout)
 		a.set.MT5Bar = mt5BarRail
+		a.publishUI()
 		tt.Frame()
 		tt.Frame()
 		if shown, _ := a.mt5BarShown(); shown != mt5BarRail {
@@ -630,6 +640,7 @@ func TestMT5RailPacksItsHandlesAndFillsItsField(t *testing.T) {
 func TestMT5BottomBandIsTheTopBandAtTheOtherEdge(t *testing.T) {
 	top, topTT := mt5TestOpenIn(t, 1500, 900)
 	top.set.MT5Bar = mt5BarTop
+	top.publishUI()
 	topTT.Frame()
 	topTT.Frame()
 	topBar, ok := topTT.Find(lang.T("MT5 下单工具栏"))
@@ -639,6 +650,7 @@ func TestMT5BottomBandIsTheTopBandAtTheOtherEdge(t *testing.T) {
 
 	a, tt := mt5TestOpenIn(t, 1500, 900)
 	a.set.MT5Bar = mt5BarBottom
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if shown, _ := a.mt5BarShown(); shown != mt5BarBottom {
@@ -703,6 +715,7 @@ func TestMT5BottomBandTakesTheRowsItsControlsNeed(t *testing.T) {
 	for _, w := range []int{960, 1100, 1500} {
 		a, tt := mt5TestOpenIn(t, w, h)
 		a.set.MT5Bar = mt5BarBottom
+		a.publishUI()
 		for i := 0; i < 3; i++ {
 			tt.Frame()
 		}
@@ -739,6 +752,7 @@ func TestMT5BarShapesKeepThePin(t *testing.T) {
 		a, tt := mt5TestOpenIn(t, 1500, 900)
 		a.setLayout("4")
 		a.set.MT5Bar = key
+		a.publishUI()
 		for i := 0; i < 3; i++ {
 			tt.Frame()
 		}
@@ -767,6 +781,7 @@ func TestMT5BandsHaveNoPin(t *testing.T) {
 		a, tt := mt5TestOpenIn(t, 1500, 900)
 		a.setLayout("4")
 		a.set.MT5Bar = key
+		a.publishUI()
 		for i := 0; i < 3; i++ {
 			tt.Frame()
 		}
@@ -798,6 +813,7 @@ func TestMT5BarShapesKeepClearOfTheBarsBeneathThem(t *testing.T) {
 		for _, style := range []string{mt5BarStrip, mt5BarTop, mt5BarBottom, mt5BarRail, mt5BarCard, mt5BarCapsule} {
 			a, tt := mt5TestOpenIn(t, 1500, 900)
 			a.set.MT5Bar = style
+			a.publishUI()
 			a.realTrade.On = live
 			tt.Frame()
 			a.togglePaper() // the paper bar, at the bottom centre as it opens

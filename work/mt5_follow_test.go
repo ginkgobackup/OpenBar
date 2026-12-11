@@ -103,6 +103,7 @@ func TestMT5FollowLeavesTheTradersMessageAlone(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Message = lang.T("正在提交订单…")
+	a.publishUI()
 	mt5FollowRead(a, mt5TestReader(), context.Background())
 	if s.Message != lang.T("正在提交订单…") {
 		t.Fatalf("the follow overwrote what the trader was doing: %q", s.Message)
@@ -119,6 +120,7 @@ func TestMT5FollowDoesNotShutTheButtons(t *testing.T) {
 	s := a.mt5View()
 	mt5FollowRead(a, mt5TestReader(), context.Background())
 	s.polling = true // a read of the follow's is on its way
+	a.publishUI()
 	if !a.mt5CanWrite() {
 		t.Fatal("the panel refuses to trade while it reads on its own")
 	}
@@ -138,6 +140,7 @@ func TestMT5FollowDropsAReadOlderThanTheOneLanded(t *testing.T) {
 	new = readMT5(context.Background(), r, "XAUUSD")
 
 	s.seq = 2
+	a.publishUI()
 	a.mt5ApplyRead(s.Terminal, s.followGen, 2, true, new)
 	a.mt5ApplyRead(s.Terminal, s.followGen, 1, true, old) // the slower, older read
 	if got := s.Positions[0].Profit; got != 240.9 {
@@ -155,6 +158,7 @@ func TestMT5FollowDropsAReadFromBeforeItWasStopped(t *testing.T) {
 	gen := s.followGen
 	a.stopMT5Follow()
 	s.Positions = nil
+	a.publishUI()
 	a.mt5ApplyRead(s.Terminal, gen, s.seq+1, true, rd)
 	if len(s.Positions) != 0 {
 		t.Fatalf("a read from before the follow was stopped landed: %+v", s.Positions)
@@ -169,6 +173,7 @@ func TestMT5FollowDropsAReadWhileAWriteIsOut(t *testing.T) {
 	r := mt5TestReader()
 	rd := readMT5(context.Background(), r, "XAUUSD")
 	s.Writing = true
+	a.publishUI()
 	s.seq++
 	a.mt5ApplyRead(s.Terminal, s.followGen, s.seq, true, rd)
 	if len(s.Positions) != 0 {
@@ -239,6 +244,7 @@ func TestMT5FollowKeepsOneConnectionAndGivesItBack(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Terminal, s.Login = "60150934 - TradeMaxGlobal-Demo", 60150934
+	a.publishUI()
 	a.startMT5Follow()
 	first := s.follow
 	if first == nil {

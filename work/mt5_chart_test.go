@@ -11,7 +11,9 @@ import (
 )
 
 // mt5TestLevels gives the chart two positions of its own market, at prices
-// the fake bars actually show, and one of another market.
+// the fake bars actually show, and one of another market. It publishes them
+// as the panel's own read does: the lines are painted from this state and the
+// tags built from it, and neither is there until the write is handed over.
 func mt5TestLevels(a *application) {
 	s := a.mt5View()
 	s.Positions = []mt5trade.Position{
@@ -22,6 +24,7 @@ func mt5TestLevels(a *application) {
 		{Ticket: 700000001, Symbol: "EURUSD", Side: mt5trade.Buy, Volume: 1,
 			PriceOpen: 1.0850, PriceNow: 1.0852, Profit: 20},
 	}
+	a.publishUI()
 }
 
 // mt5PillLabel is a pill's name for a reader: the ticket, the side and the
@@ -104,6 +107,7 @@ func TestMT5ChartTagGoesWithItsLine(t *testing.T) {
 	pos := mt5trade.Position{Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Buy,
 		Volume: 0.44, PriceOpen: 80120.00, PriceNow: 80000.00, Profit: 3146.68}
 	s.Positions = []mt5trade.Position{pos}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	pill := mt5PillLabel(pos)
@@ -122,6 +126,7 @@ func TestMT5ChartTagGoesWithItsLine(t *testing.T) {
 	// goes with it. The line itself is still pinned to the edge, and its price
 	// is still written there against the axis.
 	s.Positions[0].PriceOpen = 95000.00
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText(pill) {
@@ -154,6 +159,7 @@ func TestMT5ChartTagsSurviveAReadLandingBetweenFrames(t *testing.T) {
 	// What the follow does once a second: the positions are the same, the
 	// time they were read is not.
 	s.Updated = time.Now()
+	a.publishUI()
 	tt.Frame()
 	for _, p := range s.Positions {
 		if p.Symbol != "XAUUSD" {
@@ -185,6 +191,7 @@ func TestMT5ChartTagDoesNotSlideWithItsGain(t *testing.T) {
 	for i := range s.Positions {
 		if s.Positions[i].Ticket == 776215821 {
 			s.Positions[i].Profit = -1000.00
+			a.publishUI()
 		}
 	}
 	tt.Frame()
@@ -218,6 +225,7 @@ func TestMT5ChartTagStepsOnceWhenAGainGrowsADigit(t *testing.T) {
 	for i := range s.Positions {
 		if s.Positions[i].Ticket == 776215821 {
 			s.Positions[i].Profit = -100000.00
+			a.publishUI()
 		}
 	}
 	tt.Frame()
@@ -243,6 +251,7 @@ func TestMT5ChartMoneyIsTheAccountsOwnCurrency(t *testing.T) {
 	mt5TestLevels(a)
 	s := a.mt5View()
 	s.Account.Currency = "CNY"
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	want := mt5SignedMoney(3146.68, "CNY")

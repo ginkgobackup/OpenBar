@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -64,6 +65,18 @@ func (a *application) mt5ChartVisible() bool {
 	return ok
 }
 
+// mt5PaintStamp is what the chart compares to know whether the trade's lines
+// on it are the trade's: the count of writes to the state, and nothing on a
+// chart the panel does not draw on. A chart that draws none of it must not
+// lose its canvas to a read of the terminal.
+func (a *application) mt5PaintStamp() int64 {
+	s := a.mt5View()
+	if !s.On || a.cell != a.mt5BarCell() {
+		return 0
+	}
+	return s.Drawn
+}
+
 // mt5Levels is every position of this chart's market, oldest ticket first,
 // each at the price it was opened at.
 func (a *application) mt5Levels() []mt5Level {
@@ -97,6 +110,7 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 		if a.cell == a.activeCell() {
 			s.Levels = nil
 		}
+		s.Painted = s.Drawn
 		return
 	}
 	levels := a.mt5Levels()
@@ -141,6 +155,73 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 	// And the lines that close a position when the price gets there, drawn
 	// in the same frame and with the same map.
 	a.drawMT5ReduceLines(p, plot, y, k)
+	a.mt5Painted()
+}
+
+// mt5Painted records that this frame painted the trade's picture as it stands,
+// and asks for the frame the tags of it are built in where they were built
+// from an older one. A frame builds before it paints: a position read for the
+// first time draws its line now, and a pill built a moment ago against a chart
+// with no positions in it is a position with no handle on it.
+func (a *application) mt5Painted() {
+	s := a.mt5View()
+	at := a.mt5PaintedAt()
+	stale := s.Painted != s.Drawn || at != s.PaintedAt
+	s.Painted, s.PaintedAt = s.Drawn, at
+	if stale {
+		// Asked for again at the start of the next frame, not written here:
+		// this runs in the paint, after the frame has laid out what it
+		// built, and an element made there has no box until the frame after
+		// it — the panel of the trade would be a frame with nothing in it,
+		// its tags and its bar gone and back.
+		a.postBumpMT5View()
+	}
+}
+
+// mt5PaintedAt folds what a frame painted into one figure: where each tag was
+// laid out and which line it names. The tags are built from the last frame's
+// paint — a tag stands on a line, and only the paint knows where the line
+// fell — so a paint that moved one has to ask for the build that follows it.
+// Folding rather than comparing the slices keeps the check free of what a
+// frame would otherwise allocate for it, since this runs on every paint of a
+// chart holding the trade.
+func (a *application) mt5PaintedAt() uint64 {
+	s := a.mt5View()
+	h := uint64(14695981039346656037)
+	fold := func(v float64) { h = (h ^ math.Float64bits(v)) * 1099511628211 }
+	if l := s.PendLine; l != nil {
+		for _, c := range l.Side {
+			h = (h ^ uint64(c)) * 1099511628211
+		}
+		fold(l.Price)
+		fold(float64(l.Y))
+	}
+	gv := s.Place
+	fold(float64(gv.Ticket))
+	fold(float64(gv.Which))
+	fold(gv.Price)
+	fold(float64(gv.Y))
+	for _, lv := range s.Levels {
+		fold(float64(lv.Y))
+	}
+	if c := s.Reduce.Carry; c != nil {
+		for _, b := range []byte(c.Key) {
+			h = (h ^ uint64(b)) * 1099511628211
+		}
+		fold(float64(c.Ticket))
+		fold(c.Price)
+		fold(c.Volume)
+	}
+	fold(float64(s.Reduce.CarryY))
+	for i := range s.Reduce.Lines {
+		fold(float64(s.Reduce.Lines[i].Y))
+	}
+	for _, lv := range s.StopLevels {
+		fold(float64(lv.Y))
+		fold(lv.Price)
+		fold(float64(lv.Which))
+	}
+	return h
 }
 
 // mt5TagTop is where a tag goes for a line drawn at pixel y: on the line, and
@@ -162,22 +243,22 @@ func (a *application) mt5TagTop(y float32) float32 {
 // on one of them. The width is the widest of what is on the chart rather than
 // the widest a figure could ever be: a box kept for a hundred million would
 // hold a gap wider than the figures in it.
-func mt5SteadyText(c *ui.Context, text string, width float32, size float32, weight int, col ui.Color) ui.Element {
-	return ui.RichText(c, ui.Span{Text: text, Size: size, Weight: weight, Color: col, Features: "tnum"}).
-		SingleLine().Shrink(0).Width(width)
+func mt5SteadyText(text string, width float32, size float32, weight int, col mygostyle.Color) ui.Element {
+	return ui.Spans([]ui.Span{{Text: text, Style: mygostyle.Of(mygostyle.FontSize(size), mygostyle.FontWeight(weight), mygostyle.TextColor(col), mygostyle.FontFeatures("tnum"))}}).
+		Style(mygostyle.SingleLine(true), mygostyle.Shrink(0), mygostyle.Width(width))
 }
 
 // mt5Widest measures the widest of the strings a steady field will show, as
 // the field draws them. Digits are of one width under tnum, so the longest
 // string is the widest one.
-func mt5Widest(c *ui.Context, texts []string, size float32, weight int) float32 {
+func mt5Widest(texts []string, size float32, weight int) float32 {
 	longest := ""
 	for _, s := range texts {
 		if len(s) > len(longest) {
 			longest = s
 		}
 	}
-	w, _ := c.MeasureText(0, ui.Span{Text: longest, Size: size, Weight: weight, Features: "tnum"})
+	w := ui.ShapeText(longest, mygostyle.Of(mygostyle.FontSize(size), mygostyle.FontWeight(weight), mygostyle.FontFeatures("tnum")), 0).Width
 	return float32(math.Ceil(float64(w))) + 1
 }
 
@@ -235,13 +316,12 @@ func (p mt5Pad) hits(x, y float32) bool {
 
 // mt5PillButton is a small round button carrying a mark, as the pills of the
 // tags are.
-func mt5PillButton(c *ui.Context, k palette, key, tip string, icon *ui.SVG, col ui.Color, on, off bool) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Size(18, 18).Shrink(0).Center().Radius(4).
-		Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).Disabled(off)
-	ink := col
+func mt5PillButton(k palette, key, tip string, icon *ui.SVG, col mygostyle.Color, on, off bool) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).Disabled(off)
+	ink, hoverInk := col, mt5FillInk(k, col, col)
 	switch {
 	case off:
-		ink = col.Alpha(0.4)
+		ink, hoverInk = col.Alpha(0.4), col.Alpha(0.4)
 	case on:
 		// Armed fills it and rings it, as the panel's own buttons do: the
 		// second press is not to be taken for the first one again. The
@@ -251,18 +331,17 @@ func mt5PillButton(c *ui.Context, k palette, key, tip string, icon *ui.SVG, col 
 		// The ring is the pill's own field, the same colour on all three:
 		// a ring that took the icon's ink read as white on two and as a
 		// black frame on the amber, so the same state looked like two.
-		b.Background(col).Border(2, k.field)
-		b.Shadow(0, 0, 0, 2, col.Alpha(0.4))
-		ink = mt5FillInk(k, col, col)
-	case b.Hovered():
-		b.Background(col)
-		ink = mt5FillInk(k, col, col)
+		b.Style(mygostyle.Background(col), mygostyle.BorderWidth(2), mygostyle.BorderColor(k.field))
+		b.Style(mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: col.Alpha(0.4)}))
+		ink, hoverInk = mt5FillInk(k, col, col), mt5FillInk(k, col, col)
 	default:
-		b.Background(col.Alpha(0.14))
+		b.Style(mygostyle.Background(col.Alpha(0.14)), mygostyle.Hover(mygostyle.Background(col)))
 	}
 	// The icon lets the pointer through to the button it is drawn on: a mark
 	// that takes the press is a button with a dead spot in the middle of it.
-	return b.Children(func() { ui.Icon(c, icon).Size(12, 12).TextColor(ink).PassThrough() })
+	return b.Children(func() {
+		ui.Icon(icon).Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.TextColor(ink), mygostyle.Hover(mygostyle.TextColor(hoverInk))).PassThrough(true)
+	})
 }
 
 // mt5PillArmed is whether one of the pill's two-press actions is armed for p.
@@ -323,7 +402,7 @@ func mt5Named(s *mt5TradeState) int64 {
 // mt5Dim is a colour as it is drawn while the pointer names another position:
 // faded, not hidden. What is not being read still has to be seen, or the
 // chart would have to be rebuilt to find it again.
-func mt5Dim(dim bool, c ui.Color) ui.Color {
+func mt5Dim(dim bool, c mygostyle.Color) mygostyle.Color {
 	if !dim {
 		return c
 	}
@@ -338,15 +417,14 @@ func mt5Dim(dim bool, c ui.Color) ui.Color {
 //
 // The tick is also the press that draws a line, since both the state and the
 // remedy for it belong at the same end of the pill.
-func mt5PillRail(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position, tip string, on, off, dim bool) ui.Element {
-	b := ui.ButtonBase(c.Key(fmt.Sprintf("mt5-pill-line-%d", p.Ticket))).Size(20, 18).Shrink(0).
-		Center().Radius(3).Cursor(ui.CursorPointer).
+func mt5PillRail(t *ui.Theme, k palette, p mt5trade.Position, tip string, on, off, dim bool) ui.Element {
+	b := ui.ButtonBase().Key(fmt.Sprintf("mt5-pill-line-%d", p.Ticket)).Style(mygostyle.Width(20), mygostyle.Height(18), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(3), mygostyle.Cursor(mygostyle.CursorPointer)).
 		Label(mt5Protection(p)).Tooltip(tip).Disabled(off)
 	switch {
-	case b.Hovered():
-		b.Background(t.TextMuted.Alpha(0.18))
 	case on:
-		b.Background(t.TextMuted.Alpha(0.14))
+		b.Style(mygostyle.Background(t.TextMuted.Alpha(0.14)), mygostyle.Hover(mygostyle.Background(t.TextMuted.Alpha(0.18))))
+	default:
+		b.Style(mygostyle.Hover(mygostyle.Background(t.TextMuted.Alpha(0.18))))
 	}
 	// The stop is the left tick and the target the right one, whatever the side
 	// of the position: a rail whose halves swapped with the trade would have to
@@ -366,9 +444,9 @@ func mt5PillRail(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position, tip
 	}
 	sl, tp = mt5Dim(dim, sl), mt5Dim(dim, tp)
 	return b.Children(func() {
-		ui.Row(c).Size(11, 14).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Box(c).Size(4, 13).Radius(2).Shrink(0).Background(sl)
-			ui.Box(c).Size(4, 13).Radius(2).Shrink(0).Background(tp)
+		ui.Row().Style(mygostyle.Width(11), mygostyle.Height(14), mygostyle.Gap(3), mygostyle.Align(mygostyle.Center), mygostyle.Shrink(0)).Children(func() {
+			ui.Box().Style(mygostyle.Width(4), mygostyle.Height(13), mygostyle.Radius(2), mygostyle.Shrink(0), mygostyle.Background(sl))
+			ui.Box().Style(mygostyle.Width(4), mygostyle.Height(13), mygostyle.Radius(2), mygostyle.Shrink(0), mygostyle.Background(tp))
 		})
 	})
 }
@@ -380,7 +458,7 @@ func mt5PillRail(c *ui.Context, t *ui.Theme, k palette, p mt5trade.Position, tip
 // the first press is what says it was meant, and the tip says what the second
 // one does. A position shut by a slip is not undone by another press the way
 // an order is.
-func (a *application) mt5PillActions(c *ui.Context, k palette, p mt5trade.Position) {
+func (a *application) mt5PillActions(k palette, p mt5trade.Position) {
 	s := a.mt5View()
 	blocked := a.mt5WriteBlocked()
 	off := blocked != ""
@@ -395,11 +473,13 @@ func (a *application) mt5PillActions(c *ui.Context, k palette, p mt5trade.Positi
 	if off {
 		closeTip = blocked
 	}
-	if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-close-%d", p.Ticket), closeTip,
-		clearIcon, k.down, armClose, off); b.Clicked() {
+	b := mt5PillButton(k, fmt.Sprintf("mt5-pill-close-%d", p.Ticket), closeTip,
+		clearIcon, k.down, armClose, off)
+	b.OnClick(func() {
+		defer a.publishUI()
 		picked := p
-		a.afterBuild(func() { a.mt5ReduceArm("close", picked, armFromPill) })
-	}
+		a.mt5ReduceArm("close", picked, armFromPill)
+	})
 
 	revTip := lang.F("反手 #%d：平掉这一仓，反向开同样多", p.Ticket)
 	if armRev {
@@ -408,11 +488,13 @@ func (a *application) mt5PillActions(c *ui.Context, k palette, p mt5trade.Positi
 	if off {
 		revTip = blocked
 	}
-	if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-reverse-%d", p.Ticket), revTip,
-		reverseIcon, k.accent, armRev, off); b.Clicked() {
+	rev := mt5PillButton(k, fmt.Sprintf("mt5-pill-reverse-%d", p.Ticket), revTip,
+		reverseIcon, k.accent, armRev, off)
+	rev.OnClick(func() {
+		defer a.publishUI()
 		picked := p
-		a.afterBuild(func() { a.mt5ReduceArm("reverse", picked, armFromPill) })
-	}
+		a.mt5ReduceArm("reverse", picked, armFromPill)
+	})
 
 	halfTip := lang.F("减半 #%d：平掉一半", p.Ticket)
 	if armHalf {
@@ -421,11 +503,13 @@ func (a *application) mt5PillActions(c *ui.Context, k palette, p mt5trade.Positi
 	if off {
 		halfTip = blocked
 	}
-	if b := mt5PillButton(c, k, fmt.Sprintf("mt5-pill-half-%d", p.Ticket), halfTip,
-		halfIcon, k.amber, armHalf, off); b.Clicked() {
+	half := mt5PillButton(k, fmt.Sprintf("mt5-pill-half-%d", p.Ticket), halfTip,
+		halfIcon, k.amber, armHalf, off)
+	half.OnClick(func() {
+		defer a.publishUI()
 		picked := p
-		a.afterBuild(func() { a.mt5ReduceArm("half", picked, armFromPill) })
-	}
+		a.mt5ReduceArm("half", picked, armFromPill)
+	})
 }
 
 // mt5TagText is what a pill says, gathered before any is built: the fields
@@ -450,25 +534,24 @@ type mt5TagText struct {
 // the figures a trader would press to look at it. So the row and its readings
 // pass the pointer down to the chart, and the hover the actions appear on is
 // read from where the pointer is rather than from what it is over.
-func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5TagText, y, gainW float32, many bool) {
+func (a *application) mt5PosPill(t *ui.Theme, k palette, tg mt5TagText, y, gainW float32, many bool) {
 	s := a.mt5View()
 	p := tg.picked
 	tint := k.up
 	if p.Side == mt5trade.Sell {
 		tint = k.down
 	}
-	row := ui.Row(c.Key(fmt.Sprintf("mt5-pill-%d", p.Ticket))).Absolute().Right(axisW+8).Top(y).
-		Height(22).Padding(0, 7).Gap(6).AlignItems(ui.Center).Radius(4).
-		Background(k.field).Border(1, tint.Alpha(0.55)).
+	row := ui.Row().Key(fmt.Sprintf("mt5-pill-%d", p.Ticket)).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(y), mygostyle.Height(22), mygostyle.Padding(0, 7), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.55))).
 		Label(lang.F("#%d %s %s", p.Ticket, tg.side, mt5Num(p.Volume))).
-		PassThrough()
-	_, _, hover := row.PointerPosition()
-	if hover {
-		// The pointer names this position, so the stops drawn for it are
-		// what it is naming: the tags read this while they are built, in
-		// the same frame.
-		s.HoverPill = p.Ticket
-	}
+		PassThrough(true).
+		// The pill lets the presses through to the chart under it, and an
+		// element the pointer passes through is one no hover reaches: the
+		// pointer is read against the box it paints in (mt5UpdateHover).
+		DrawOver(a.mt5KeepPointerBox(mt5PointerBox{Kind: mt5BoxPill, Key: fmt.Sprintf("mt5-pill-%d", p.Ticket), Ticket: p.Ticket}))
+	// The pointer names this position, so the stops drawn for it are what
+	// it is naming: the tags read this as they are built, off the state the
+	// pointer wrote when it came to the pill.
+	hover := s.HoverPill == p.Ticket
 	focus := mt5Named(s)
 	lit := focus == p.Ticket
 	dim := focus != 0 && !lit
@@ -477,30 +560,30 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 		// A pill lit by its own stop's tag carries the side's colour at
 		// full strength, and borrows its tint: that is what ties the two
 		// drawings together when the pointer is nowhere near this pill.
-		row.Background(tint.Alpha(0.13)).Border(1, tint)
+		row.Style(mygostyle.Background(tint.Alpha(0.13)), mygostyle.BorderWidth(1), mygostyle.BorderColor(tint))
 	case dim:
-		row.Background(k.field.Alpha(0.55)).Border(1, tint.Alpha(0.2))
+		row.Style(mygostyle.Background(k.field.Alpha(0.55)), mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.2)))
 	}
 	if !hover && mt5PillArmed(s, p) && s.Reduce.ArmedFrom == armFromPill {
 		// The pill is on screen while the pointer is on it: an arm that
 		// outlived the pointer would fire on a pill nobody is looking at.
 		// An arm given in the list is the list's to drop.
-		a.afterBuild(a.mt5ReduceDisarm)
+		a.mt5ReduceDisarm()
 	}
 	// Read once for the mark: a write the server would refuse disables it, and
 	// the tip then says what would refuse it.
 	blocked := a.mt5WriteBlocked()
 	row.Children(func() {
 		if hover {
-			a.mt5PillActions(c, k, p)
+			a.mt5PillActions(k, p)
 		}
 		// The readings are the chart's to be pressed through, as the row
 		// is: a word and the line under it are both the line's.
-		fixedText(c, span(tg.side, 11.5, mt5Dim(dim, tint), 650)).PassThrough()
-		fixedText(c, span(mt5Num(p.Volume), 11, mt5Dim(dim, t.Text), 400)).PassThrough()
-		mt5SteadyText(c, tg.gain, gainW, 11, 600, mt5Dim(dim, k.move(p.Profit))).PassThrough()
+		fixedText(span(tg.side, 11.5, mt5Dim(dim, tint), 650)).PassThrough(true)
+		fixedText(span(mt5Num(p.Volume), 11, mt5Dim(dim, t.Text), 400)).PassThrough(true)
+		mt5SteadyText(tg.gain, gainW, 11, 600, mt5Dim(dim, k.move(p.Profit))).PassThrough(true)
 		if hover || many {
-			fixedText(c, span(lang.F("#%d", p.Ticket), 10, mt5Dim(dim, t.TextMuted), 400)).PassThrough()
+			fixedText(span(lang.F("#%d", p.Ticket), 10, mt5Dim(dim, t.TextMuted), 400)).PassThrough(true)
 		}
 		// The rail is the pill's last block, so it never moves when the
 		// actions arrive on the left of it: the state of the protection is
@@ -510,10 +593,12 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 		if blocked != "" {
 			lineTip = blocked
 		}
-		if b := mt5PillRail(c, t, k, p, lineTip, mt5PillPlacing(s, p), blocked != "", dim); b.Clicked() {
+		b := mt5PillRail(t, k, p, lineTip, mt5PillPlacing(s, p), blocked != "", dim)
+		b.OnClick(func() {
+			defer a.publishUI()
 			picked := p
-			a.afterBuild(func() { a.mt5StopPlace(picked) })
-		}
+			a.mt5StopPlace(picked)
+		})
 	})
 }
 
@@ -524,7 +609,7 @@ func (a *application) mt5PosPill(c *ui.Context, t *ui.Theme, k palette, tg mt5Ta
 // a stop, a target and a close. Seven blocks, wider than the market it named,
 // with the gain in the middle of them moving every tick: a button under the
 // pointer slid out from under it as the pointer reached for it.
-func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5PositionOverlay(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() {
 		s.HoverPill, s.HoverStop = 0, 0
@@ -568,16 +653,16 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 	// a figure to be sliding a pill for.
 	gains = append(gains, mt5SignedMoney(-(math.Pow(10, float64(mt5DigitsOf(s.Account.Equity)))-0.01),
 		s.Account.Currency))
-	gainW := mt5Widest(c, gains, 11, 600)
+	gainW := mt5Widest(gains, 11, 600)
 
 	used := []float32{}
 	// Where the pills were put, for the ones drawn after these: a stop's tag
 	// steps aside from a position's rather than printing over its buttons.
 	s.TagYs = s.TagYs[:0]
-	// What the pills and the stops say about which position is being read is
-	// this frame's, not the last one's: a pill that kept saying the pointer
-	// was on it after the pointer had gone would light stops nobody is on.
-	s.HoverPill = 0
+	// Which position is being read is the pointer's, written when it moved
+	// (mt5UpdateHover) rather than read as this frame is built: the panel is
+	// built again as its state changes, not on every frame.
+	a.mt5DropPointerBoxes(mt5BoxPill)
 	for _, tg := range tags {
 		y := tg.lv.Y
 		// Pills step aside from one another: several positions of one market
@@ -589,9 +674,9 @@ func (a *application) mt5PositionOverlay(c *ui.Context, t *ui.Theme, k palette) 
 		}
 		used = append(used, y)
 		s.TagYs = append(s.TagYs, y)
-		a.mt5PosPill(c, t, k, tg, y, gainW, len(tags) > 1)
+		a.mt5PosPill(t, k, tg, y, gainW, len(tags) > 1)
 	}
 	// The stops of the same positions, which are carried on the chart rather
 	// than typed into the dialog, and the entries for the ones they lack.
-	a.mt5PosStopsOverlay(c, t, k)
+	a.mt5PosStopsOverlay(t, k)
 }

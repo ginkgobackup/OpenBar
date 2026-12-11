@@ -460,6 +460,10 @@ func (r *mt5ReduceState) armed(kind string, ticket int64, from mt5ArmFrom) bool 
 // thing talking to the terminal, so there is no position here that belongs to
 // someone else.
 func (a *application) mt5ReduceArm(kind string, p mt5trade.Position, from mt5ArmFrom) {
+	// The button reads the arm as it is built, so arming has to ask for the
+	// frame that builds it: an armed button nobody is shown is one that never
+	// says 确认?
+	defer a.publishUI()
 	s := a.mt5View()
 	r := &s.Reduce
 	a.mt5ReduceTouch()
@@ -495,6 +499,9 @@ func (a *application) mt5ReduceDisarm() {
 	if s.Reduce.Armed == "" {
 		return
 	}
+	// Putting the button back is a change the button is built from: the frame
+	// that takes the 确认? away has to be asked for as well.
+	defer a.publishUI()
 	s.Reduce.Armed, s.Reduce.ArmedTicket, s.Reduce.ArmedFrom = "", 0, armFromPanel
 }
 

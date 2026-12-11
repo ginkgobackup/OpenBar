@@ -3,6 +3,7 @@ package main
 import (
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -48,39 +49,43 @@ func (a *application) mt5SettingsCancelled() {
 
 // mt5SettingsSection is the MetaTrader 5 part of the 数据源 page: which
 // terminal the quotes come from, and how far its server clock runs ahead.
-func (a *application) mt5SettingsSection(c *ui.Context, t *ui.Theme, k palette) {
-	section(c, t, "MetaTrader 5")
-	ui.Text(c, lang.T("本机装着的 MetaTrader 5 终端里的行情：黄金、外汇、股指 CFD、原油，券商报什么价，图上就是什么价，不用交易所 API。终端要开着并登录，只有 Windows 有这条路。品种搜 MT5:XAUUSD 或 黄金。")).
-		FontSize(12).TextColor(t.TextMuted).MaxWidth(440).Padding(0, 0, 8, 0)
+func (a *application) mt5SettingsSection(t *ui.Theme, k palette) {
+	section(t, "MetaTrader 5")
+	ui.Text(lang.T("本机装着的 MetaTrader 5 终端里的行情：黄金、外汇、股指 CFD、原油，券商报什么价，图上就是什么价，不用交易所 API。终端要开着并登录，只有 Windows 有这条路。品种搜 MT5:XAUUSD 或 黄金。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(440), mygostyle.Padding(0, 0, 8, 0))
 	terms := market.MT5Terminals()
 	switch {
 	case market.MT5Unsupported:
-		ui.Text(c, lang.T("MT5 行情只在 Windows 上可用。")).FontSize(12).TextColor(t.TextMuted).MaxWidth(440)
+		ui.Text(lang.T("MT5 行情只在 Windows 上可用。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(440))
 	case len(terms) == 0:
-		ui.Text(c, lang.T("没找到运行中的终端：先打开并登录 MetaTrader 5。")).FontSize(12).TextColor(k.down).MaxWidth(440)
+		ui.Text(lang.T("没找到运行中的终端：先打开并登录 MetaTrader 5。")).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.down), mygostyle.MaxWidth(440))
 	default:
 		// The terminals by title, whose own text lang.T leaves as it is.
 		opts := []option{{"", lang.T("自动（第一个应答的终端）")}}
 		for _, tm := range terms {
 			opts = append(opts, option{tm.Title, tm.Title})
 		}
-		row(c, "终端", func() {
-			a.dropdown(c, "MT5 终端", opts, a.set.MT5Terminal, func(v string) {
+		row("终端", func() {
+			a.dropdown("MT5 终端", opts, a.set.MT5Terminal, func(v string) {
 				a.set.MT5Terminal = v
-			}).Width(400).MaxWidth(400)
+			}).Style(mygostyle.Width(400), mygostyle.MaxWidth(400))
 		})
-		ui.Text(c, lang.F("找到 %d 个终端；两个以上要选一个，选错了看到的是另一个账户的报价。", len(terms))).
-			FontSize(12).TextColor(t.TextMuted).MaxWidth(440).Padding(0, 0, 6, 0)
+		ui.Text(lang.F("找到 %d 个终端；两个以上要选一个，选错了看到的是另一个账户的报价。", len(terms))).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(440), mygostyle.Padding(0, 0, 6, 0))
 	}
-	row(c, "服务器时差", func() {
-		ui.TextInput(c.Key("mt5-skew"), &a.mt5SkewInput).Width(120).Height(28).FontSize(13).FontFeatures("tnum").
-			Background(k.field).Placeholder(lang.T("自动")).Label(lang.T("服务器时差"))
+	row("服务器时差", func() {
+		skew := ui.NewSignal(a.mt5SkewInput)
+		field := ui.TextInput(skew).Placeholder(lang.T("自动")).Key("mt5-skew")
+		field.Style(mygostyle.Width(120), mygostyle.Height(28), mygostyle.FontSize(13), mygostyle.FontFeatures("tnum"), mygostyle.Background(k.field)).
+			Label(lang.T("服务器时差"))
+		field.OnChange(func() {
+			defer a.publishUI()
+			a.mt5SkewInput = skew.Peek()
+		})
 		if d, err := time.ParseDuration(a.mt5SkewInput); a.mt5SkewInput == "" {
-			ui.Text(c, lang.T("留空自动测：券商服务器时间比 UTC 快的钟点")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+			ui.Text(lang.T("留空自动测：券商服务器时间比 UTC 快的钟点")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0))
 		} else if err != nil {
-			ui.Text(c, lang.T("写成 2h、2h30m 这样的钟点跨度")).FontSize(12).TextColor(k.down).Grow(1).MinWidth(0)
+			ui.Text(lang.T("写成 2h、2h30m 这样的钟点跨度")).Style(mygostyle.FontSize(12), mygostyle.TextColor(k.down), mygostyle.Grow(1), mygostyle.MinWidth(0))
 		} else {
-			ui.Text(c, lang.F("按 +%s 算，不测", d.String())).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+			ui.Text(lang.F("按 +%s 算，不测", d.String())).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1), mygostyle.MinWidth(0))
 		}
 	})
 }

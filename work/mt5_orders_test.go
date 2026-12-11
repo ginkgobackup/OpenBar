@@ -19,7 +19,9 @@ func mt5TestOrders(t *testing.T) (*application, *ui.Tester) {
 	s := a.mt5View()
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	s.OrderLevels = nil
+	a.publishUI()
 	s.Orders = []mt5trade.Order{
 		{Ticket: 776300001, Symbol: "XAUUSD", Side: mt5trade.Buy, Kind: mt5trade.Limit,
 			Volume: 0.20, Price: mid - 2.00, SL: mid - 100.00, TP: mid + 100.00,
@@ -27,6 +29,7 @@ func mt5TestOrders(t *testing.T) (*application, *ui.Tester) {
 		{Ticket: 776300002, Symbol: "XAUUSD", Side: mt5trade.Sell, Kind: mt5trade.Stop,
 			Volume: 0.10, Price: mid + 3.00, SetupTime: 1_765_000_100_000},
 	}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	return a, tt
@@ -91,22 +94,22 @@ func TestMT5OrderStopsAreDragged(t *testing.T) {
 	s := a.mt5View()
 	o := s.Orders[0]
 	y := a.mapper().y(o.SL) + a.bounds.Y
-	tt.Move(400, y)
+	tt.MoveTo(testPoint(400, y))
 	// A press that does not travel is a click: the line is read, nothing is
 	// carried, and the server is not asked to modify anything.
-	tt.Press(400, y)
-	tt.Release(400, y)
+	tt.Press(testPoint(400, y), 0)
+	tt.Release(testPoint(400, y))
 	if s.OrderCarry != nil || s.Writing {
 		t.Fatalf("a click on the stop carried or sent it: %+v", s.OrderCarry)
 	}
-	tt.Press(400, y)
+	tt.Press(testPoint(400, y), 0)
 	if s.OrderCarry == nil || s.OrderCarry.Ticket != o.Ticket || s.OrderCarry.Which != mt5StopSL {
 		t.Fatalf("the stop was not taken: %+v", s.OrderCarry)
 	}
 	// A buy's stop lives under its price: dragged further down it stays on
 	// the side it belongs.
-	tt.Move(400, y+60)
-	tt.Release(400, y+60)
+	tt.MoveTo(testPoint(400, y+60))
+	tt.Release(testPoint(400, y+60))
 	if s.OrderCarry != nil {
 		t.Fatal("letting go did not put the stop down")
 	}
@@ -138,6 +141,7 @@ func TestMT5SellOrderStopsCrossTheSpread(t *testing.T) {
 	// show it a spread lower, which is where the ask reaches it.
 	o.SL = mt5LinePrice(s.Spec, s.Spec.Bid+5.00)
 	s.Orders = append([]mt5trade.Order{s.Orders[0]}, o)
+	a.publishUI()
 	held, drawn := o.SL, mt5LinePrice(s.Spec, o.SL-spread)
 	tt.Frame()
 	tt.Frame()
@@ -168,6 +172,7 @@ func TestMT5SellOrderStopsCrossTheSpread(t *testing.T) {
 	s.OrderCarry = &mt5OrderStopCarry{
 		Ticket: o.Ticket, Which: mt5StopSL, Price: moved, From: drawn, Symbol: o.Symbol,
 	}
+	a.publishUI()
 	a.mt5OrderStopCommit()
 	if !s.Writing {
 		t.Fatalf("dropping the stop sent nothing: %v", s.Message)
@@ -191,6 +196,7 @@ func TestMT5OrderStopsAreClearedAndStarted(t *testing.T) {
 		t.Fatalf("the tag says %q, want %q", s.Message, want)
 	}
 	s.Writing = false
+	a.publishUI()
 
 	// The second order carries no stops: its chip draws one from nothing.
 	if x, ok := tt.Find(lang.F("画一条%s线：点一下图表放下", lang.T("止盈"))); !ok {
@@ -202,8 +208,8 @@ func TestMT5OrderStopsAreClearedAndStarted(t *testing.T) {
 		t.Fatalf("the chip did not put a fresh line in hand: %+v", s.OrderCarry)
 	}
 	y := a.mapper().y(s.OrderCarry.Price) + a.bounds.Y
-	tt.Press(400, y)
-	tt.Release(400, y)
+	tt.Press(testPoint(400, y), 0)
+	tt.Release(testPoint(400, y))
 	if !s.Writing {
 		t.Fatal("standing the fresh line sent nothing")
 	}
@@ -216,6 +222,7 @@ func TestMT5TheBookIsReadAndDrawn(t *testing.T) {
 	s := a.mt5View()
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	r := mt5TestReader()
 	r.ords = []mt5trade.Order{{Ticket: 776300009, Symbol: "XAUUSD", Side: mt5trade.Buy,
 		Kind: mt5trade.Limit, Volume: 0.10, Price: mid - 2, SetupTime: 1_765_000_000_000}}

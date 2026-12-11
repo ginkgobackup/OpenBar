@@ -14,6 +14,7 @@ func TestMT5BarPrintsNoSentenceInItsRow(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Message = lang.T("结果未知…")
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	bar, ok := tt.Find(lang.T("MT5 下单工具栏"))
@@ -45,6 +46,7 @@ func TestMT5NoticePutsAPlainAnswerAway(t *testing.T) {
 	body := lang.F("已成交：%s %s %s 手，成交价 %s",
 		mt5SideText(mt5trade.Buy), "XAUUSD", "0.01", "3782.86")
 	s.Message = body
+	a.publishUI()
 	tt.Frame()
 	if !tt.HasText(body) {
 		t.Fatalf("the answer was not drawn: %v", tt.Texts())
@@ -73,7 +75,9 @@ func TestMT5NoticeKeepsARefusalUntilItIsPutAway(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Notice = lang.T("结果未知…")
+	a.publishUI()
 	s.followErr = lang.T("读取 MT5 时出错，详见 crash.log")
+	a.publishUI()
 	tt.Frame()
 	tt.Advance(10 * mt5NoticeFor)
 	tt.Frame()
@@ -84,9 +88,10 @@ func TestMT5NoticeKeepsARefusalUntilItIsPutAway(t *testing.T) {
 		t.Fatalf("the warning is no longer drawn: %v", tt.Texts())
 	}
 	// And the ✕ is still the way out of it.
-	tt.Move(0, 0)
+	tt.MoveTo(testPoint(0, 0))
 	tt.Frame()
 	s.Notice, s.Message, s.followErr = "", "", ""
+	a.publishUI()
 	tt.Frame()
 	if tt.HasText(lang.T("结果未知…")) {
 		t.Fatalf("the warning outlived the ✕: %v", tt.Texts())
@@ -96,6 +101,7 @@ func TestMT5NoticeKeepsARefusalUntilItIsPutAway(t *testing.T) {
 	// clock says so.
 	read := lang.T("读取 MT5 时出错，详见 crash.log")
 	s.Message, s.readErr = read, read
+	a.publishUI()
 	tt.Frame()
 	tt.Advance(10 * mt5NoticeFor)
 	tt.Frame()
@@ -111,6 +117,7 @@ func TestMT5BarPutsItselfAwayBehindAHandle(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Volume = "0.37"
+	a.publishUI()
 	if _, ok := tt.Find(lang.T("MT5 下单工具栏")); !ok {
 		t.Fatal("the bar was not drawn")
 	}
@@ -159,6 +166,7 @@ func TestMT5BarHandleCarriesTheCount(t *testing.T) {
 	mt5TestPositions(a)
 	s := a.mt5View()
 	s.BarHidden = true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find(lang.T("显示 MT5 下单工具栏")); !ok {
@@ -183,6 +191,7 @@ func TestMT5BarHasNoCloseButton(t *testing.T) {
 	} {
 		a, tt := mt5TestOpenIn(t, 1500, 900)
 		a.set.MT5Bar = style.key
+		a.publishUI()
 		tt.Frame()
 		tt.Frame()
 		if style.key == mt5BarCapsule {
@@ -253,6 +262,7 @@ func TestMT5BarKeepsItsControlsInsideANarrowChart(t *testing.T) {
 	for _, l := range []struct{ id, name string }{{"4", "four charts"}, {"8", "eight charts"}} {
 		a, tt := mt5TestOpenIn(t, 1913, 966)
 		a.set.MT5Bar = mt5BarStripAsked
+		a.publishUI()
 		a.setLayout(l.id)
 		tt.Frame()
 		tt.Frame()

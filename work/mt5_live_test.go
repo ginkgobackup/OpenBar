@@ -13,11 +13,17 @@ import (
 func mt5TestReal(a *application) {
 	s := a.mt5View()
 	s.Account.Demo = false
+	a.publishUI()
 	s.Account.Login = 60150934
+	a.publishUI()
 	s.Account.Server = "TradeMaxGlobal-Live"
+	a.publishUI()
 	s.Login = 60150934
+	a.publishUI()
 	s.Terminal = "60150934 - TradeMaxGlobal-Live - Hedge - TradeMax Global Limited - [XAUUSD,M5]"
+	a.publishUI()
 	s.LiveAsk = false
+	a.publishUI()
 	a.set.MT5LiveAccounts = nil
 }
 
@@ -62,6 +68,7 @@ func TestMT5ARealAccountAlwaysAsks(t *testing.T) {
 	s := a.mt5View()
 	a.mt5UnlockLive(s.Account)
 	s.Confirm = false
+	a.publishUI()
 	if !a.mt5AskBeforeSend() {
 		t.Fatal("a real account would have sent on one press because the demo switch was off")
 	}
@@ -78,9 +85,11 @@ func TestMT5ANettingAccountWillNotOpenAgainstItself(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Account.Hedge = false
+	a.publishUI()
 	s.Positions = []mt5trade.Position{{
 		Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Buy, Volume: 0.44,
 	}}
+	a.publishUI()
 	if why := a.mt5NettingBlock(mt5trade.Sell); why == "" {
 		t.Fatal("a netting account let a sell through over a long")
 	}
@@ -88,6 +97,7 @@ func TestMT5ANettingAccountWillNotOpenAgainstItself(t *testing.T) {
 		t.Fatalf("a netting account refused a buy beside a long: %q", why)
 	}
 	s.Account.Hedge = true
+	a.publishUI()
 	if why := a.mt5NettingBlock(mt5trade.Sell); why != "" {
 		t.Fatalf("a hedging account refused an opposite position: %q", why)
 	}
@@ -101,6 +111,7 @@ func TestMT5TheAccountPanelAsksByNameBeforeRealTrading(t *testing.T) {
 	mt5TestReal(a)
 	s := a.mt5View()
 	s.Open = true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-live-locked")
@@ -151,6 +162,7 @@ func TestMT5ARealOrderIsAskedAboutAsLive(t *testing.T) {
 		Request: mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Buy, Kind: mt5trade.Market, Volume: 0.44},
 		Account: s.Account, Spec: s.Spec,
 	}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-confirm-live")
@@ -184,6 +196,7 @@ func TestMT5TheBarKeepsADemoAccountADemo(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Account.Demo, s.Account.Login = true, 60150934
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find(lang.F("模拟 %d", 60150934)); !ok {

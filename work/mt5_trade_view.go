@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -118,7 +119,7 @@ func (a *application) mt5BarAt() (float32, float32) {
 //
 // It shows on MT5 charts only. An exchange's chart has no MT5 lot size and no
 // MT5 terminal, so offering the buttons there would only produce an error.
-func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5TradingBar(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	if !s.On || a.cell != a.mt5BarCell() {
 		return
@@ -130,15 +131,15 @@ func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 	// then is the pill's own "选择终端", and the finding is done after the
 	// frame rather than inside it.
 	if s.Terminal == "" {
-		a.afterBuild(a.mt5BindAuto)
+		a.mt5BindAuto()
 	}
 	// Put away, the bar is the handle and its message: the account and its
 	// positions are still read behind it, so what it would have said is
 	// still said.
 	if s.BarHidden {
 		box, _ := a.mt5BarBoxFor(mt5BarStrip)
-		a.mt5BarHandle(c, t, k)
-		a.mt5NoticeAt(c, t, k, box)
+		a.mt5BarHandle(t, k)
+		a.mt5NoticeAt(t, k, box)
 		return
 	}
 	// The shape the settings ask for, or the strip where the plot has no room
@@ -151,13 +152,13 @@ func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 	}
 	switch style, box := a.mt5BarShown(); style {
 	case mt5BarRail:
-		a.mt5BarRailDraw(c, t, k, box)
+		a.mt5BarRailDraw(t, k, box)
 	case mt5BarCard:
-		a.mt5BarCardDraw(c, t, k, box)
+		a.mt5BarCardDraw(t, k, box)
 	case mt5BarCapsule:
-		a.mt5BarCapsuleDraw(c, t, k, box)
+		a.mt5BarCapsuleDraw(t, k, box)
 	default:
-		a.mt5BarStripDraw(c, t, k, box)
+		a.mt5BarStripDraw(t, k, box)
 	}
 }
 
@@ -165,21 +166,19 @@ func (a *application) mt5TradingBar(c *ui.Context, t *ui.Theme, k palette) {
 // narrow for one, three when it is too narrow for the buttons that send as
 // well. It is the shape every other one falls back to, and the one whose
 // widths the others' were measured against.
-func (a *application) mt5BarStripDraw(c *ui.Context, t *ui.Theme, k palette, box mt5BarBox) {
+func (a *application) mt5BarStripDraw(t *ui.Theme, k palette, box mt5BarBox) {
 	width := box.W
 	l := mt5BarLayoutFor(width)
-	panel := ui.Column(c.Key("mt5-trading-bar")).Absolute().Width(width).Padding(0, 8).Radius(10).
-		Background(k.field).Border(1, k.line).Clip().
-		Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, 0.20)).Label(lang.T("MT5 下单工具栏"))
+	panel := ui.Column().Key("mt5-trading-bar").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Width(width), mygostyle.Padding(0, 8), mygostyle.Radius(10), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Overflow(mygostyle.Clip), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.20)})).Label(lang.T("MT5 下单工具栏"))
 	h := panel.Bounds().H
 	if h <= 0 {
 		h = box.H
 	}
 	left, top := a.mt5BarDrag(panel, box, h)
-	panel.Left(left).Top(top).Children(func() {
-		a.mt5BarStripRows(c, t, k, l)
+	panel.Style(mygostyle.Left(left), mygostyle.Top(top)).Children(func() {
+		a.mt5BarStripRows(t, k, l)
 	})
-	a.mt5NoticeAt(c, t, k, mt5BarBox{X: left, Y: top, W: width, H: h})
+	a.mt5NoticeAt(t, k, mt5BarBox{X: left, Y: top, W: width, H: h})
 }
 
 // mt5TopBar is the bar drawn as the page's top row: once, across every chart,
@@ -191,48 +190,48 @@ func (a *application) mt5BarStripDraw(c *ui.Context, t *ui.Theme, k palette, box
 //
 // Each band is built as the bar's own chart's, since that is the market it
 // reads and orders, and drawn across every chart rather than inside one.
-func (a *application) mt5TopBar(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5TopBar(t *ui.Theme, k palette) {
 	if !a.mt5TopBandOn() {
 		return
 	}
-	a.mt5BandDraw(c, t, k, a.mt5BarTopDraw)
+	a.mt5BandDraw(t, k, a.mt5BarTopDraw)
 }
 
 // mt5BottomBar is the top band at the page's other edge, drawn the same way and
 // in the same page row order: under the charts, since that is where its edge
 // is, so that what it takes it takes from them rather than covering them.
-func (a *application) mt5BottomBar(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5BottomBar(t *ui.Theme, k palette) {
 	if !a.mt5BottomBandOn() {
 		return
 	}
-	a.mt5BandDraw(c, t, k, a.mt5BarBottomDraw)
+	a.mt5BandDraw(t, k, a.mt5BarBottomDraw)
 }
 
 // mt5BandDraw is what both bands do before they paint: find a terminal if the
 // bar has none, and build the row as the bar's chart's, though it spans the
 // page. A bar with no terminal in it looks for one, as the per-chart one does:
 // what it shows until then is "选择终端".
-func (a *application) mt5BandDraw(c *ui.Context, t *ui.Theme, k palette,
-	draw func(*ui.Context, *ui.Theme, palette, float32)) {
+func (a *application) mt5BandDraw(t *ui.Theme, k palette,
+	draw func(*ui.Theme, palette, float32)) {
 	if s := a.mt5View(); s.Terminal == "" {
-		a.afterBuild(a.mt5BindAuto)
+		a.mt5BindAuto()
 	}
 	cell := a.mt5BarCell()
 	a.on(cell, func() {
-		draw(c, t, k, a.area.W)
+		draw(t, k, a.area.W)
 	})
 }
 
 // mt5PositionHandles is what is open, as the bar keeps it: the door to the
 // panel that acts on it, and the switch that puts its lines away.
-func (a *application) mt5PositionHandles(c *ui.Context, t *ui.Theme, k palette) {
-	a.mt5ReduceOpenButton(c, t, k)
+func (a *application) mt5PositionHandles(t *ui.Theme, k palette) {
+	a.mt5ReduceOpenButton(t, k)
 	// The refresh that stood here is the account's own: opening the pill reads
 	// the account again, and the quote follows every tick. The room goes to
 	// the switch that puts the position's own lines away — where it was
 	// opened, and the two stops it carries — so that the candles behind them
 	// can be read.
-	a.mt5PosLinesToggle(c, t, k, 28)
+	a.mt5PosLinesToggle(t, k, 28)
 }
 
 // mt5BarSwitches is the bar's own marks: the pin holds it on this chart, and
@@ -246,75 +245,72 @@ func (a *application) mt5PositionHandles(c *ui.Context, t *ui.Theme, k palette) 
 // to stand on — but the market it reads and orders is still one chart's, a new
 // click on another chart takes it there, and the pin is what holds it: the same
 // promise, on a bar that spans the page, that the strip makes inside a plot.
-func (a *application) mt5BarSwitches(c *ui.Context, t *ui.Theme, k palette, l mt5BarLayout) {
-	replayDivider(c, k, l.Compact)
+func (a *application) mt5BarSwitches(t *ui.Theme, k palette, l mt5BarLayout) {
+	replayDivider(k, l.Compact)
 	// The pin is left off the bands: a band is the page's row and spans every
 	// chart already, so there is no place for it to stay — pinning it could
 	// only change which market 买入 sends to, and the chart being worked in
 	// says that on its own. The pin belongs to the shapes that stand in one
 	// plot, where being carried off to the next chart is what it prevents.
 	if a.shownCells() > 1 && !a.mt5BarPageOn() {
-		a.mt5BarPin(c, t, k, 28)
+		a.mt5BarPin(t, k, 28)
 	}
-	if a.mt5BarIcon(c, t, k, "mt5-bar-hide", lang.T("隐藏工具条"),
-		lang.T("隐藏 MT5 下单工具栏：左下角的小图标会把它带回来"), eyeOffIcon, false, 28) {
-		a.afterBuild(a.mt5HideBar)
-	}
+	a.mt5BarIcon(t, k, "mt5-bar-hide", lang.T("隐藏工具条"),
+		lang.T("隐藏 MT5 下单工具栏：左下角的小图标会把它带回来"), eyeOffIcon, false, 28, a.mt5HideBar)
 }
 
 // mt5BarPin is the pin in the bar's corner: pressed, the bar stays on this
 // chart while the others are read, so the order being typed is still the one
 // this market's, whatever was clicked next. On a band, which stands on no chart
 // at all, it holds the market the band reads and orders.
-func (a *application) mt5BarPin(c *ui.Context, t *ui.Theme, k palette, w float32) {
+func (a *application) mt5BarPin(t *ui.Theme, k palette, w float32) {
 	pinned := a.mt5Pin == a.cell
 	tip := lang.T("钉住：工具条停在这张图表上，点到别的图表也不动")
 	if pinned {
 		tip = lang.T("已钉在这张图表上，点一下让它跟着当前图表走")
 	}
-	b := ui.ButtonBase(c.Key("mt5-pin")).Size(w, 28).Center().Radius(6).
-		Cursor(ui.CursorPointer).Label(lang.T("钉住下单栏")).Tooltip(tip)
+	b := ui.ButtonBase().Key("mt5-pin").Style(mygostyle.Width(w), mygostyle.Height(28), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("钉住下单栏")).Tooltip(tip)
 	ink := t.TextMuted
-	switch {
-	case pinned:
-		b.Background(k.accent.Alpha(0.14)).Border(1, k.accent.Alpha(0.4))
+	if pinned {
+		b.Style(mygostyle.Background(k.accent.Alpha(0.14)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.4)))
 		ink = k.accent
-	case b.Hovered():
-		b.Background(k.hover)
-		ink = t.Text
 	}
-	if b.Children(func() {
-		ui.Icon(c, pinIcon).Size(15, 15).TextColor(ink)
-	}).Clicked() {
-		a.afterBuild(a.mt5PinToggle)
-	}
+	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+	b.Children(func() {
+		mark := ui.Icon(pinIcon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(ink))
+		if !pinned {
+			mark.Style(mygostyle.Hover(mygostyle.TextColor(t.Text)))
+		}
+	}).OnClick(func() {
+		defer a.publishUI()
+		a.mt5PinToggle()
+	})
 }
 
 // mt5ReduceOpenButton is 持仓管理 on the bar: the door to the panel that acts
 // on what is open, carrying the count so that a shut panel still says how much
 // there is.
-func (a *application) mt5ReduceOpenButton(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5ReduceOpenButton(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	open := len(a.mt5Positions())
-	m := ui.ButtonBase(c.Key("mt5-reduce-open")).Height(28).PaddingX(9).Shrink(0).Center().Radius(6).
-		Cursor(ui.CursorPointer).Label(lang.T("打开持仓管理")).
+	m := ui.ButtonBase().Key("mt5-reduce-open").Style(mygostyle.Height(28), mygostyle.PaddingX(9), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("打开持仓管理")).
 		Tooltip(lang.T("打开持仓管理：手减、反手，以及之后的减仓线"))
 	switch {
 	case s.Reduce.Open:
-		m.Background(k.chosen).Border(1, k.accent.Alpha(0.5))
-	case m.Hovered():
-		m.Background(k.bg).Border(1, k.accent.Alpha(0.35))
+		m.Style(mygostyle.Background(k.chosen), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.5)))
 	default:
-		m.Background(k.bg).Border(1, k.line)
+		m.Style(mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line),
+			mygostyle.Hover(mygostyle.BorderColor(k.accent.Alpha(0.35))))
 	}
-	if m.Children(func() {
-		fixedText(c, ui.Span{Text: lang.T("持仓管理"), Size: 12, Weight: 600, Color: t.Text})
+	m.Children(func() {
+		fixedText(ui.Span{Text: lang.T("持仓管理"), Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))})
 		if open > 0 {
-			fixedText(c, ui.Span{Text: lang.F(" %d", open), Size: 12, Weight: 600, Color: k.accent, Features: "tnum"})
+			fixedText(ui.Span{Text: lang.F(" %d", open), Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(k.accent), mygostyle.FontFeatures("tnum"))})
 		}
-	}).Clicked() {
-		a.afterBuild(func() { a.mt5ReduceOpen(!s.Reduce.Open) })
-	}
+	}).OnClick(func() {
+		defer a.publishUI()
+		a.mt5ReduceOpen(!s.Reduce.Open)
+	})
 }
 
 // mt5BarIcon is one of the bar's square handles: quiet at rest, a soft wash
@@ -322,22 +318,23 @@ func (a *application) mt5ReduceOpenButton(c *ui.Context, t *ui.Theme, k palette)
 // pictures, and a row of little boxes is what it was redesigned out of. Its 28
 // points are what a row with the room gives it; a row without it is a row of
 // narrow handles rather than a handle over the edge.
-func (a *application) mt5BarIcon(c *ui.Context, t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, off bool, w float32) bool {
-	b := ui.ButtonBase(c.Key(key)).Size(w, 28).Center().Radius(6).
+func (a *application) mt5BarIcon(t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, off bool, w float32, on func()) {
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Width(w), mygostyle.Height(28), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6)).
 		Label(label).Tooltip(tip)
 	ink := t.TextMuted
-	switch {
-	case off:
+	if off {
 		b.Disabled(true)
 		ink = t.TextMuted.Alpha(0.5)
-	default:
-		b.Cursor(ui.CursorPointer)
-		if b.Hovered() {
-			b.Background(k.hover)
-			ink = t.Text
-		}
+	} else {
+		b.Style(mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Hover(mygostyle.Background(k.hover)))
 	}
-	return b.Children(func() { ui.Icon(c, icon).Size(15, 15).TextColor(ink) }).Clicked() && !off
+	b.Children(func() {
+		ic := ui.Icon(icon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(ink))
+		if !off {
+			ic.Style(mygostyle.Hover(mygostyle.TextColor(t.Text)))
+		}
+	})
+	b.OnClick(func() { defer a.publishUI(); on() })
 }
 
 // mt5BarHandle is where a hidden bar leaves a handle: a small button in the
@@ -345,7 +342,7 @@ func (a *application) mt5BarIcon(c *ui.Context, t *ui.Theme, k palette, key, lab
 // axis's, that brings the bar back. It keeps saying what the bar would have
 // said — how many positions are open, and a lit ring for a message — so a bar
 // put away still answers the question of why it did.
-func (a *application) mt5BarHandle(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5BarHandle(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	open := len(a.mt5Positions())
 	tip := lang.T("显示 MT5 下单工具栏")
@@ -362,23 +359,22 @@ func (a *application) mt5BarHandle(c *ui.Context, t *ui.Theme, k palette) {
 	if waiting {
 		ink, ring = k.accent, k.accent.Alpha(0.55)
 	}
-	b := ui.ButtonBase(c.Key("mt5-bar-handle")).Absolute().Left(12).Bottom(float32(timeH)+10).
-		Height(38).PaddingX(8).Shrink(0).Center().Radius(9).
-		Cursor(ui.CursorPointer).Label(lang.T("显示 MT5 下单工具栏")).Tooltip(tip).
-		Background(k.field).Border(1, ring).
-		Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.22))
-	if b.Hovered() {
-		ink = t.Text
-		b.Border(1, k.accent.Alpha(0.55)).Background(k.chip)
+	b := ui.ButtonBase().Key("mt5-bar-handle").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(12), mygostyle.Bottom(float32(timeH)+10), mygostyle.Height(38), mygostyle.PaddingX(8), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(9), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("显示 MT5 下单工具栏")).Tooltip(tip).Style(mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(ring), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.22)}))
+	b.Style(mygostyle.Hover(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.55)), mygostyle.Background(k.chip)))
+	hoverInk := ink
+	if !waiting {
+		hoverInk = t.Text
 	}
-	if b.Children(func() {
-		ui.Icon(c, mt5BarGlyph).Size(28, 28).TextColor(ink)
+	b.Children(func() {
+		mark := ui.Icon(mt5BarGlyph).Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.TextColor(ink))
+		mark.Style(mygostyle.Hover(mygostyle.TextColor(hoverInk)))
 		if open > 0 {
-			fixedText(c, ui.Span{Text: lang.F(" %d", open), Size: 11.5, Weight: 600, Color: ink, Features: "tnum"})
+			fixedText(ui.Span{Text: lang.F(" %d", open), Style: mygostyle.Of(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))})
 		}
-	}).Clicked() {
-		a.afterBuild(a.mt5UnhideBar)
-	}
+	}).OnClick(func() {
+		defer a.publishUI()
+		a.mt5UnhideBar()
+	})
 }
 
 var (
@@ -430,7 +426,7 @@ const mt5NoticeFor = 8 * time.Second
 // panel. The money is not printed here: it moves while it is read, it is in
 // the panel one click away, and a figure nobody acts on from the bar only
 // makes the bar wider.
-func (a *application) mt5AccountPill(c *ui.Context, t *ui.Theme, k palette, l mt5BarLayout) {
+func (a *application) mt5AccountPill(t *ui.Theme, k palette, l mt5BarLayout) {
 	s := a.mt5View()
 	text := lang.T("选择终端")
 	col := t.Text
@@ -460,35 +456,34 @@ func (a *application) mt5AccountPill(c *ui.Context, t *ui.Theme, k palette, l mt
 		text = lang.T("未连接")
 		col = t.TextMuted
 	}
-	b := ui.ButtonBase(c.Key("mt5-account")).Height(28).PaddingX(9).Shrink(0).Center().Radius(6).
-		Cursor(ui.CursorPointer).Label(lang.T("MT5 账户")).
+	b := ui.ButtonBase().Key("mt5-account").Style(mygostyle.Height(28), mygostyle.PaddingX(9), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("MT5 账户")).
 		Tooltip(tip)
 	switch {
 	case s.Open:
-		b.Background(k.chosen).Border(1, k.accent.Alpha(0.5))
-	case b.Hovered():
-		b.Background(k.bg).Border(1, k.accent.Alpha(0.35))
+		b.Style(mygostyle.Background(k.chosen), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.5)))
 	default:
-		b.Background(k.bg).Border(1, k.line)
+		b.Style(mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line),
+			mygostyle.Hover(mygostyle.BorderColor(k.accent.Alpha(0.35))))
 	}
-	if b.Children(func() {
+	b.Children(func() {
 		// A dot before the name: which account this is has to be read before
 		// the number is, and a green dot and a red one are read from further
 		// away than 模拟 and 实盘 are.
-		ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(mt5AccountDot(s, t, k)).MarginRight(7)
-		fixedText(c, ui.Span{Text: text, Size: 12, Weight: 600, Color: col, Features: "tnum"})
-	}).Clicked() {
+		ui.Box().Style(mygostyle.Width(6), mygostyle.Height(6), mygostyle.Shrink(0), mygostyle.Radius(3), mygostyle.Background(mt5AccountDot(s, t, k)), mygostyle.MarginRight(7))
+		fixedText(ui.Span{Text: text, Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(col), mygostyle.FontFeatures("tnum"))})
+	}).OnClick(func() {
+		defer a.publishUI()
 		s.Open = !s.Open
 		if s.Open {
-			a.afterBuild(func() { a.refreshMT5() })
+			a.refreshMT5()
 		}
-	}
+	})
 }
 
 // mt5AccountDot is the account's own color: the demo's up, the live account's
 // down — the one figure on the bar that says what a press would spend — and
 // the theme's muting while there is no account to spend it from.
-func mt5AccountDot(s *mt5TradeState, t *ui.Theme, k palette) ui.Color {
+func mt5AccountDot(s *mt5TradeState, t *ui.Theme, k palette) mygostyle.Color {
 	switch {
 	case s.Account.Login == 0:
 		return t.TextMuted.Alpha(0.6)
@@ -503,14 +498,14 @@ func mt5AccountDot(s *mt5TradeState, t *ui.Theme, k palette) ui.Color {
 // buttons on the bar send at the quote, and an order that waits is drawn on the
 // chart, where the entry's own place decides whether it is a limit or a stop.
 // A box that asked for the kind said nothing the chart does not say better.
-func (a *application) mt5OrderFields(c *ui.Context, t *ui.Theme, k palette, l mt5BarLayout) {
+func (a *application) mt5OrderFields(t *ui.Theme, k palette, l mt5BarLayout) {
 	s := a.mt5View()
-	a.paperMenuButton(c, t, k, "mt5-size", mt5SizeModeText(s.Size), lang.T("手数怎么定"), &s.Sizes, nil, func() {
-		ui.Column(c).Width(150).Padding(4).Gap(2).Children(func() {
-			a.mt5SizeMenuRows(c, t, k)
+	paperMenuButton(a, t, k, "mt5-size", mt5SizeModeText(s.Size), lang.T("手数怎么定"), &s.Sizes, nil, func() {
+		ui.Column().Style(mygostyle.Width(150), mygostyle.Padding(4), mygostyle.Gap(2)).Children(func() {
+			a.mt5SizeMenuRows(t, k)
 		})
 	})
-	a.mt5SizeField(c, t, k, l)
+	a.mt5SizeField(t, k, l)
 }
 
 // mt5OrderSends is what sends the order the fields make: the two buttons of a
@@ -519,17 +514,17 @@ func (a *application) mt5OrderFields(c *ui.Context, t *ui.Theme, k palette, l mt
 // under the price says "long" and one over it says "short", which a pair of
 // boxes never could. A stacked bar draws them on its second row, beside the
 // handles.
-func (a *application) mt5OrderSends(c *ui.Context, t *ui.Theme, k palette, l mt5BarLayout) {
+func (a *application) mt5OrderSends(t *ui.Theme, k palette, l mt5BarLayout) {
 	s := a.mt5View()
 	lines := s.Line != nil
 	if !l.Stacked {
 		// Two marks that are their icons alone stand apart from the order's
 		// fields: without the air they read as part of the field before them.
 		if l.Compact {
-			ui.Box(c).Width(3).Shrink(0)
+			ui.Box().Style(mygostyle.Width(3), mygostyle.Shrink(0))
 		}
-		a.mt5LineButton(c, t, k, l.Compact)
-		a.mt5PendLineButton(c, t, k, l.Compact)
+		a.mt5LineButton(t, k, l.Compact)
+		a.mt5PendLineButton(t, k, l.Compact)
 	}
 	padX := float32(11)
 	if l.Compact {
@@ -540,13 +535,13 @@ func (a *application) mt5OrderSends(c *ui.Context, t *ui.Theme, k palette, l mt5
 	// sends it on the right, as on a wide bar. A row of their own has nothing
 	// to stand apart from, and the two share it between them.
 	if l.Stacked && !l.Split {
-		ui.Box(c).Grow(1)
+		ui.Box().Style(mygostyle.Grow(1))
 	}
 	if lines {
 		// The target's switch sits with the lines' own button, so the pair
 		// and what is sent for it are in one place.
-		a.mt5LineTPSwitch(c, t, k, "mt5-line-tp-bar", 28, padX, 12.5)
-		a.mt5LineSendButton(c, t, k, padX)
+		a.mt5LineTPSwitch(t, k, "mt5-line-tp-bar", 28, padX, 12.5)
+		a.mt5LineSendButton(t, k, padX)
 		return
 	}
 	// A size worked out from a risk or a leverage is written on the button
@@ -561,32 +556,132 @@ func (a *application) mt5OrderSends(c *ui.Context, t *ui.Theme, k palette, l mt5
 		{"mt5-sell", mt5trade.Sell},
 	} {
 		side := o.side
-		if a.mt5SendButton(c, t, k, side, o.key, 28, 0, padX, false, l.Split) {
-			a.afterBuild(func() { a.reviewMT5Entry(side) })
-		}
+		a.mt5SendButton(t, k, side, o.key, 28, 0, padX, false, l.Split, func() {
+			a.reviewMT5Entry(side)
+		})
 	}
 }
 
-// mt5PanelDrag is a panel of the chart's moved by the pointer: at is where it
+// mt5PanelDrag is a panel of the chart's held by the pointer: at is where it
 // has been dragged to from the place the layout gives it, and x and top are
-// that place. w and h are the panel's size as the frame before this one drew
-// it — nothing for a panel being drawn for the first time, whose bounds are
-// then held across only. It answers where the panel goes now, kept inside the
-// plot: a panel dragged past the edge is a panel whose title cannot be
-// reached again.
+// that place, under the name key. w and h are the panel's size as the frame
+// before this one drew it — nothing for a panel being drawn for the first
+// time, whose bounds are then held across only. A panel dragged past the edge
+// is a panel whose title cannot be reached again, so the pointer holds it
+// inside the plot rigidly: past the edge it moves nothing. It answers the place
+// the layout gives the panel, which is where the caller stands it.
 //
-// The offsets are what move the panel, not the transform the runtime puts on
-// a Draggable as it paints: a tip is anchored to the box its button was laid
-// out in, and a transform moves the button without moving that box.
-func mt5PanelDrag(panel ui.Element, at *ui.Point, x, top, w, h, plotW, plotH float32) (float32, float32) {
-	if dx, dy, ok := panel.Dragged(); ok {
-		at.X, at.Y = at.X+dx, at.Y+dy
+// The offset is a Draggable's, and it moves the panel by a pose as it paints
+// rather than by a layout. That is not a detail. A panel moved by a write to
+// the trade's state is a panel built again on the next frame, and the element
+// the pointer took hold of goes with the frame it was built in: the moves
+// after the first have nothing to go to, and the panel stays where it was
+// while the pointer walks away from it. A pose moves the element without
+// building it, so the hold is the engine's, and lives as long as the press
+// does.
+//
+// A tip still follows the panel: an overlay attached to an element is placed
+// by the box it shows in, pose and all (engine.anchorRect), not by the box it
+// was laid out in.
+//
+// The offset is a signal kept for the panel's name, and the pose spring is
+// taken out of it: a panel built again — which is every tick of the market —
+// puts its Draggable together afresh, and a spring would carry the panel from
+// the layout's place to where it stands on each one. The move is the frame's,
+// not a glide. at follows as the pointer lets go, so what the app writes down,
+// and what it opens the panel at next time, is where it was put.
+func (a *application) mt5PanelDrag(key string, panel ui.Element, at *ui.Point, x, top, w, h, plotW, plotH float32) (float32, float32) {
+	hand := a.mt5PanelHand(key, *at)
+	if m := a.mt5PanelHeight(key, panel, *at); m > 0 {
+		// How tall the panel is, as it was drawn: a panel built this frame
+		// has no box yet, and a bound guessed from no height is a bound the
+		// panel is put outside of the moment it is drawn.
+		h = m
 	}
-	at.X = min(max(at.X, 8-x), max(plotW-8-w-x, 0))
-	if h > 0 {
-		at.Y = min(max(at.Y, 8-top), max(plotH-8-h-top, 0))
+	minX := 8 - x
+	maxX := max(plotW-8-w-x, minX)
+	minY, maxY := 8-top, max(plotH-8-h-top, 8-top)
+	if h <= 0 {
+		// A panel whose height the frame before this one has not measured
+		// yet is held across only: a bound guessed from no height is a
+		// bound the panel is put outside of the moment it is drawn.
+		minY, maxY = -(top + plotH), plotH
 	}
-	return x + at.X, top + at.Y
+	panel.Draggable(hand.Off, ui.DraggableOptions{
+		Bounds:    &ui.Rect{X: minX, Y: minY, W: max(maxX-minX, 0), H: max(maxY-minY, 0)},
+		Rigid:     true,
+		Dragging:  hand.Dragging,
+		Animation: ui.Animation{Duration: time.Nanosecond, Ease: ui.Linear},
+		OnSettle:  func(p ui.Point) { *at = p },
+		OnDragEnd: func(ui.Point) { a.mt5PanelLetGo() },
+	})
+	return x, top
+}
+
+// mt5PanelHand is what holds one of the panels the pointer moves: where it has
+// been put from the place the layout gives it, and whether it is being moved
+// now. The offset outlives the frames — it is the pose the panel is drawn at —
+// and whether it is moving is what the panel's rebuild waits on.
+type mt5PanelHand struct {
+	Off      *ui.Signal[ui.Point]
+	Dragging *ui.Signal[bool]
+	H        float32 // how tall it was drawn, for the bounds of the next frame
+}
+
+// mt5PanelHand is the hand of the panel that goes by key, made on first use.
+func (a *application) mt5PanelHand(key string, at ui.Point) *mt5PanelHand {
+	if a.panelAt == nil {
+		a.panelAt = make(map[string]*mt5PanelHand, 4)
+	}
+	hand := a.panelAt[key]
+	if hand == nil {
+		hand = &mt5PanelHand{Off: ui.NewSignal(at), Dragging: ui.NewSignal(false)}
+		a.panelAt[key] = hand
+	}
+	return hand
+}
+
+// mt5PanelHeight is how tall the panel was drawn: this frame's measure when it
+// has one, else the last it took. A panel is built again between frames, and a
+// panel built is a panel with no box until the frame lays it out, so the height
+// a bound is worked out from has to be kept.
+func (a *application) mt5PanelHeight(key string, panel ui.Element, at ui.Point) float32 {
+	hand := a.mt5PanelHand(key, at)
+	if h := panel.Bounds().H; h > 0 {
+		hand.H = h
+	}
+	// A panel is built anew each frame, and a built element has no box: the
+	// height it is drawn at is the one the paint gives it, and the paint of
+	// this frame is the measure of the next.
+	panel.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+		if r.H > 0 {
+			hand.H = r.H
+		}
+	})
+	return hand.H
+}
+
+// mt5PanelHeld is whether the pointer has hold of one of the panels. A panel
+// being moved is not built again under the hand that moves it: the element the
+// press took hold of would go with the frame, and the hold with it, and what a
+// panel shows as it is put down is read again once it is.
+func (a *application) mt5PanelHeld() bool {
+	for _, hand := range a.panelAt {
+		if hand.Dragging.Peek() {
+			return true
+		}
+	}
+	return false
+}
+
+// mt5PanelLetGo is the pointer letting a panel go: the read the panel missed
+// while it was held is made now.
+func (a *application) mt5PanelLetGo() {
+	if !a.mt5BumpHeld {
+		return
+	}
+	a.mt5BumpHeld = false
+	a.postBumpMT5View()
 }
 
 // mt5ConfirmDialog asks before an order is sent, with every field the server
@@ -597,7 +692,7 @@ func mt5PanelDrag(panel ui.Element, at *ui.Point, x, top, w, h, plotW, plotH flo
 // It is drawn on the chart the order belongs to, which is the active one: a
 // dialog on all eight charts of a layout is eight dialogs to press in, and one
 // of them sends the order twice.
-func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5ConfirmDialog(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	if s.Pending == nil || a.cell != a.mt5BarCell() {
 		return
@@ -620,16 +715,22 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 	// left are different places to stay clear of.
 	_, bar := a.mt5BarShown()
 	bottom := a.plotH - bar.Y + float32(timeH) + 6
-	panel := ui.Column(c.Key("mt5-confirm")).Absolute().Left(x+s.ConfirmAt.X).
-		Bottom(bottom-s.ConfirmAt.Y).Width(w).Padding(16).Gap(6).Radius(10).
-		Background(k.field).Border(1, k.accent.Alpha(0.7)).
-		Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.32)).Label(title)
+	panel := ui.Column().Key("mt5-confirm").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Bottom(bottom), mygostyle.Width(w), mygostyle.Padding(16), mygostyle.Gap(6), mygostyle.Radius(10), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.7)), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.32)})).Label(title)
 	// Its height is the previous frame's, which is what the drag's bounds are
 	// held with: where it is drawn from follows the bottom edge either way.
-	h := panel.Bounds().H
-	left, _ := mt5PanelDrag(panel, &s.ConfirmAt, x, a.plotH-bottom-h, w, h, a.plotW, a.plotH)
-	panel.Left(left).Bottom(bottom - s.ConfirmAt.Y).Children(func() {
-		ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(t.Text)
+	h := a.mt5PanelHeight("mt5-confirm", panel, s.ConfirmAt)
+	// A dialog taller than the room the bar leaves goes up against the top of
+	// the plot rather than over it. Placed from the bottom edge alone it grows
+	// upwards past the chart it belongs to, and what a chart of a layout clips
+	// is the whole of the head — the line naming the order, which is the one
+	// thing here that is read rather than pressed.
+	if h > 0 {
+		bottom = min(bottom, max(a.plotH-8-h, 8))
+		panel.Style(mygostyle.Bottom(bottom))
+	}
+	left, _ := a.mt5PanelDrag("mt5-confirm", panel, &s.ConfirmAt, x, a.plotH-bottom-h, w, h, a.plotW, a.plotH)
+	panel.Style(mygostyle.Left(left)).Children(func() {
+		ui.Text(title).Style(mygostyle.FontSize(14), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
 		// The dialog is where the press happens, so it is where the account
 		// has to be named for what it is: "（MT5 模拟）" over a real login is
 		// the one label that would make a trader spend money they thought
@@ -638,8 +739,8 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 		if !p.Account.Demo {
 			badgeInk = k.down
 		}
-		ui.Text(c, lang.F("账户 %d（%s）", p.Account.Login, badge)).FontSize(12).TextColor(badgeInk).SingleLine()
-		replayDivider(c, k, false)
+		ui.Text(lang.F("账户 %d（%s）", p.Account.Login, badge)).Style(mygostyle.FontSize(12), mygostyle.TextColor(badgeInk)).Style(mygostyle.SingleLine(true))
+		replayDivider(k, false)
 		// What the dialog is about, row by row. The bar's orders are all market
 		// ones, and a row that always reads 市价 is a row about nothing: only a
 		// drawn order, which waits, has a kind worth reading here.
@@ -659,16 +760,16 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 			row{"杠杆", mt5OrderLeverageText(p)},
 		)
 		for _, r := range rows {
-			ui.Row(c).FillWidth().Children(func() {
-				ui.Text(c, lang.T(r.name)).FontSize(12).TextColor(t.TextMuted).Width(60).Shrink(0).SingleLine()
-				ui.Text(c, r.value).FontSize(12.5).FontFeatures("tnum").TextColor(t.Text).Grow(1)
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill)).Children(func() {
+				ui.Text(lang.T(r.name)).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.Width(60), mygostyle.Shrink(0)).Style(mygostyle.SingleLine(true))
+				ui.Text(r.value).Style(mygostyle.FontSize(12.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.Text), mygostyle.Grow(1))
 			})
 		}
 		if p.Note != "" {
-			ui.Text(c, p.Note).FontSize(11.5).TextColor(t.TextMuted).MaxWidth(w - 32)
+			ui.Text(p.Note).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(w-32))
 		}
-		replayDivider(c, k, false)
-		a.mt5ConfirmButtons(c, t, k, "mt5-confirm", sendLabel,
+		replayDivider(k, false)
+		a.mt5ConfirmButtons(t, k, "mt5-confirm", sendLabel,
 			func() { s.Pending = nil }, a.confirmMT5Trade)
 	})
 }
@@ -676,23 +777,22 @@ func (a *application) mt5ConfirmDialog(c *ui.Context, t *ui.Theme, k palette) {
 // mt5ConfirmButtons is a dialog's cancel and send, the send labelled with what
 // it will do. key tells the dialogs apart; cancel and send are what they do,
 // since each dialog asks about a different write.
-func (a *application) mt5ConfirmButtons(c *ui.Context, t *ui.Theme, k palette, key, sendLabel string, cancel, send func()) {
-	ui.Row(c).Gap(8).Children(func() {
-		no := ui.ButtonBase(c.Key(key+"-cancel")).Height(30).Grow(1).Center().Radius(6).
-			Cursor(ui.CursorPointer).Label(lang.T("取消")).Background(k.bg).Border(1, k.line)
-		if no.Children(func() {
-			fixedText(c, ui.Span{Text: lang.T("取消"), Size: 12.5, Weight: 600, Color: t.Text})
-		}).Clicked() {
+func (a *application) mt5ConfirmButtons(t *ui.Theme, k palette, key, sendLabel string, cancel, send func()) {
+	ui.Row().Style(mygostyle.Gap(8)).Children(func() {
+		no := ui.ButtonBase().Key(key+"-cancel").Style(mygostyle.Height(30), mygostyle.Grow(1), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("取消")).Style(mygostyle.Background(k.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line))
+		no.Children(func() {
+			fixedText(ui.Span{Text: lang.T("取消"), Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))})
+		}).OnClick(func() {
+			defer a.publishUI()
 			cancel()
-		}
-		yes := ui.ButtonBase(c.Key(key+"-send")).Height(30).Grow(1).Center().Radius(6).
-			Cursor(ui.CursorPointer).Label(sendLabel).
-			Background(k.accent.Alpha(0.18)).Border(1, k.accent.Alpha(0.6))
-		if yes.Children(func() {
-			fixedText(c, ui.Span{Text: sendLabel, Size: 12.5, Weight: 600, Color: k.accent})
-		}).Clicked() {
-			a.afterBuild(send)
-		}
+		})
+		yes := ui.ButtonBase().Key(key+"-send").Style(mygostyle.Height(30), mygostyle.Grow(1), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(sendLabel).Style(mygostyle.Background(k.accent.Alpha(0.18)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.6)))
+		yes.Children(func() {
+			fixedText(ui.Span{Text: sendLabel, Style: mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(k.accent))})
+		}).OnClick(func() {
+			defer a.publishUI()
+			send()
+		})
 	})
 }
 
@@ -740,7 +840,7 @@ func mt5StopText(v float64, digits int) string {
 // Like the toolbar that opens it, it stands on the chart being traded: a panel
 // repeated on every chart of a layout is a panel whose close button is one of
 // eight, and seven of them leave it open.
-func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5AccountPanel(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	// The page's panel is drawn by the page: a panel squeezed into one chart of
 	// a layout is the thing the band exists to stop, and it is no smaller for
@@ -756,12 +856,12 @@ func (a *application) mt5AccountPanel(c *ui.Context, t *ui.Theme, k palette) {
 	// ends under the price axis.
 	w := min(float32(380), a.plotW-16)
 	x := min(float32(60), a.plotW-w-10)
-	panel := mt5AccountCard(c, k, w)
+	panel := mt5AccountCard(k, w)
 	// The panel stands over the candles it is set against, so the pointer
 	// moves it, as it moves the 持仓管理 panel.
-	left, top := mt5PanelDrag(panel, &s.AccountAt, max(x, 8), 60, w, panel.Bounds().H, a.plotW, a.plotH)
-	panel.Left(left).Top(top).Children(func() {
-		a.mt5AccountPanelBody(c, t, k, w)
+	left, top := a.mt5PanelDrag("mt5-account", panel, &s.AccountAt, max(x, 8), 60, w, panel.Bounds().H, a.plotW, a.plotH)
+	panel.Style(mygostyle.Left(left), mygostyle.Top(top)).Children(func() {
+		a.mt5AccountPanelBody(t, k, w)
 	})
 }
 
@@ -781,7 +881,7 @@ func (a *application) mt5PanelsPageWide() bool {
 // as wide as the panel is rather than as wide as whichever chart of the layout
 // the bar would have stood on — a chart of eight leaves 271 points for a
 // 380-point panel, and its rows of words wrap in what is left.
-func (a *application) mt5TopAccountPanel(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5TopAccountPanel(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	if !s.Open || !a.mt5PanelsPageWide() {
 		return
@@ -797,98 +897,97 @@ func (a *application) mt5TopAccountPanel(c *ui.Context, t *ui.Theme, k palette) 
 	if bandH == 0 {
 		top = 6
 	}
-	panel := mt5AccountCard(c, k, w)
+	panel := mt5AccountCard(k, w)
 	// Its place is the page's, so the room the pointer drags it in is the
 	// page's too: the band's own row is where it may not go, and the charts
 	// under it are where it stands.
-	left, y := mt5PanelDrag(panel, &s.AccountAt, 12, top, w, panel.Bounds().H,
+	left, y := a.mt5PanelDrag("mt5-account", panel, &s.AccountAt, 12, top, w, panel.Bounds().H,
 		a.area.W, a.area.H+bandH+a.mt5BottomBandRoom())
-	panel.Left(left).Top(y).Children(func() {
-		a.mt5AccountPanelBody(c, t, k, w)
+	panel.Style(mygostyle.Left(left), mygostyle.Top(y)).Children(func() {
+		a.mt5AccountPanelBody(t, k, w)
 	})
 }
 
 // mt5AccountCard is the account panel's frame at width w: the window both
 // placements stand its contents in.
-func mt5AccountCard(c *ui.Context, k palette, w float32) ui.Element {
-	return ui.Column(c.Key("mt5-account-panel")).Absolute().Width(w).Padding(14).Gap(8).Radius(10).
-		Background(k.field).Border(1, k.line).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.3)).
+func mt5AccountCard(k palette, w float32) ui.Element {
+	return ui.Column().Key("mt5-account-panel").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Width(w), mygostyle.Padding(14), mygostyle.Gap(8), mygostyle.Radius(10), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.3)})).
 		Label(lang.T("MT5 账户"))
 }
 
 // mt5AccountPanelBody is what the account's window holds, at width w: the
 // account, the terminal, the question a real one asks, and the bar's shape.
-func (a *application) mt5AccountPanelBody(c *ui.Context, t *ui.Theme, k palette, w float32) {
+func (a *application) mt5AccountPanelBody(t *ui.Theme, k palette, w float32) {
 	s := a.mt5View()
-	ui.Row(c).FillWidth().Children(func() {
-		ui.Text(c, lang.T("MT5 账户")).FontSize(14).FontWeight(600).TextColor(t.Text).Grow(1)
-		if a.replayIconButton(c, t, k, "mt5-acct-close", "关闭", "关闭 MT5 账户面板", clearIcon, false, true) {
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill)).Children(func() {
+		ui.Text(lang.T("MT5 账户")).Style(mygostyle.FontSize(14), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.Grow(1))
+		a.replayIconButton(t, k, "mt5-acct-close", "关闭", "关闭 MT5 账户面板", clearIcon, false, true).OnClick(func() {
+			defer a.publishUI()
 			s.Open = false
-		}
+		})
 	})
 	if s.Account.Login != 0 {
-		ui.Text(c, lang.F("%d  %s", s.Account.Login, s.Account.Server)).FontSize(12.5).TextColor(t.Text).SingleLine()
-		ui.Text(c, lang.F("余额 %s", mt5Money(s.Account.Balance, s.Account.Currency))).FontSize(12).TextColor(t.TextMuted).SingleLine()
-		ui.Text(c, lang.F("净值 %s · 可用 %s", mt5Num2(s.Account.Equity), mt5Num2(s.Account.FreeMargin))).FontSize(12).TextColor(t.TextMuted).SingleLine()
-		ui.Text(c, lang.F("杠杆 1:%d · %s", s.Account.Leverage, mt5PositionModeText2(s.Account.Hedge))).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		ui.Text(lang.F("%d  %s", s.Account.Login, s.Account.Server)).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.Text)).Style(mygostyle.SingleLine(true))
+		ui.Text(lang.F("余额 %s", mt5Money(s.Account.Balance, s.Account.Currency))).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
+		ui.Text(lang.F("净值 %s · 可用 %s", mt5Num2(s.Account.Equity), mt5Num2(s.Account.FreeMargin))).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
+		ui.Text(lang.F("杠杆 1:%d · %s", s.Account.Leverage, mt5PositionModeText2(s.Account.Hedge))).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
 	}
-	a.mt5LiveRow(c, t, k)
-	replayDivider(c, k, false)
-	ui.Text(c, lang.T("终端")).FontSize(12).FontWeight(600).TextColor(t.Text)
+	a.mt5LiveRow(t, k)
+	replayDivider(k, false)
+	ui.Text(lang.T("终端")).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
 	for _, term := range a.mt5Terminals() {
 		title := term.Title
 		demo := mt5IsDemoTitle(title)
 		label := mt5ShortTitle(title)
-		row := ui.Row(c.Key("mt5-term-"+title)).FillWidth().Height(30).Padding(0, 8).AlignItems(ui.Center).Radius(4).
-			Cursor(ui.CursorPointer).Label(label)
-		switch {
-		case title == s.Terminal:
-			row.Background(k.chosen)
-		case row.Hovered():
-			row.Background(k.hover)
+		row := ui.Row().Key("mt5-term-"+title).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(30), mygostyle.Padding(0, 8), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label)
+		if title == s.Terminal {
+			row.Style(mygostyle.Background(k.chosen))
+		} else {
+			row.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 		}
 		row.Children(func() {
-			ui.Text(c, label).FontSize(12).TextColor(t.Text).Grow(1).SingleLine()
+			ui.Text(label).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.Text), mygostyle.Grow(1)).Style(mygostyle.SingleLine(true))
 			badge := lang.T("MT5 模拟")
 			bg := k.up.Alpha(0.18)
 			ink := k.upInk
 			if !demo {
 				badge, bg, ink = lang.T("MT5 实盘"), k.down.Alpha(0.18), k.downInk
 			}
-			ui.Box(c).Padding(3, 6).Radius(4).Background(bg).Children(func() {
-				fixedText(c, ui.Span{Text: badge, Size: 10, Weight: 600, Color: ink})
+			ui.Box().Style(mygostyle.Padding(3, 6), mygostyle.Radius(4), mygostyle.Background(bg)).Children(func() {
+				fixedText(ui.Span{Text: badge, Style: mygostyle.Of(mygostyle.FontSize(10), mygostyle.FontWeight(600), mygostyle.TextColor(ink))})
 			})
 		})
-		if row.Clicked() {
-			a.afterBuild(func() { a.mt5PickTerminal(title, true) })
-		}
+		row.OnClick(func() {
+			defer a.publishUI()
+			a.mt5PickTerminal(title, true)
+		})
 	}
-	ui.Text(c, lang.T("下单和图表用同一个终端：选这里，图表的行情也跟着换。")).
-		FontSize(11).TextColor(t.TextMuted).MaxWidth(w-28).Padding(0, 2, 0, 0)
-	replayDivider(c, k, false)
-	ui.Text(c, lang.T("下单前二次确认")).FontSize(12).TextColor(t.Text)
+	ui.Text(lang.T("下单和图表用同一个终端：选这里，图表的行情也跟着换。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(w-28), mygostyle.Padding(0, 2, 0, 0))
+	replayDivider(k, false)
+	ui.Text(lang.T("下单前二次确认")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.Text))
 	// What it covers, since it no longer covers the whole chart: the
 	// bar's own orders and the ones drawn on it, but not a pending line,
 	// which is its own confirmation, nor a close from the pill.
-	ui.Text(c, lang.T("只管下单栏的买卖单和画线下单；图表上的挂单点一下就发出，平仓、反手、减半各自点两次")).
-		FontSize(11).TextColor(t.TextMuted).MaxWidth(w - 28)
+	ui.Text(lang.T("只管下单栏的买卖单和画线下单；图表上的挂单点一下就发出，平仓、反手、减半各自点两次")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(w-28))
 	// A real account always asks. The switch may take the question off a
 	// demo account, where a mistake costs the lesson and nothing else;
 	// it may not take it off the one that spends money.
 	real := mt5AccountIsReal(s.Account)
-	if paperChoice(c, t, k, "mt5-confirm-toggle", lang.T("开启二次确认"), real || s.Confirm, real) {
-		s.Confirm = !s.Confirm
-		a.afterBuild(func() { a.mt5SetConfirm(s.Confirm) })
+	confirmRow := paperChoice(t, k, "mt5-confirm-toggle", lang.T("开启二次确认"), real || s.Confirm, real)
+	if !real {
+		confirmRow.OnClick(func() {
+			defer a.publishUI()
+			s.Confirm = !s.Confirm
+			a.mt5SetConfirm(s.Confirm)
+		})
 	}
 	if real {
-		ui.Text(c, lang.T("实盘账户始终二次确认，这个开关只对模拟账户生效。")).
-			FontSize(11).TextColor(t.TextMuted).MaxWidth(w - 28)
+		ui.Text(lang.T("实盘账户始终二次确认，这个开关只对模拟账户生效。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(w-28))
 	}
-	replayDivider(c, k, false)
-	ui.Text(c, lang.T("下单栏形态")).FontSize(12).FontWeight(600).TextColor(t.Text)
-	a.mt5BarShapeRow(c, t, k)
-	ui.Text(c, lang.T("换了就是换了，不用确认。浮在图上的一种都能按住拖走；顶部通栏和底部通栏各占页面一行、横跨所有图表；窗格放不下时按横条画，控件一个不少。")).
-		FontSize(11).TextColor(t.TextMuted).MaxWidth(w - 28)
+	replayDivider(k, false)
+	ui.Text(lang.T("下单栏形态")).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
+	a.mt5BarShapeRow(t, k)
+	ui.Text(lang.T("换了就是换了，不用确认。浮在图上的一种都能按住拖走；顶部通栏和底部通栏各占页面一行、横跨所有图表；窗格放不下时按横条画，控件一个不少。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(w-28))
 }
 
 // mt5LiveRow is the account panel's answer about a real account: locked,
@@ -899,54 +998,45 @@ func (a *application) mt5AccountPanelBody(c *ui.Context, t *ui.Theme, k palette,
 // The question names the account's number on the button that answers it. A
 // terminal sits one menu click from the other login, and "确认" over a figure
 // nobody reads is how the wrong one gets traded.
-func (a *application) mt5LiveRow(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5LiveRow(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	acct := s.Account
 	if acct.Login == 0 || acct.Demo {
 		return
 	}
 	if a.mt5LiveUnlocked(acct) {
-		ui.Row(c.Key("mt5-live-unlocked")).FillWidth().Height(26).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, lang.T("实盘交易已解锁")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).SingleLine()
-			a.mt5LiveButton(c, k, "mt5-live-lock", lang.T("锁定"), lang.T("停止用这个实盘账户下单"),
+		ui.Row().Key("mt5-live-unlocked").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(26), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Text(lang.T("实盘交易已解锁")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1)).Style(mygostyle.SingleLine(true))
+			a.mt5LiveButton(k, "mt5-live-lock", lang.T("锁定"), lang.T("停止用这个实盘账户下单"),
 				k.line, t.Text, false, func() {
-					a.afterBuild(func() {
-						a.mt5LockLive(acct)
-						a.refreshMT5()
-					})
+					a.mt5LockLive(acct)
+					a.refreshMT5()
 				})
 		})
 		return
 	}
 	if s.LiveAsk {
-		ui.Column(c.Key("mt5-live-ask")).FillWidth().Padding(10).Gap(6).Radius(6).
-			Background(k.down.Alpha(0.10)).Border(1, k.down.Alpha(0.45)).Children(func() {
-			ui.Text(c, lang.F("用实盘账户 %d 交易？", acct.Login)).FontSize(12.5).FontWeight(600).TextColor(t.Text).SingleLine()
-			ui.Text(c, lang.F("%s · 余额 %s", acct.Server, mt5Money(acct.Balance, acct.Currency))).
-				FontSize(11).TextColor(t.TextMuted).SingleLine()
-			ui.Text(c, lang.T("确认后会用真实资金下单，第一笔先用最小手数。")).
-				FontSize(11).TextColor(t.TextMuted).MaxWidth(340)
-			ui.Row(c.Key("mt5-live-ask-row")).FillWidth().Gap(6).Children(func() {
-				a.mt5LiveButton(c, k, "mt5-live-yes", lang.F("确认：用账户 %d", acct.Login),
+		ui.Column().Key("mt5-live-ask").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(10), mygostyle.Gap(6), mygostyle.Radius(6), mygostyle.Background(k.down.Alpha(0.10)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.down.Alpha(0.45))).Children(func() {
+			ui.Text(lang.F("用实盘账户 %d 交易？", acct.Login)).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text)).Style(mygostyle.SingleLine(true))
+			ui.Text(lang.F("%s · 余额 %s", acct.Server, mt5Money(acct.Balance, acct.Currency))).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted)).Style(mygostyle.SingleLine(true))
+			ui.Text(lang.T("确认后会用真实资金下单，第一笔先用最小手数。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(340))
+			ui.Row().Key("mt5-live-ask-row").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(6)).Children(func() {
+				a.mt5LiveButton(k, "mt5-live-yes", lang.F("确认：用账户 %d", acct.Login),
 					lang.T("用真实资金下单，止损失效时会造成真实亏损"), k.down, k.down, true, func() {
-						a.afterBuild(func() {
-							a.mt5UnlockLive(acct)
-							s.LiveAsk = false
-							a.refreshMT5()
-						})
+						a.mt5UnlockLive(acct)
+						s.LiveAsk = false
+						a.refreshMT5()
 					})
-				a.mt5LiveButton(c, k, "mt5-live-no", lang.T("取消"), lang.T("不改，继续只读"), k.line, t.Text, false, func() {
+				a.mt5LiveButton(k, "mt5-live-no", lang.T("取消"), lang.T("不改，继续只读"), k.line, t.Text, false, func() {
 					s.LiveAsk = false
 				})
 			})
 		})
 		return
 	}
-	ui.Column(c.Key("mt5-live-locked")).FillWidth().Padding(8).Gap(6).Radius(6).
-		Background(k.down.Alpha(0.08)).Border(1, k.down.Alpha(0.35)).Children(func() {
-		ui.Text(c, lang.T("实盘账户：余额是真实资金，下单现在是锁定的。")).
-			FontSize(11.5).TextColor(t.Text).MaxWidth(340)
-		a.mt5LiveButton(c, k, "mt5-live-ask-open", lang.T("解锁实盘交易"),
+	ui.Column().Key("mt5-live-locked").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(8), mygostyle.Gap(6), mygostyle.Radius(6), mygostyle.Background(k.down.Alpha(0.08)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.down.Alpha(0.35))).Children(func() {
+		ui.Text(lang.T("实盘账户：余额是真实资金，下单现在是锁定的。")).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.Text), mygostyle.MaxWidth(340))
+		a.mt5LiveButton(k, "mt5-live-ask-open", lang.T("解锁实盘交易"),
 			lang.T("用这个实盘账户下单：要确认账户号"), k.down, k.down, false, func() {
 				s.LiveAsk = true
 			})
@@ -956,23 +1046,27 @@ func (a *application) mt5LiveRow(c *ui.Context, t *ui.Theme, k palette) {
 // mt5LiveButton is one button of the live block: named, so that the question
 // it answers can be found by the name on it, and filled in its own colour
 // where the press spends money.
-func (a *application) mt5LiveButton(c *ui.Context, k palette, key, label, tip string,
-	col, ink ui.Color, solid bool, press func()) {
-	b := ui.ButtonBase(c.Key(key)).Height(28).PaddingX(10).Shrink(0).Center().Radius(4).
-		Cursor(ui.CursorPointer).Label(label).Tooltip(tip).Border(1, col.Alpha(0.5))
+func (a *application) mt5LiveButton(k palette, key, label, tip string,
+	col, ink mygostyle.Color, solid bool, press func()) {
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Height(28), mygostyle.PaddingX(10), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(tip).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.5)))
 	bg := col.Alpha(0.12)
-	switch {
-	case solid:
-		bg, ink = col, ui.Hex("#ffffff")
-	case b.Hovered():
-		bg, ink = col, ui.Hex("#ffffff")
+	hoverInk := mygostyle.Hex("#ffffff")
+	if solid {
+		bg, ink = col, hoverInk
 	}
-	b.Background(bg)
-	if b.Children(func() {
-		fixedText(c, ui.Span{Text: label, Size: 11.5, Weight: 600, Color: ink})
-	}).Clicked() {
+	b.Style(mygostyle.Background(bg))
+	if !solid {
+		b.Style(mygostyle.Hover(mygostyle.Background(col)))
+	}
+	b.Children(func() {
+		word := fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink))})
+		if !solid {
+			word.Style(mygostyle.Hover(mygostyle.TextColor(hoverInk)))
+		}
+	}).OnClick(func() {
+		defer a.publishUI()
 		press()
-	}
+	})
 }
 
 // mt5StopsLine says what a position's protective prices are, or that it has

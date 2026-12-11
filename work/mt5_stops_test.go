@@ -18,6 +18,7 @@ func mt5TestStops(a *application) mt5trade.Position {
 		PriceOpen: mid, PriceNow: mid, SL: mid - 10, TP: mid + 20, Profit: 112.2,
 	}
 	a.mt5View().Positions = []mt5trade.Position{p}
+	a.publishUI()
 	return p
 }
 

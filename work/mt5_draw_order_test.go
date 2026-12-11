@@ -95,6 +95,7 @@ func TestMT5DrawnOrderIsAtMarketWithTheLinesStops(t *testing.T) {
 	a, _ := mt5TestLine(t)
 	s := a.mt5View()
 	s.Line = &mt5LineOrder{SL: 1995.00, TP: 2005.00, Symbol: "XAUUSD"}
+	a.publishUI()
 	req, err := a.mt5LineOrderRequest()
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +111,7 @@ func TestMT5DrawnOrderIsAtMarketWithTheLinesStops(t *testing.T) {
 	}
 	// The stop dragged over the price: a short, whose stops carry the spread.
 	s.Line = &mt5LineOrder{SL: 2005.00, TP: 1995.00, Symbol: "XAUUSD"}
+	a.publishUI()
 	req, err = a.mt5LineOrderRequest()
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +131,9 @@ func TestMT5DrawnOrderSizesRiskFromTheStop(t *testing.T) {
 	a, _ := mt5TestLine(t)
 	s := a.mt5View()
 	s.Size, s.RiskPct = mt5ByRisk, "1" // 1% of 10000 is 100
+	a.publishUI()
 	s.Line = &mt5LineOrder{SL: 2005.00, TP: 1990.00, Symbol: "XAUUSD"}
+	a.publishUI()
 	req, err := a.mt5LineOrderRequest()
 	if err != nil {
 		t.Fatal(err)
@@ -152,6 +156,7 @@ func TestMT5DrawnOrderRefusesWhatIsNotATrade(t *testing.T) {
 		t.Fatal("an order was built with no lines drawn")
 	}
 	s.Line = &mt5LineOrder{SL: s.Spec.Bid, TP: 2005.00, Symbol: "XAUUSD"}
+	a.publishUI()
 	if _, err := a.mt5LineOrderRequest(); err == nil {
 		t.Fatal("an order was built with the stop at the price")
 	}
@@ -159,6 +164,7 @@ func TestMT5DrawnOrderRefusesWhatIsNotATrade(t *testing.T) {
 	a.open("BTCUSDT", "1h")
 	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(300, 3_600_000), true, live
 	s.Line = &mt5LineOrder{SL: 1995.00, TP: 2005.00, Symbol: "XAUUSD"}
+	a.publishUI()
 	if _, err := a.mt5LineOrderRequest(); err == nil {
 		t.Fatal("an order was built off an MT5 chart")
 	}
@@ -206,6 +212,7 @@ func TestMT5DrawnPairFollowsThePointerUntilPlaced(t *testing.T) {
 	tt.Frame()
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	a.toggleMT5LineOrder()
 	tt.Frame()
 	tt.Frame()
@@ -215,7 +222,7 @@ func TestMT5DrawnPairFollowsThePointerUntilPlaced(t *testing.T) {
 	m := a.mapper()
 	// The tester moves in the window; the chart's own input is in its box.
 	x, y := m.w-40+a.bounds.X, m.y(s.Line.SL)+a.bounds.Y
-	tt.Move(x, y-60)
+	tt.MoveTo(testPoint(x, y-60))
 	tt.Frame()
 	want := mt5LinePrice(s.Spec, m.sc.at(y-60-a.bounds.Y, m.ax))
 	if math.Abs(s.Line.SL-want) > 1e-9 {
@@ -239,14 +246,14 @@ func TestMT5DrawnPairFollowsThePointerUntilPlaced(t *testing.T) {
 	}
 	// A press stands the pair where it is, and takes the press: nothing is
 	// left dragging and the chart does not pan under it.
-	tt.Press(x, y-60)
+	tt.Press(testPoint(x, y-60), 0)
 	if s.Line.Placing {
 		t.Fatal("a press on the chart did not stand the pair")
 	}
 	if s.Line.carried() {
 		t.Fatal("the press that placed the pair also took a line")
 	}
-	tt.Release(x, y-60)
+	tt.Release(testPoint(x, y-60))
 	tt.Frame()
 	tt.Frame()
 	if s.Line == nil {
@@ -268,6 +275,7 @@ func TestMT5DrawnStopLineIsMovedByADrag(t *testing.T) {
 	// drawn off the pane and the pointer would have nothing to take hold of.
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	a.toggleMT5LineOrder()
 	tt.Frame()
 	tt.Frame()
@@ -275,8 +283,8 @@ func TestMT5DrawnStopLineIsMovedByADrag(t *testing.T) {
 	// The tester presses in the window; the chart's own input is in its box.
 	x, y := m.w-40+a.bounds.X, m.y(s.Line.SL)+a.bounds.Y
 	// Stand the pair first: a press while it follows the pointer places it.
-	tt.Press(x, y)
-	tt.Release(x, y)
+	tt.Press(testPoint(x, y), 0)
+	tt.Release(testPoint(x, y))
 	tt.Frame()
 	tt.Frame()
 	if s.Line.Placing {
@@ -288,24 +296,24 @@ func TestMT5DrawnStopLineIsMovedByADrag(t *testing.T) {
 	y = m.y(stood) + a.bounds.Y
 	// A press on the stop takes it, and the button coming up where it went
 	// down takes nothing further: the line is read by pressing on it.
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	if s.Line.Drag != mt5LineDragSL {
 		t.Fatalf("a press on the landed stop took %d, want the stop", s.Line.Drag)
 	}
 	// The pointer has to travel before the line follows it: a hand that
 	// shifts by a pixel while the button is down moves nothing.
-	tt.Move(x, y+2)
+	tt.MoveTo(testPoint(x, y+2))
 	if !closeEnough(s.Line.SL, stood) {
 		t.Fatalf("the stop moved to %v under a press that did not travel", s.Line.SL)
 	}
-	tt.Move(x, y+40)
+	tt.MoveTo(testPoint(x, y+40))
 	want := mt5LinePrice(s.Spec, m.sc.at(y+40-a.bounds.Y, m.ax))
 	if math.Abs(s.Line.SL-want) > 1e-9 {
 		t.Fatalf("the stop is at %v, want the price under the pointer, %v", s.Line.SL, want)
 	}
 	// Letting go puts it down where it was left: one press and one drag are
 	// the whole gesture, and nothing stays in hand afterwards.
-	tt.Release(x, y+40)
+	tt.Release(testPoint(x, y+40))
 	tt.Frame()
 	if s.Line.carried() {
 		t.Fatal("letting go of a dragged stop left it in hand")
@@ -328,21 +336,22 @@ func TestMT5DrawnLineIsLetGoWithEscape(t *testing.T) {
 	tt.Frame()
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	a.toggleMT5LineOrder()
 	tt.Frame()
 	tt.Frame()
 	m := a.mapper()
 	x, y := m.w-40+a.bounds.X, m.y(s.Line.SL)+a.bounds.Y
-	tt.Press(x, y)
-	tt.Release(x, y)
+	tt.Press(testPoint(x, y), 0)
+	tt.Release(testPoint(x, y))
 	tt.Frame()
 	tt.Frame()
 	stood, stoodTP := s.Line.SL, s.Line.TP
 	mt5TestUnlock(t, a, tt)
 	m = a.mapper()
 	y = m.y(stood) + a.bounds.Y
-	tt.Press(x, y)
-	tt.Move(x, y+60)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x, y+60))
 	if closeEnough(s.Line.SL, stood) {
 		t.Fatal("the carried stop did not move, so there is nothing to abandon")
 	}
@@ -357,7 +366,7 @@ func TestMT5DrawnLineIsLetGoWithEscape(t *testing.T) {
 	}
 	// The button was still down when Escape came: letting go afterwards is
 	// the end of a gesture that has nothing left to move.
-	tt.Release(x, y+60)
+	tt.Release(testPoint(x, y+60))
 	tt.Frame()
 	if s.Line.carried() {
 		t.Fatal("the release after Escape took the stop again")
@@ -374,6 +383,7 @@ func TestMT5DrawnLineIsCancelledBeforeItIsStood(t *testing.T) {
 	tt.Frame()
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	a.toggleMT5LineOrder()
 	tt.Frame()
 	tt.Frame()
@@ -399,9 +409,9 @@ func TestMT5DrawnLineIsPutBackAfterItIsLetGo(t *testing.T) {
 	stood, stoodTP := s.Line.SL, s.Line.TP
 	m := a.mapper()
 	x, y := m.w-40+a.bounds.X, m.y(stood)+a.bounds.Y
-	tt.Press(x, y)
-	tt.Move(x, y+40)
-	tt.Release(x, y+40)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x, y+40))
+	tt.Release(testPoint(x, y+40))
 	tt.Frame()
 	if s.Line.carried() {
 		t.Fatal("letting go of a dragged line left it in hand")
@@ -427,9 +437,9 @@ func TestMT5DrawnLineIsPutBackAfterItIsLetGo(t *testing.T) {
 	// still takes that back.
 	m = a.mapper()
 	y = m.y(stood) + a.bounds.Y
-	tt.Press(x, y)
-	tt.Move(x, y+40)
-	tt.Press(x, y+40)
+	tt.Press(testPoint(x, y), 0)
+	tt.MoveTo(testPoint(x, y+40))
+	tt.Press(testPoint(x, y+40), 0)
 	tt.Frame()
 	if s.Line.carried() {
 		t.Fatal("the press did not put the stop down")
@@ -460,13 +470,14 @@ func mt5TestStandPair(t *testing.T) (*application, *ui.Tester) {
 	tt.Frame()
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	a.toggleMT5LineOrder()
 	tt.Frame()
 	tt.Frame()
 	m := a.mapper()
 	x, y := m.w-40+a.bounds.X, m.y(s.Line.SL)+a.bounds.Y
-	tt.Press(x, y)
-	tt.Release(x, y)
+	tt.Press(testPoint(x, y), 0)
+	tt.Release(testPoint(x, y))
 	tt.Frame()
 	tt.Frame()
 	if s.Line.Placing {
@@ -498,7 +509,7 @@ func TestMT5DrawnLockTakesThePressItIsDrawnUnder(t *testing.T) {
 	if !ok {
 		t.Fatalf("the stop's tag, %q, is not drawn", tag)
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2))
 	tt.Frame()
 	tt.Frame()
 	lock, ok := tt.Find(shut)
@@ -506,10 +517,10 @@ func TestMT5DrawnLockTakesThePressItIsDrawnUnder(t *testing.T) {
 		t.Fatalf("the shut padlock is not drawn: %v", tt.Texts())
 	}
 	x, y := lock.X+lock.W/2, lock.Y+lock.H/2
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	tt.Frame()
 	tt.Frame()
-	tt.Release(x, y)
+	tt.Release(testPoint(x, y))
 	tt.Frame()
 	tt.Frame()
 	if !s.Line.Unlocked {
@@ -532,7 +543,7 @@ func mt5TestUnlock(t *testing.T, a *application, tt *ui.Tester) {
 	if !ok {
 		t.Fatalf("the stop's tag, %q, is not drawn", tag)
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2))
 	tt.Frame()
 	tt.Frame()
 	if s.Line.Unlocked {
@@ -549,7 +560,7 @@ func mt5TestUnlock(t *testing.T, a *application, tt *ui.Tester) {
 	}
 	// The padlock is a mark, not a button the pointer lands in: it is pressed
 	// by where it is drawn, so the click is sent by coordinate.
-	tt.ClickAt(lock.X+lock.W/2, lock.Y+lock.H/2)
+	tt.ClickAt(testPoint(lock.X+lock.W/2, lock.Y+lock.H/2))
 	tt.Frame()
 	tt.Frame()
 	if !s.Line.Unlocked {
@@ -576,14 +587,14 @@ func TestMT5DrawnLineIsTakenAnywhereOnItsTag(t *testing.T) {
 		// each of these is the trader's whole gesture from the lock on.
 		mt5TestUnlock(t, a, tt)
 		y := m.y(s.Line.SL) + a.bounds.Y + off
-		tt.Press(x, y)
+		tt.Press(testPoint(x, y), 0)
 		if s.Line.Drag != mt5LineDragSL {
 			t.Fatalf("a press %+.0f from the stop's line took %d, want the stop", off, s.Line.Drag)
 		}
 		// A press, a hand that shifts by a pixel, and a release: the line is
 		// where it stands, and it is no longer in hand afterwards.
-		tt.Move(x, y+1)
-		tt.Release(x, y+1)
+		tt.MoveTo(testPoint(x, y+1))
+		tt.Release(testPoint(x, y+1))
 		tt.Frame()
 		if s.Line.carried() {
 			t.Fatalf("letting go %+.0f from the line left it in hand", off)
@@ -596,11 +607,11 @@ func TestMT5DrawnLineIsTakenAnywhereOnItsTag(t *testing.T) {
 	// not a floor the whole pane stands on.
 	m = a.mapper()
 	y := m.y(s.Line.SL) + a.bounds.Y + 60
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	if s.Line.carried() {
 		t.Fatal("a press 60 below the stop took a line")
 	}
-	tt.Release(x, y)
+	tt.Release(testPoint(x, y))
 	shot(t, tt, "mt5-draw-line-tag")
 }
 
@@ -612,13 +623,13 @@ func TestMT5DrawnLineIsDraggedInOneGesture(t *testing.T) {
 	s := a.mt5View()
 	m := a.mapper()
 	x, down := m.w-40+a.bounds.X, m.y(s.Line.SL)+a.bounds.Y+40
-	tt.Press(x, m.y(s.Line.SL)+a.bounds.Y)
+	tt.Press(testPoint(x, m.y(s.Line.SL)+a.bounds.Y), 0)
 	if s.Line.Drag != mt5LineDragSL {
 		t.Fatalf("a press on the stop took %d, want the stop", s.Line.Drag)
 	}
-	tt.Move(x, down)
+	tt.MoveTo(testPoint(x, down))
 	want := mt5LinePrice(s.Spec, m.sc.at(down-a.bounds.Y, m.ax))
-	tt.Release(x, down)
+	tt.Release(testPoint(x, down))
 	if s.Line.carried() {
 		t.Fatal("letting go of a dragged line left it in hand")
 	}
@@ -632,21 +643,21 @@ func TestMT5DrawnLineIsDraggedInOneGesture(t *testing.T) {
 	tt.Frame()
 	m = a.mapper()
 	y := m.y(s.Line.SL) + a.bounds.Y
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	if s.Line.carried() {
 		t.Fatalf("a press after the drag took %d, so the lock did not shut", s.Line.Drag)
 	}
-	tt.Release(x, y)
+	tt.Release(testPoint(x, y))
 	// Opened again it is taken again: the lock is a gate, not a switch that
 	// stays down once it has been used.
 	mt5TestUnlock(t, a, tt)
 	m = a.mapper()
 	y = m.y(s.Line.SL) + a.bounds.Y
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	if s.Line.Drag != mt5LineDragSL {
 		t.Fatalf("a press after unlocking took %d, want the stop again", s.Line.Drag)
 	}
-	tt.Release(x, y)
+	tt.Release(testPoint(x, y))
 }
 
 // Two lines a few points apart are two handles with a gap between them: the
@@ -660,7 +671,9 @@ func TestMT5DrawnLineNearestToThePressIsTheOneTaken(t *testing.T) {
 	// whatever the pane's own scale puts there, so the gap is measured back
 	// from the mapper rather than assumed.
 	s.Line.SL = mt5LinePrice(s.Spec, (a.shown.hi+a.shown.lo)/2)
+	a.publishUI()
 	s.Line.TP = mt5LinePrice(s.Spec, m.sc.at(m.y(s.Line.SL)+8, m.ax))
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	m = a.mapper()
@@ -674,11 +687,11 @@ func TestMT5DrawnLineNearestToThePressIsTheOneTaken(t *testing.T) {
 	// has two candidates and one of them is the line it is on.
 	x := m.w - 40 + a.bounds.X
 	y := tpY + (slY-tpY)/4 + a.bounds.Y
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	if s.Line.Drag != mt5LineDragTP {
 		t.Fatalf("a press nearer the target took %d, want the target", s.Line.Drag)
 	}
-	tt.Release(x, y)
+	tt.Release(testPoint(x, y))
 }
 
 // A line near the floor of the pane has its tag pushed up to stay on the
@@ -690,6 +703,7 @@ func TestMT5DrawnLineAtThePaneEdgeIsTakenByItsTag(t *testing.T) {
 	s := a.mt5View()
 	m := a.mapper()
 	s.Line.SL = mt5LinePrice(s.Spec, m.sc.at(a.plotH-4, m.ax))
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	m = a.mapper()
@@ -704,11 +718,11 @@ func TestMT5DrawnLineAtThePaneEdgeIsTakenByItsTag(t *testing.T) {
 	if d := float64(lineY - y); d <= mt5LineTagH/2 {
 		t.Fatalf("the press is %v from the line, and would be taken anyway", d)
 	}
-	tt.Press(x, y+a.bounds.Y)
+	tt.Press(testPoint(x, y+a.bounds.Y), 0)
 	if s.Line.Drag != mt5LineDragSL {
 		t.Fatalf("a press in the tag took %d, want the stop", s.Line.Drag)
 	}
-	tt.Release(x, y+a.bounds.Y)
+	tt.Release(testPoint(x, y+a.bounds.Y))
 }
 
 // A pair that is shut does not take the pointer at all. This is the accident
@@ -728,7 +742,7 @@ func TestMT5DrawnShutPairDoesNotTakeThePress(t *testing.T) {
 	// clicks in the same place are one gesture to the chart, and a double
 	// click fits the prices instead of panning them.
 	tt.Advance(time.Second)
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	if s.Line.carried() {
 		t.Fatalf("a press on the shut line took %d", s.Line.Drag)
 	}
@@ -737,9 +751,9 @@ func TestMT5DrawnShutPairDoesNotTakeThePress(t *testing.T) {
 	if a.drag != dragChart {
 		t.Fatalf("the press left the chart with drag %d, want a pan (pressX %v, plotW %v, x %v)", a.drag, a.pressX, a.plotW, x)
 	}
-	tt.Move(x+60, y)
+	tt.MoveTo(testPoint(x+60, y))
 	tt.Frame()
-	tt.Release(x+60, y)
+	tt.Release(testPoint(x+60, y))
 	tt.Frame()
 	if !closeEnough(s.Line.SL, stood) {
 		t.Fatalf("the line moved to %v under a pan", s.Line.SL)
@@ -757,7 +771,7 @@ func TestMT5DrawnLockIsShownByReadingTheTag(t *testing.T) {
 	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
 	// The pointer is left where the pair was stood, which is on the tag: the
 	// lock is there for it, so the test looks from away first.
-	tt.Move(m.w-300+a.bounds.X, a.plotH/2)
+	tt.MoveTo(testPoint(m.w-300+a.bounds.X, a.plotH/2))
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find(shut); ok {
@@ -768,7 +782,7 @@ func TestMT5DrawnLockIsShownByReadingTheTag(t *testing.T) {
 	if !ok {
 		t.Fatalf("the stop's tag, %q, is not drawn", tagText)
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2))
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find(shut); !ok {
@@ -777,7 +791,7 @@ func TestMT5DrawnLockIsShownByReadingTheTag(t *testing.T) {
 	shot(t, tt, "mt5-draw-line-lock-shown")
 	// Away again: the lock goes with the pointer, and the pair does not take
 	// the press that follows.
-	tt.Move(m.w-300+a.bounds.X, a.plotH/2)
+	tt.MoveTo(testPoint(m.w-300+a.bounds.X, a.plotH/2))
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find(shut); ok {
@@ -801,7 +815,7 @@ func TestMT5DrawnLockOpensAndShutsOnItsOwnMark(t *testing.T) {
 		t.Fatalf("the open lock does not read as open: %v", tt.Texts())
 	}
 	shot(t, tt, "mt5-draw-line-lock-open")
-	tt.ClickAt(lock.X+lock.W/2, lock.Y+lock.H/2)
+	tt.ClickAt(testPoint(lock.X+lock.W/2, lock.Y+lock.H/2))
 	tt.Frame()
 	tt.Frame()
 	if s.Line.Unlocked {
@@ -827,9 +841,9 @@ func TestMT5DrawnLockShutsWhenThePointerLeavesTheTag(t *testing.T) {
 		return m.w - 300 + a.bounds.X, m.y(s.Line.SL) + 80 + a.bounds.Y
 	}
 	x, y := far()
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
-	tt.Move(x, y+1)
+	tt.MoveTo(testPoint(x, y+1))
 	tt.Frame()
 	if s.Line.Unlocked {
 		t.Fatal("the lock stayed open with the pointer off the tag and off both lines")
@@ -845,20 +859,21 @@ func TestMT5DrawnLockShutsWhenItIsLeftAlone(t *testing.T) {
 	s := a.mt5View()
 	m := a.mapper()
 	s.Line.UnlockAt = time.Now().Add(-mt5LineUnlockFor - time.Second)
+	a.publishUI()
 	// One move out and a frame: the hover the move still read is gone, and
 	// the frame is what finds the clock run out.
-	tt.Move(m.w-300+a.bounds.X, a.plotH/2)
+	tt.MoveTo(testPoint(m.w-300+a.bounds.X, a.plotH/2))
 	tt.Frame()
 	tt.Frame()
 	if s.Line.Unlocked {
 		t.Fatal("a lock left alone past its time did not shut")
 	}
 	y := m.y(s.Line.SL) + a.bounds.Y
-	tt.Press(m.w-40+a.bounds.X, y)
+	tt.Press(testPoint(m.w-40+a.bounds.X, y), 0)
 	if s.Line.carried() {
 		t.Fatalf("a lock run out of time still took the press, as line %d", s.Line.Drag)
 	}
-	tt.Release(m.w-40+a.bounds.X, y)
+	tt.Release(testPoint(m.w-40+a.bounds.X, y))
 }
 
 // A line the pointer is still on keeps the lock open, and so does the line it
@@ -871,6 +886,7 @@ func TestMT5DrawnLockIsHeldByThePointerOnIt(t *testing.T) {
 	// The pointer is on the tag, so the frame holds it open however old the
 	// clock is: reading the tag is what the lock is for.
 	s.Line.UnlockAt = time.Now().Add(-mt5LineUnlockFor - time.Second)
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if !s.Line.Unlocked {
@@ -879,13 +895,13 @@ func TestMT5DrawnLockIsHeldByThePointerOnIt(t *testing.T) {
 	// The pointer walks down to the stop, which is the other thing that
 	// holds it open, and the press there takes the line.
 	y := m.y(s.Line.SL) + a.bounds.Y
-	tt.Move(m.w-40+a.bounds.X, y)
+	tt.MoveTo(testPoint(m.w-40+a.bounds.X, y))
 	tt.Frame()
-	tt.Press(m.w-40+a.bounds.X, y)
+	tt.Press(testPoint(m.w-40+a.bounds.X, y), 0)
 	if s.Line.Drag != mt5LineDragSL {
 		t.Fatalf("the line under the pointer was not taken, drag %d", s.Line.Drag)
 	}
-	tt.Release(m.w-40+a.bounds.X, y)
+	tt.Release(testPoint(m.w-40+a.bounds.X, y))
 	// Put down, it is shut: the drop is the end of the gesture, not the
 	// start of an open season on the pair.
 	if s.Line.Unlocked {
@@ -906,7 +922,9 @@ func TestMT5ShortStopTagNamesThePriceTheTerminalHolds(t *testing.T) {
 	// the pane and the tag has no line to sit on.
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	s.Line = &mt5LineOrder{SL: mid + 5, TP: mid - 5, Symbol: "XAUUSD"}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	held := mt5LinePrice(s.Spec, mid+5+mt5LineSpread(s.Spec))
@@ -918,6 +936,7 @@ func TestMT5ShortStopTagNamesThePriceTheTerminalHolds(t *testing.T) {
 	// A long's stop is the line itself: nothing was carried, and the tag says
 	// nothing beyond it.
 	s.Line = &mt5LineOrder{SL: mid - 5, TP: mid + 5, Symbol: "XAUUSD"}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText(want) {
@@ -935,14 +954,15 @@ func TestMT5DrawnTargetLineIsMovedByADrag(t *testing.T) {
 	tt.Frame()
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	a.toggleMT5LineOrder()
 	tt.Frame()
 	tt.Frame()
 	m := a.mapper()
 	x, y := m.w-40+a.bounds.X, m.y(s.Line.SL)+a.bounds.Y
 	// Stand the pair by pressing at the stop, as a trader would.
-	tt.Press(x, y)
-	tt.Release(x, y)
+	tt.Press(testPoint(x, y), 0)
+	tt.Release(testPoint(x, y))
 	tt.Frame()
 	tt.Frame()
 	// Then unlock it, as the tag says how to, and take the target where it
@@ -950,16 +970,16 @@ func TestMT5DrawnTargetLineIsMovedByADrag(t *testing.T) {
 	mt5TestUnlock(t, a, tt)
 	m = a.mapper()
 	y = m.y(s.Line.TP) + a.bounds.Y
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	if s.Line.Drag != mt5LineDragTP {
 		t.Fatalf("a press on the target line took %d, want the target", s.Line.Drag)
 	}
-	tt.Move(x, y+40)
+	tt.MoveTo(testPoint(x, y+40))
 	want := mt5LinePrice(s.Spec, m.sc.at(y+40-a.bounds.Y, m.ax))
 	if math.Abs(s.Line.TP-want) > 1e-9 {
 		t.Fatalf("the target is at %v, want the price under the pointer, %v", s.Line.TP, want)
 	}
-	tt.Release(x, y+40)
+	tt.Release(testPoint(x, y+40))
 	tt.Frame()
 	if s.Line.carried() {
 		t.Fatal("letting go of a dragged target left it in hand")
@@ -971,11 +991,11 @@ func TestMT5DrawnTargetLineIsMovedByADrag(t *testing.T) {
 	tt.Frame()
 	m = a.mapper()
 	y = m.y(s.Line.TP) + a.bounds.Y
-	tt.Press(x, y)
+	tt.Press(testPoint(x, y), 0)
 	if s.Line.carried() {
 		t.Fatal("a target that is switched off was taken")
 	}
-	tt.Release(x, y)
+	tt.Release(testPoint(x, y))
 }
 
 // The target's switch takes the target off the order, and puts it back on the
@@ -985,6 +1005,7 @@ func TestMT5DrawnTargetSwitch(t *testing.T) {
 	a, tt := mt5TestLine(t)
 	s := a.mt5View()
 	s.Line = &mt5LineOrder{SL: 1995.00, TP: 2005.00, Symbol: "XAUUSD", Ratio: 2}
+	a.publishUI()
 	a.mt5LineSetTP(false)
 	req, err := a.mt5LineOrderRequest()
 	if err != nil {
@@ -1024,11 +1045,13 @@ func TestMT5DrawnTargetSwitchIsKept(t *testing.T) {
 	// The pair as 画线下单 puts it on the chart.
 	draw := func() {
 		s.Line = nil
+		a.publishUI()
 		a.toggleMT5LineOrder()
 		if s.Line == nil {
 			t.Fatalf("no pair was drawn: %s", s.Message)
 		}
 		s.Line.Placing = false
+		a.publishUI()
 	}
 	draw()
 	if s.Line.NoTP {
@@ -1069,6 +1092,7 @@ func TestMT5DrawnOrderAsksFirst(t *testing.T) {
 	a, tt := mt5TestLine(t)
 	s := a.mt5View()
 	s.Line = &mt5LineOrder{SL: 1995.00, TP: 2005.00, Symbol: "XAUUSD"}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	a.reviewMT5LineOrder()

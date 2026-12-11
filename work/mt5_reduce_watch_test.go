@@ -24,7 +24,9 @@ func mt5TestWatch(t *testing.T) (*application, mt5trade.Position) {
 	a, _, own, _ := mt5TestReduce(t)
 	s := a.mt5View()
 	s.Reduce.Lines, s.Reduce.Carry = nil, nil
+	a.publishUI()
 	s.Reduce.watchStop, s.Reduce.watching = nil, false
+	a.publishUI()
 	return a, own
 }
 
@@ -39,6 +41,7 @@ func TestMT5ReduceWatchAsksForEveryMarketOfALine(t *testing.T) {
 		{Key: "b", Ticket: 5, Symbol: other, Terminal: s.Terminal, Login: s.Login},
 		{Key: "c", Ticket: 6, Symbol: other, Terminal: s.Terminal, Login: s.Login, OnClose: true, Interval: "5m"},
 	}
+	a.publishUI()
 	asks := a.mt5ReduceAsks(s.Reduce.Lines)
 	if len(asks) != 2 {
 		t.Fatalf("%d markets asked for, want the two the lines stand in: %+v", len(asks), asks)
@@ -65,7 +68,9 @@ func TestMT5ReduceWatchKeepsTheTerminalALineWasDrawnOn(t *testing.T) {
 	s.Reduce.Lines = []mt5ReduceLine{{
 		Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: "60150934 - TradeMaxGlobal-Demo", Login: 60150934,
 	}}
+	a.publishUI()
 	s.Terminal, s.Login = "99999999 - AnotherBroker-Demo", 99999999
+	a.publishUI()
 	term, login := a.mt5ReduceTermOf(s.Reduce.Lines[0])
 	if term != "60150934 - TradeMaxGlobal-Demo" || login != 60150934 {
 		t.Fatalf("the line is read on %q/%d, want the terminal it was drawn on", term, login)
@@ -73,6 +78,7 @@ func TestMT5ReduceWatchKeepsTheTerminalALineWasDrawnOn(t *testing.T) {
 	// A line from a file written before the terminal was kept falls back to
 	// the panel's own binding.
 	s.Reduce.Lines[0].Terminal, s.Reduce.Lines[0].Login = "", 0
+	a.publishUI()
 	if term, login := a.mt5ReduceTermOf(s.Reduce.Lines[0]); term != s.Terminal || login != s.Login {
 		t.Fatalf("a line with no terminal of its own is read on %q/%d, want the panel's", term, login)
 	}
@@ -87,10 +93,12 @@ func TestMT5ReduceWatchDecidesALineOfAMarketTheChartIsNotShowing(t *testing.T) {
 	a, p := mt5TestWatch(t)
 	s := a.mt5View()
 	s.On = false // the MT5 panel is shut
+	a.publishUI()
 	s.Reduce.Lines = []mt5ReduceLine{{
 		Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: s.Terminal, Login: s.Login,
 		Price: 100, Above: false,
 	}}
+	a.publishUI()
 	reads := []mt5LineRead{{
 		Term: s.Terminal, Login: s.Login, Symbol: p.Symbol,
 		Spec:      mt5trade.Spec{Symbol: p.Symbol, Digits: 2, Point: 0.01, Bid: 99, Ask: 99.3},
@@ -112,10 +120,12 @@ func TestMT5ReduceWatchKeepsTheLinesOfAMarketItCouldNotRead(t *testing.T) {
 	a, p := mt5TestWatch(t)
 	s := a.mt5View()
 	s.Writing = true
+	a.publishUI()
 	s.Reduce.Lines = []mt5ReduceLine{
 		{Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: s.Terminal, Login: s.Login, Price: 100},
 		{Key: "b", Ticket: 5, Symbol: "EURUSD", Terminal: s.Terminal, Login: s.Login, Price: 1},
 	}
+	a.publishUI()
 	reads := []mt5LineRead{
 		{Term: s.Terminal, Login: s.Login, Symbol: p.Symbol, Spec: mt5trade.Spec{Point: 0.01}, Positions: nil},
 		{Term: s.Terminal, Login: s.Login, Symbol: "EURUSD", Err: mt5trade.Errf(mt5trade.CodeNoTerminal, nil)},
@@ -135,10 +145,12 @@ func TestMT5ReduceWatchWaitsAfterAFailedClose(t *testing.T) {
 	a, p := mt5TestWatch(t)
 	s := a.mt5View()
 	s.Writing = true
+	a.publishUI()
 	s.Reduce.Lines = []mt5ReduceLine{{
 		Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: s.Terminal, Login: s.Login,
 		Price: 100, Above: false, FailedAt: 1,
 	}}
+	a.publishUI()
 	reads := []mt5LineRead{{
 		Term: s.Terminal, Symbol: p.Symbol, Spec: mt5trade.Spec{Point: 0.01, Bid: 99},
 		Account: mt5trade.Account{Demo: true}, Positions: []mt5trade.Position{p},
@@ -154,10 +166,12 @@ func TestMT5ReduceWatchDropsAReadFromBeforeItWasStopped(t *testing.T) {
 	a, p := mt5TestWatch(t)
 	s := a.mt5View()
 	s.Writing = true
+	a.publishUI()
 	s.Reduce.Lines = []mt5ReduceLine{{
 		Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: s.Terminal, Login: s.Login,
 		Price: 100, Above: false,
 	}}
+	a.publishUI()
 	gen := s.Reduce.watchGen
 	a.stopMT5ReduceWatch()
 	a.mt5ReduceWatchApply(gen, []mt5LineRead{{
@@ -175,6 +189,7 @@ func TestMT5ReduceWatchReadsNothingWithoutLines(t *testing.T) {
 	a, _ := mt5TestWatch(t)
 	s := a.mt5View()
 	s.Reduce.Lines = nil
+	a.publishUI()
 	asked := false
 	a.spawn = func(func()) { asked = true }
 	a.mt5ReduceWatchTick(context.Background())
@@ -213,12 +228,14 @@ func TestMT5ReducePanelSaysTheLinesAreWatched(t *testing.T) {
 		Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Price: 2000.55, Above: false,
 		Volume: 50, IsPercent: true, Terminal: s.Terminal, Login: s.Login,
 	}}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText(lang.F("后台监控中：%d 条线", 1)) {
 		t.Fatalf("the panel does not say the lines are watched: %v", tt.Texts())
 	}
 	s.Reduce.watchErr = lang.T("未选择终端")
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText(lang.F("后台监控中断：%s", lang.T("未选择终端"))) {
@@ -238,6 +255,7 @@ func TestMT5LinesFileIsWholeOrNothing(t *testing.T) {
 
 	s := a.mt5View()
 	s.Reduce.Lines = []mt5ReduceLine{{Key: "a", Ticket: 1, Symbol: "XAUUSD", Price: 100}}
+	a.publishUI()
 	a.mt5ReduceLinesSave()
 
 	if left, _ := filepath.Glob(filepath.Join(dir, ".mt5-lines-*")); len(left) != 0 {
@@ -252,6 +270,7 @@ func TestMT5LinesFileIsWholeOrNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Reduce.Lines, s.Reduce.loadedLines = nil, false
+	a.publishUI()
 	a.mt5ReduceLinesLoad()
 	if len(s.Reduce.Lines) != 1 || s.Reduce.Lines[0].Key != "a" {
 		t.Fatalf("a half-written file lost the lines: %+v", s.Reduce.Lines)
@@ -273,6 +292,7 @@ func TestMT5LinesOfTwoTerminalsDoNotAnswerForEachOther(t *testing.T) {
 		{Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: "T1", Login: 1, Price: p.PriceNow + 5},
 		{Key: "b", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: "T2", Login: 2, Price: p.PriceNow + 5},
 	}
+	a.publishUI()
 	// The first terminal answered and no longer holds the ticket, so its own
 	// line is done with. The second was not read at all: its line waits.
 	reads := []mt5LineRead{{
@@ -296,6 +316,7 @@ func TestMT5CloseLineWaitsOnItsOwnBars(t *testing.T) {
 		Key: "a", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: s.Terminal, Login: s.Login,
 		Price: 100, Above: true, OnClose: true, Interval: "5m",
 	}}
+	a.publishUI()
 	// The second bar closes beyond the line but does not run past its own
 	// high, so it arms the line without firing it.
 	bars := []market.Bar{

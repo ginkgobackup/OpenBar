@@ -36,13 +36,17 @@ func mt5TestOpenIn(t *testing.T, w, h int) (*application, *ui.Tester) {
 	// there under the other, and a pending close is still pending.
 	*s = mt5TradeState{Confirm: true}
 	s.On = true
+	a.publishUI()
 	s.Terminal = "60150934 - TradeMaxGlobal-Demo: 模拟账户 - Hedge - TradeMax Global Limited - [XAUUSD,M5]"
+	a.publishUI()
 	s.Login = 60150934
+	a.publishUI()
 	s.Account = mt5trade.Account{
 		Login: 60150934, Server: "TradeMaxGlobal-Demo", Demo: true,
 		Currency: "USD", Balance: 15156.27, Equity: 15156.27, FreeMargin: 15000,
 		Leverage: 500, Trading: true, Expert: true, Hedge: true,
 	}
+	a.publishUI()
 	s.Spec = mt5trade.Spec{
 		Symbol: "XAUUSD", Digits: 2, Point: 0.01, MinVolume: 0.01, VolumeStep: 0.01,
 		MaxVolume: 80, Bid: 3782.55, Ask: 3782.86, FillingMode: 2, TradeMode: 4,
@@ -50,7 +54,9 @@ func mt5TestOpenIn(t *testing.T, w, h int) (*application, *ui.Tester) {
 		// hundred dollars to a lot, and a stop's price is worth money.
 		TickSize: 0.01, TickValue: 1,
 	}
+	a.publishUI()
 	s.Side, s.Volume, s.Confirm = mt5trade.Buy, "0.01", true
+	a.publishUI()
 	// This machine's terminals are not a fixture: a test that reads them
 	// passes or fails with whatever the user happens to have open, and a
 	// panel that binds one would pin the chart to their account. The panel is
@@ -58,6 +64,12 @@ func mt5TestOpenIn(t *testing.T, w, h int) (*application, *ui.Tester) {
 	withMT5Terminals(t, []market.MT5Terminal{{Title: s.Terminal}})
 	tt.Frame()
 	tt.Frame()
+	// The bar reads its account off this machine, and a test spawns no
+	// goroutine to answer: the read it started would be one never answered,
+	// and every send after it held at "正在读取账户". The figures it would
+	// have read are set by hand above, so the read is over as it starts, and
+	// the bar has looked for its terminal once already.
+	s.Querying = false
 	return a, tt
 }
 
@@ -72,6 +84,7 @@ func mt5TestPositions(a *application) {
 		{Ticket: 765468805, Symbol: "XAUUSD", Side: mt5trade.Sell, Volume: 0.49,
 			PriceOpen: 51082.60, PriceNow: 47060.10, Profit: 1971.03},
 	}
+	a.publishUI()
 }
 
 // The bar acts on no position at all: a close and a pair of stops are the
@@ -130,6 +143,7 @@ func TestMT5BarSendsAtTheQuoteOnly(t *testing.T) {
 		t.Fatalf("the confirmation does not say where the order fills: %v", tt.Texts())
 	}
 	s.Pending = nil
+	a.publishUI()
 }
 
 // The account panel is the account and its settings: positions are not
@@ -141,6 +155,7 @@ func TestMT5AccountPanelShowsNoPositions(t *testing.T) {
 	mt5TestPositions(a)
 	s := a.mt5View()
 	s.Open = true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	for _, p := range s.Positions {
@@ -206,7 +221,7 @@ func TestMT5PillActionFillsUnderThePointer(t *testing.T) {
 	}
 	x, y := half.X+half.W/2, half.Y+half.H-3
 	rest := mt5Spread(mt5Pixel(tt, x, y))
-	tt.Move(x, y)
+	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
 	tt.Frame()
 	hot := mt5Spread(mt5Pixel(tt, x, y))
@@ -223,7 +238,7 @@ func TestMT5PillActionFillsUnderThePointer(t *testing.T) {
 		t.Fatalf("the pill offers no close: %v", tt.Texts())
 	}
 	cx, cy := cl.X+cl.W/2, cl.Y+cl.H-3
-	tt.Move(cx, cy)
+	tt.MoveTo(testPoint(cx, cy))
 	tt.Frame()
 	tt.Frame()
 	if got := mt5Spread(mt5Pixel(tt, cx, cy)); got < 90 {
@@ -240,6 +255,7 @@ func TestMT5PillCloseAsksTwice(t *testing.T) {
 	a, tt, picked := mt5TestStopLines(t)
 	s := a.mt5View()
 	s.Confirm = true
+	a.publishUI()
 	hoverPill(t, tt, a)
 	btn, ok := tt.Find(lang.F("平仓 #%d", picked.Ticket))
 	if !ok {
@@ -259,6 +275,7 @@ func TestMT5PillCloseAsksTwice(t *testing.T) {
 	// The second press sends it down the close path; a write already in
 	// flight stops it at the guard, which is enough to see where it went.
 	s.Writing = true
+	a.publishUI()
 	a.mt5ReduceArm("close", picked, armFromPill)
 	if s.Reduce.Armed != "" {
 		t.Fatal("the second press left the close armed")
@@ -372,7 +389,9 @@ func TestMT5BarRefusesLiveAccount(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Account.Demo = false
+	a.publishUI()
 	s.Account.Server = "TradeMaxGlobal-Live"
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if a.mt5CanWrite() {
@@ -390,6 +409,7 @@ func TestMT5ConfirmShowsTheOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText(lang.T("确认 MT5 下单")) {
@@ -413,12 +433,19 @@ func TestMT5BarSpeaksEnglish(t *testing.T) {
 	a.loading, a.bars, a.atStart, a.stream = false, fakeBars(300, 3_600_000), true, live
 	s := a.mt5View()
 	s.On = true
+	a.publishUI()
 	s.Terminal = "60150934 - TradeMaxGlobal-Demo: 模拟账户 - Hedge - TradeMax Global Limited - [XAUUSD,M5]"
+	a.publishUI()
 	s.Login = 60150934
+	a.publishUI()
 	s.Account = mt5trade.Account{Login: 60150934, Server: "TradeMaxGlobal-Demo", Demo: true, Currency: "USD", Balance: 1, Equity: 1, Leverage: 500, Trading: true, Expert: true, Hedge: true}
+	a.publishUI()
 	s.Spec = mt5trade.Spec{Symbol: "XAUUSD", Digits: 2, Point: 0.01, MinVolume: 0.01, VolumeStep: 0.01, Bid: 1, Ask: 1.01, TradeMode: 4}
+	a.publishUI()
 	s.Volume = "0.01"
+	a.publishUI()
 	s.Open = true
+	a.publishUI()
 	tt := newTester(a, false)
 	tt.Frame()
 	tt.Frame()
@@ -431,6 +458,7 @@ func TestMT5BarSpeaksEnglish(t *testing.T) {
 	// land in them. Closing the panel and laying the frame out again lets
 	// the focus go, as a trader's closing it does.
 	s.Open = false
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 }
@@ -452,6 +480,7 @@ func TestMT5LotSizeFollowsTheMarket(t *testing.T) {
 		{"", false},
 	} {
 		s.Volume = tc.volume
+		a.publishUI()
 		_, err := a.mt5Request(mt5trade.Buy)
 		if got := err == nil; got != tc.ok {
 			t.Errorf("volume %q: accepted=%v, want %v (%v)", tc.volume, got, tc.ok, err)
@@ -464,12 +493,16 @@ func TestMT5StopsRespectServerDistance(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Spec.StopsLevel = 100 // 1.00 on gold
+	a.publishUI()
 	s.Volume = "0.01"
+	a.publishUI()
 	s.SL = "3782.40" // 0.46 below the ask, inside 1.00
+	a.publishUI()
 	if _, err := a.mt5Request(mt5trade.Buy); err == nil {
 		t.Fatal("a stop inside the server's distance was accepted")
 	}
 	s.SL = "3770.00" // far enough
+	a.publishUI()
 	if _, err := a.mt5Request(mt5trade.Buy); err != nil {
 		t.Fatalf("a stop at a legal distance was refused: %v", err)
 	}
@@ -521,11 +554,14 @@ func TestMT5Shots(t *testing.T) {
 	}
 	s := a.mt5View()
 	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-confirm")
 	s.Pending = nil
+	a.publishUI()
 	s.Open = true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-account")
@@ -537,6 +573,7 @@ func TestMT5Shots(t *testing.T) {
 	tt.Frame()
 	shot(t, tt, "mt5-two-bar")
 	s.Open = true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-two-account")
@@ -544,8 +581,10 @@ func TestMT5Shots(t *testing.T) {
 	// The stops of a position already held: the chart's tags say what each
 	// carries, and each has the buttons that draw its own stops.
 	s.Pending = nil
+	a.publishUI()
 	mt5TestStops(a)
 	s.Open = true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-stops-list")
@@ -553,6 +592,7 @@ func TestMT5Shots(t *testing.T) {
 	// The positions on the chart: a line at each entry price, in the colour
 	// of its gain, and a tag of its own on each.
 	s.Pending, s.Open = nil, false
+	a.publishUI()
 	mt5TestLevels(a)
 	tt.Frame()
 	tt.Frame()
@@ -561,6 +601,7 @@ func TestMT5Shots(t *testing.T) {
 	// One of them opened far above the chart: its line is pinned to the edge,
 	// and its pill goes with the line — off the chart, so not drawn.
 	s.Positions[0].PriceOpen = 95000
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "mt5-levels-off")
@@ -568,9 +609,13 @@ func TestMT5Shots(t *testing.T) {
 	// A long box drawn on the chart, with the panel sizing by risk: the box's
 	// bar offers the order it stands for, in the lots the risk works out.
 	s.Positions = nil
+	a.publishUI()
 	s.Spec = mt5TestSized()
+	a.publishUI()
 	s.Account.Balance, s.Account.Equity, s.Account.Leverage = 10000, 10000, 500
+	a.publishUI()
 	s.Size, s.RiskPct, s.SL, s.Volume = mt5ByRisk, "1", "1990", "0.10"
+	a.publishUI()
 	a.add(mt5TestBox("long", 1999.00, 2005.00, 1995.00))
 	tt.Frame()
 	tt.Frame()
@@ -589,7 +634,9 @@ func TestMT5BoardForgetsTheMarketItLeft(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.On = false // no terminal to go asking while the test runs
+	a.publishUI()
 	s.Pending = &mt5Pending{Request: mt5trade.Request{Symbol: "XAUUSD"}}
+	a.publishUI()
 	a.mt5SwapMarket(true)
 	if s.Pending != nil {
 		t.Fatalf("the order waiting on the market just left is still waiting: %+v", s.Pending)
@@ -603,6 +650,7 @@ func TestMT5BoardForgetsTheMarketItLeft(t *testing.T) {
 	// A chart reopened on the same market keeps what was read for it.
 	s.Spec = mt5trade.Spec{Symbol: "XAUUSD", Point: 0.01, Digits: 2, VolumeStep: 0.01,
 		MinVolume: 0.01, MaxVolume: 80}
+	a.publishUI()
 	a.mt5SwapMarket(false)
 	if s.Spec.VolumeStep != 0.01 {
 		t.Fatal("reopening the same market dropped its rules")
@@ -616,6 +664,7 @@ func TestMT5AnswerSurvivesTheReadThatFollowsIt(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Message = lang.T("正在平仓…")
+	a.publishUI()
 	good := mt5Read{Account: s.Account, Spec: s.Spec, Positions: s.Positions}
 	a.mt5ApplyRead(s.Terminal, 0, s.applied+1, false, good)
 	if s.Message != lang.T("正在平仓…") {
@@ -641,7 +690,9 @@ func TestMT5ConfirmationChecksTheOrderItIsAbout(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Spec.StopsLevel = 100
+	a.publishUI()
 	s.Spec.Bid, s.Spec.Ask = 2000.00, 2000.30
+	a.publishUI()
 	order := func(sl float64) mt5trade.Request {
 		return mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Buy, Kind: mt5trade.Market,
 			Volume: 0.01, SL: sl}
@@ -649,6 +700,7 @@ func TestMT5ConfirmationChecksTheOrderItIsAbout(t *testing.T) {
 	// The price came up under the stop, which is now nearer than the market
 	// allows: confirming it would only be refused by the server.
 	s.Pending = &mt5Pending{Request: order(1999.80)}
+	a.publishUI()
 	a.confirmMT5Trade()
 	if s.Pending != nil {
 		t.Fatal("an order whose stop the market now refuses was sent")
@@ -672,6 +724,7 @@ func TestMT5ConfirmationClosesWithTheMarket(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Pending = &mt5Pending{Request: mt5trade.Request{Symbol: "XAUUSD", Side: mt5trade.Buy}}
+	a.publishUI()
 	a.symbol = "BTCUSDT"
 	a.confirmMT5Trade()
 	if s.Pending != nil {

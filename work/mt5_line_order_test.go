@@ -27,8 +27,11 @@ func mt5TestLine(t *testing.T) (*application, *ui.Tester) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Spec = mt5TestSized()
+	a.publishUI()
 	s.Account.Balance, s.Account.Equity = 10000, 10000
+	a.publishUI()
 	s.Volume = "0.10"
+	a.publishUI()
 	return a, tt
 }
 
@@ -185,6 +188,7 @@ func TestMT5LineOrderRefusesAStopOnTheWrongSide(t *testing.T) {
 	a, _ := mt5TestLine(t)
 	s := a.mt5View()
 	s.Spec.StopsLevel = 0 // no minimum distance: only the side can be wrong
+	a.publishUI()
 	// A long whose stop is above the entry, as a box dragged out of shape.
 	d := mt5TestBox("long", 1999.00, 2005.00, 2001.00)
 	if _, err := a.mt5LineRequest(&d); err == nil {
@@ -210,6 +214,7 @@ func TestMT5LineOrderButtonSitsOnTheBox(t *testing.T) {
 	}
 	// With the panel shut there is no terminal to send to, and no button.
 	a.mt5View().On = false
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText(want) {

@@ -124,8 +124,11 @@ func TestMT5PanelSizesByItsMode(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Spec = mt5TestSized()
+	a.publishUI()
 	s.Account.Balance, s.Account.Equity = 10000, 10000
+	a.publishUI()
 	s.Volume, s.SL = "0.25", "1990"
+	a.publishUI()
 
 	if s.Size != mt5FixedLots && s.Size != "" {
 		t.Fatalf("the panel starts in %q, not on the lots typed", s.Size)
@@ -136,6 +139,7 @@ func TestMT5PanelSizesByItsMode(t *testing.T) {
 	}
 
 	s.Size, s.RiskPct = mt5ByRisk, "1"
+	a.publishUI()
 	vol, err = a.mt5SizeFor(mt5trade.Buy, 0, 1990) // ask 2000.30, 10.30 away
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +150,7 @@ func TestMT5PanelSizesByItsMode(t *testing.T) {
 	}
 
 	s.Size, s.Leverage = mt5ByLev, "10"
+	a.publishUI()
 	vol, err = a.mt5SizeFor(mt5trade.Buy, 0, 1990) // measured at the ask
 	if err != nil {
 		t.Fatal(err)
@@ -161,12 +166,16 @@ func TestMT5RiskSizingRefusesAnOrderWithoutAStop(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Spec = mt5TestSized()
+	a.publishUI()
 	s.Account.Balance = 10000
+	a.publishUI()
 	s.Size, s.RiskPct, s.SL, s.Volume = mt5ByRisk, "1", "", "0.25"
+	a.publishUI()
 	if _, err := a.mt5Request(mt5trade.Buy); err == nil {
 		t.Fatal("an order with no stop was sized by risk")
 	}
 	s.SL = "1990"
+	a.publishUI()
 	if _, err := a.mt5Request(mt5trade.Buy); err != nil {
 		t.Fatalf("an order with a stop was refused: %v", err)
 	}
@@ -178,13 +187,17 @@ func TestMT5ConfirmationSaysTheLeverage(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Spec = mt5TestSized()
+	a.publishUI()
 	s.Account.Balance, s.Account.Equity, s.Account.Leverage = 10000, 10000, 500
+	a.publishUI()
 	s.Volume = "0.5"
+	a.publishUI()
 	req, err := a.mt5Request(mt5trade.Buy)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.Pending = &mt5Pending{Request: req, Account: s.Account, Spec: s.Spec}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText(lang.T("杠杆")) {

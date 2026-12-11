@@ -14,6 +14,7 @@ func TestMT5ChangingTerminalDropsTheOrderInTheDialog(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Size, s.Volume = mt5FixedLots, "0.01"
+	a.publishUI()
 	a.reviewMT5Entry(mt5trade.Buy)
 	if s.Pending == nil {
 		t.Fatalf("the order did not reach the confirmation: %v", s.Message)
@@ -37,10 +38,12 @@ func TestMT5APendingOrderKnowsTheAccountItWasMadeOn(t *testing.T) {
 		Account: mt5trade.Account{Login: 111},
 	}
 	s.Account = mt5trade.Account{Login: 222}
+	a.publishUI()
 	if why := a.mt5PendingAboutThisMarket(pend); why == "" {
 		t.Fatal("an order for another account was about to be sent")
 	}
 	s.Account = mt5trade.Account{Login: 111}
+	a.publishUI()
 	if why := a.mt5PendingAboutThisMarket(pend); why != "" {
 		t.Fatalf("the order's own account was refused: %v", why)
 	}

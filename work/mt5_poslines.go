@@ -1,6 +1,7 @@
 package main
 
 import (
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -67,7 +68,7 @@ func (a *application) togglePosLines() {
 // back to its candles — the state the trader changed — so the bar stays quiet
 // at rest. It is the one handle left on such a chart, which is why it is here
 // on the bar and not among what it hides.
-func (a *application) mt5PosLinesToggle(c *ui.Context, t *ui.Theme, k palette, w float32) {
+func (a *application) mt5PosLinesToggle(t *ui.Theme, k palette, w float32) {
 	s := a.mt5View()
 	hidden := s.HideLines
 	tip, icon := lang.T("隐藏 MT5 的所有画线（持仓、止损止盈、挂单、减仓线和全平线），减仓线和全平线照旧在后台监控"),
@@ -75,20 +76,20 @@ func (a *application) mt5PosLinesToggle(c *ui.Context, t *ui.Theme, k palette, w
 	if hidden {
 		tip, icon = lang.T("显示 MT5 的所有画线（持仓、止损止盈、挂单、减仓线和全平线）"), posLinesOffIcon
 	}
-	b := ui.ButtonBase(c.Key("mt5-poslines")).Size(w, 28).Center().Radius(6).
-		Cursor(ui.CursorPointer).Label(lang.T("MT5 画线")).Tooltip(tip)
+	b := ui.ButtonBase().Key("mt5-poslines").Style(mygostyle.Width(w), mygostyle.Height(28), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("MT5 画线")).Tooltip(tip)
 	ink := t.TextMuted
-	switch {
-	case hidden:
-		b.Background(k.accent.Alpha(0.14)).Border(1, k.accent.Alpha(0.4))
+	if hidden {
+		b.Style(mygostyle.Background(k.accent.Alpha(0.14)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.4)))
 		ink = k.accent
-	case b.Hovered():
-		b.Background(k.hover)
-		ink = t.Text
 	}
-	if b.Children(func() {
-		ui.Icon(c, icon).Size(15, 15).TextColor(ink)
-	}).Clicked() {
-		a.afterBuild(a.togglePosLines)
-	}
+	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+	b.Children(func() {
+		mark := ui.Icon(icon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(ink))
+		if !hidden {
+			mark.Style(mygostyle.Hover(mygostyle.TextColor(t.Text)))
+		}
+	}).OnClick(func() {
+		defer a.publishUI()
+		a.togglePosLines()
+	})
 }

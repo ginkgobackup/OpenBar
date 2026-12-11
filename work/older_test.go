@@ -91,6 +91,21 @@ func (f *pageFeed) count() int {
 	return len(f.asks)
 }
 
+// olderBars are n hourly bars with a history behind them. The fixture the rest
+// of the tests draw their candles from ends a fortnight past the epoch, which
+// is enough for a plot's worth of bars and not for six thousand hours of them:
+// an hour of that history is before 1970, and a page asked for before the first
+// bar then reaches back past the epoch — a timestamp the feed reads as no end
+// at all, and answers with the newest page rather than an older one.
+func olderBars(n int) []market.Bar {
+	bars := fakeBars(n, 3_600_000)
+	const shift = int64(20 * 365 * 24 * 3_600_000) // twenty years, past 1990
+	for i := range bars {
+		bars[i].T += shift
+	}
+	return bars
+}
+
 // pagedApp is testApp showing n hourly bars with none of the history before
 // them, fed by f in place of Binance's, whose exchanges' table a test may
 // put a feed in; the pages asked for off the main thread come back on posts.
@@ -100,7 +115,7 @@ func pagedApp(t *testing.T, f *pageFeed, n int) (*application, chan func()) {
 	market.Exchanges[0].Spot = func(*http.Client) market.Crypto { return f }
 	t.Cleanup(func() { market.Exchanges[0].Spot = spot })
 	a := testApp()
-	a.bars, a.atStart, a.loading = fakeBars(n, 3_600_000), false, false
+	a.bars, a.atStart, a.loading = olderBars(n), false, false
 	a.plotW = 900
 	posts := make(chan func(), 16)
 	a.spawn = func(fn func()) { go fn() }
@@ -122,7 +137,7 @@ func TestOlderAskedWhereverThePlotIs(t *testing.T) {
 		{"at the newest", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &pageFeed{bars: fakeBars(n, 3_600_000), max: 1000}
+			f := &pageFeed{bars: olderBars(n), max: 1000}
 			a, posts := pagedApp(t, f, n)
 			a.plotW = 3000 // at the smallest spacing, room for 12000 bars
 			a.view = view{spacing: minSpacing, offset: tc.at}
@@ -150,7 +165,7 @@ func TestOlderAskedWhereverThePlotIs(t *testing.T) {
 // forever.
 func TestOlderFillsAPlotWiderThanAPage(t *testing.T) {
 	const n = 6000
-	f := &pageFeed{bars: fakeBars(n, 3_600_000), max: 1000}
+	f := &pageFeed{bars: olderBars(n), max: 1000}
 	a, posts := pagedApp(t, f, 1000)
 	a.view.spacing = minSpacing // the plot holds 3600 bars
 
@@ -182,9 +197,9 @@ func TestOlderFillsAPlotWiderThanAPage(t *testing.T) {
 // so the end of the history: the fill stops instead of asking on for bars
 // that are not there.
 func TestOlderStopsAtTheFirstBar(t *testing.T) {
-	f := &pageFeed{bars: fakeBars(400, 3_600_000), max: 1000}
+	f := &pageFeed{bars: olderBars(400), max: 1000}
 	a, posts := pagedApp(t, f, 400) // the whole of it, already loaded
-	a.bars, a.atStart = fakeBars(400, 3_600_000)[:400], false
+	a.bars, a.atStart = olderBars(400), false
 	a.view.spacing = minSpacing
 	a.view.offset = -float32(399)
 

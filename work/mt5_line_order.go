@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -255,6 +256,9 @@ func mt5LineNote(sp mt5trade.Spec) string {
 // reviewMT5Line opens the confirmation for the order a box asks for. With
 // Confirm off it goes straight to send, through the same checks.
 func (a *application) reviewMT5Line(d drawing) {
+	// The dialog is a window the panel builds: it shows when the panel is
+	// built again from this state.
+	defer a.publishUI()
 	s := a.mt5View()
 	if !a.mt5CanWrite() {
 		return
@@ -279,7 +283,7 @@ func (a *application) reviewMT5Line(d drawing) {
 // mode works out. Nothing shows off an MT5 chart, or while the panel is shut
 // — there is no terminal to send to. The size is not typed here: the bar is
 // already full, and a number kept in two places is a number that can disagree.
-func (a *application) mt5LineOrderControls(c *ui.Context, t *ui.Theme, k palette, d *drawing) {
+func (a *application) mt5LineOrderControls(t *ui.Theme, k palette, d *drawing) {
 	if !a.mt5ChartVisible() {
 		return
 	}
@@ -305,22 +309,19 @@ func (a *application) mt5LineOrderControls(c *ui.Context, t *ui.Theme, k palette
 		tip = lang.F("%s %s 手，%s，止损 %s，止盈 %s", sideText, mt5Num(req.Volume),
 			mt5KindText(req.Kind), mt5PriceText(req.SL, s.Spec.Digits), mt5PriceText(req.TP, s.Spec.Digits))
 	}
-	b := ui.ButtonBase(c.Key("mt5-line-order")).Height(26).PaddingX(9).Shrink(0).Center().Radius(6).
-		Cursor(ui.CursorPointer).Label(label).Border(1, tint.Alpha(0.45)).Disabled(!ready)
+	b := ui.ButtonBase().Key("mt5-line-order").Style(mygostyle.Height(26), mygostyle.PaddingX(9), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.45))).Disabled(!ready)
 	if tip != "" {
 		b.Tooltip(tip)
 	}
-	bg := tint.Alpha(0.16)
-	if b.Hovered() {
-		bg = tint.Alpha(0.28)
-	}
-	b.Background(bg)
-	if b.Children(func() {
-		fixedText(c, ui.Span{Text: label, Size: 12, Weight: 600, Color: ink, Features: "tnum"})
-	}).Clicked() {
+	bg, hover := tint.Alpha(0.16), tint.Alpha(0.28)
+	b.Style(mygostyle.Background(bg), mygostyle.Hover(mygostyle.Background(hover)))
+	b.Children(func() {
+		fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))})
+	}).OnClick(func() {
+		defer a.publishUI()
 		// A copy, since the box may be dragged between the click and the
 		// frame that acts on it.
 		picked := cloneDrawing(*d)
-		a.afterBuild(func() { a.reviewMT5Line(picked) })
-	}
+		a.reviewMT5Line(picked)
+	})
 }

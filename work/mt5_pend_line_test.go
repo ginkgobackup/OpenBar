@@ -77,6 +77,7 @@ func TestMT5PendLineRequestIsTheOrderTheLineSays(t *testing.T) {
 
 	// A line dragged to the quote is not an order: it would fill at once.
 	s.PendLine.Price = s.Spec.Bid
+	a.publishUI()
 	if _, err := a.mt5PendLineRequest(); err == nil {
 		t.Fatal("a line on the quote was taken for a pending order")
 	}
@@ -157,14 +158,15 @@ func TestMT5PendLineTagOffersTheOrder(t *testing.T) {
 	// different markets puts the line off the pane.
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	a.toggleMT5PendLine()
 	tt.Frame()
 	tt.Frame()
 	// Stand it where it arrived, as a trader would: nothing is sent on a line
 	// still following the pointer.
 	y := a.mapper().y(s.PendLine.Price) + a.bounds.Y
-	tt.Press(400, y)
-	tt.Release(400, y)
+	tt.Press(testPoint(400, y), 0)
+	tt.Release(testPoint(400, y))
 	tt.Frame()
 	tt.Frame()
 	for _, want := range []string{
@@ -207,8 +209,8 @@ func TestMT5PendLineTagNamesThePriceTheServerGets(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	y := a.mapper().y(s.PendLine.Price) + a.bounds.Y
-	tt.Press(400, y)
-	tt.Release(400, y)
+	tt.Press(testPoint(400, y), 0)
+	tt.Release(testPoint(400, y))
 	tt.Frame()
 	tt.Frame()
 	req, err := a.mt5PendLineRequest()
@@ -244,14 +246,16 @@ func TestMT5PendLineSendsWithTheConfirmationOn(t *testing.T) {
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Confirm = true
+	a.publishUI()
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	a.toggleMT5PendLine()
 	tt.Frame()
 	tt.Frame()
 	y := a.mapper().y(s.PendLine.Price) + a.bounds.Y
-	tt.Press(400, y)
-	tt.Release(400, y)
+	tt.Press(testPoint(400, y), 0)
+	tt.Release(testPoint(400, y))
 	tt.Frame()
 	tt.Frame()
 	send, ok := tt.Find(lang.F("挂单 %s", mt5Num(0.01)))
@@ -266,7 +270,9 @@ func TestMT5PendLineSendsWithTheConfirmationOn(t *testing.T) {
 	// The same press on an account that has not been unlocked: the tag is
 	// disabled and its tooltip says why, so nothing is asked and nothing goes.
 	s.Writing, s.Message = false, ""
+	a.publishUI()
 	s.Account.Demo = false
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	send, ok = tt.Find(lang.F("挂单 %s", mt5Num(0.01)))
@@ -307,6 +313,7 @@ func TestMT5PendLineFollowsThePointerUntilStood(t *testing.T) {
 	s := a.mt5View()
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	a.toggleMT5PendLine()
 	tt.Frame()
 	tt.Frame()
@@ -316,7 +323,7 @@ func TestMT5PendLineFollowsThePointerUntilStood(t *testing.T) {
 	}
 	// It follows the pointer with no button down.
 	start := l.Price
-	tt.Move(300, a.mapper().y(start)+a.bounds.Y-60)
+	tt.MoveTo(testPoint(300, a.mapper().y(start)+a.bounds.Y-60))
 	tt.Frame()
 	if l.Price == start {
 		t.Fatal("the line did not follow the pointer")
@@ -328,8 +335,8 @@ func TestMT5PendLineFollowsThePointerUntilStood(t *testing.T) {
 	}
 	// A press stands it where it is.
 	y := a.mapper().y(l.Price) + a.bounds.Y
-	tt.Press(400, y)
-	tt.Release(400, y)
+	tt.Press(testPoint(400, y), 0)
+	tt.Release(testPoint(400, y))
 	tt.Frame()
 	if l.Held {
 		t.Fatal("the press did not stand the line")
@@ -339,15 +346,16 @@ func TestMT5PendLineFollowsThePointerUntilStood(t *testing.T) {
 		t.Fatalf("a stood line did not go out: pending %+v, %q", s.Pending, s.Message)
 	}
 	s.Writing, s.Message = false, ""
+	a.publishUI()
 	// A press on the stood line takes it, and pressing alone moves nothing:
 	// the line is read by clicking on it.
 	stood := l.Price
-	tt.Press(400, y)
+	tt.Press(testPoint(400, y), 0)
 	if !l.holding() || l.Placing {
 		t.Fatalf("a press on the stood line took %+v", l)
 	}
-	tt.Release(400, y)
-	tt.Move(400, y-60)
+	tt.Release(testPoint(400, y))
+	tt.MoveTo(testPoint(400, y-60))
 	if l.holding() {
 		t.Fatal("a click left the line in the pointer's hand")
 	}
@@ -356,13 +364,13 @@ func TestMT5PendLineFollowsThePointerUntilStood(t *testing.T) {
 	}
 	// The drag is the gesture: it follows while the button is down, and the
 	// release stands it where it was left.
-	tt.Press(400, y)
-	tt.Move(400, y-60)
+	tt.Press(testPoint(400, y), 0)
+	tt.MoveTo(testPoint(400, y-60))
 	if !l.holding() || closeEnough(l.Price, stood) {
 		t.Fatalf("the drag did not carry the line: %+v", l)
 	}
 	want := mt5LinePrice(s.Spec, a.mapper().sc.at(y-60-a.bounds.Y, a.mapper().ax))
-	tt.Release(400, y-60)
+	tt.Release(testPoint(400, y-60))
 	if l.holding() {
 		t.Fatal("letting go left the line in the pointer's hand")
 	}
@@ -389,6 +397,7 @@ func TestMT5APendingOrderStopsHoldingWhenThePriceCrossesIt(t *testing.T) {
 	// The market rallies through the buy stop: the same price is now short of
 	// the ask, which would make it a limit order.
 	s.Spec.Bid, s.Spec.Ask = req.Price+1, req.Price+1.30
+	a.publishUI()
 	if why := a.mt5PendingStillFits(req); why == "" {
 		t.Fatal("an order the market had passed was still about to be sent")
 	}
@@ -400,10 +409,14 @@ func TestMT5PendLineStopsTravelWithTheOrder(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Spec.Bid, s.Spec.Ask = 2000.00, 2000.30
+	a.publishUI()
 	a.toggleMT5PendLine()
 	s.PendLine.Held = false
+	a.publishUI()
 	s.PendLine.Price = 2010.00
+	a.publishUI()
 	s.PendLine.SL, s.PendLine.TP = 2005.00, 2020.00
+	a.publishUI()
 	req, err := a.mt5PendLineRequest()
 	if err != nil {
 		t.Fatal(err)
@@ -413,6 +426,7 @@ func TestMT5PendLineStopsTravelWithTheOrder(t *testing.T) {
 	}
 	// A stop on the wrong side is the server's refusal, caught here.
 	s.PendLine.SL = 2015.00
+	a.publishUI()
 	if _, err := a.mt5PendLineRequest(); err == nil {
 		t.Fatal("a stop above a buy entry was accepted")
 	}
@@ -424,10 +438,14 @@ func TestMT5RiskSizingNeedsTheStop(t *testing.T) {
 	a, _ := mt5TestOpen(t)
 	s := a.mt5View()
 	s.Size, s.RiskPct = mt5ByRisk, "1"
+	a.publishUI()
 	s.Spec.Bid, s.Spec.Ask = 2000.00, 2000.30
+	a.publishUI()
 	a.toggleMT5PendLine()
 	s.PendLine.Held = false
+	a.publishUI()
 	s.PendLine.Price = 2010.00
+	a.publishUI()
 	if _, err := a.mt5PendLineRequest(); err == nil {
 		t.Fatal("a risk-sized pending order without a stop was built")
 	}
@@ -436,6 +454,7 @@ func TestMT5RiskSizingNeedsTheStop(t *testing.T) {
 	// from 2010.30 to the stop at 2005.00: 530 a lot, and 0.28 lots spend the
 	// 1%. Sized from the line instead it would be 0.30, which loses 159.
 	s.PendLine.SL = 2005.00
+	a.publishUI()
 	req, err := a.mt5PendLineRequest()
 	if err != nil {
 		t.Fatal(err)
@@ -456,8 +475,10 @@ func TestMT5PendStopChipsDrawAndClear(t *testing.T) {
 	s := a.mt5View()
 	mid := (a.shown.lo + a.shown.hi) / 2
 	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
 	a.toggleMT5PendLine()
 	s.PendLine.Held = false
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText(lang.T("止损") + " +") {
@@ -473,8 +494,8 @@ func TestMT5PendStopChipsDrawAndClear(t *testing.T) {
 	}
 	// Stand it where it arrived, as a press on the chart does.
 	y := a.mapper().y(s.PendLine.SL) + a.bounds.Y
-	tt.Press(400, y)
-	tt.Release(400, y)
+	tt.Press(testPoint(400, y), 0)
+	tt.Release(testPoint(400, y))
 	tt.Frame()
 	tt.Frame()
 	if s.PendLine.Carry != mt5StopNone {
@@ -508,7 +529,9 @@ func TestMT5PendLineSpeaksEnglish(t *testing.T) {
 	s := a.mt5View()
 	a.toggleMT5PendLine()
 	s.PendLine.Held = false
+	a.publishUI()
 	s.PendLine.SL, s.PendLine.TP = s.PendLine.Price-2, s.PendLine.Price+4
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if s.PendLine == nil {

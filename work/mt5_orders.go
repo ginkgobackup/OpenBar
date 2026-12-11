@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"candle/lang"
@@ -308,7 +309,7 @@ func (a *application) mt5SendOrderStops(o mt5trade.Order, sl, tp float64) {
 // never moves reads the line and changes nothing. One drawn from nothing
 // follows the pointer until a press stands it. It reports whether it took the
 // event.
-func (a *application) mt5OrderStopInput(ev ui.InputEvent, inPlot bool) bool {
+func (a *application) mt5OrderStopInput(ev ui.PointerEvent, inPlot bool) bool {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() || !a.mapReady() {
 		return false
@@ -316,7 +317,7 @@ func (a *application) mt5OrderStopInput(ev ui.InputEvent, inPlot bool) bool {
 	m := a.mapper()
 	if c := s.OrderCarry; c != nil {
 		switch ev.Kind {
-		case ui.InputPointerMove:
+		case ui.PointerMove:
 			// A line being drawn follows the pointer with no button held; a
 			// stop at rest waits for the button to be held and to travel.
 			if !c.Fresh && !c.Moved {
@@ -330,7 +331,7 @@ func (a *application) mt5OrderStopInput(ev ui.InputEvent, inPlot bool) bool {
 				c.Price = price
 			}
 			return true
-		case ui.InputPointerDown:
+		case ui.PointerPress:
 			if ev.Button != 0 {
 				return false
 			}
@@ -344,7 +345,7 @@ func (a *application) mt5OrderStopInput(ev ui.InputEvent, inPlot bool) bool {
 				c.PressY = ev.Y
 			}
 			return true
-		case ui.InputPointerUp:
+		case ui.PointerRelease:
 			if c.Fresh {
 				// A line drawn from nothing had no place of its own: a press
 				// stands it, not a release.
@@ -363,7 +364,7 @@ func (a *application) mt5OrderStopInput(ev ui.InputEvent, inPlot bool) bool {
 		}
 		return false
 	}
-	if ev.Kind != ui.InputPointerDown || ev.Button != 0 || !inPlot {
+	if ev.Kind != ui.PointerPress || ev.Button != 0 || !inPlot {
 		return false
 	}
 	// One line in one hand: what a position or the next order holds is not
@@ -411,7 +412,7 @@ func (a *application) drawMT5Orders(p *ui.Painter, plot ui.Rect, y func(float64)
 	}
 	orders := a.mt5OrdersOf()
 	levels := make([]mt5OrderLevel, 0, len(orders))
-	paint := func(price float64, col ui.Color, pattern string) (float32, bool) {
+	paint := func(price float64, col mygostyle.Color, pattern string) (float32, bool) {
 		yy := y(price)
 		if math.IsNaN(float64(yy)) || math.IsInf(float64(yy), 0) {
 			return 0, false
@@ -472,7 +473,7 @@ func (a *application) drawMT5Orders(p *ui.Painter, plot ui.Rect, y func(float64)
 // and the two protective prices, set or moved by the chips under it. The tag
 // lets the pointer through to the line it names; its buttons take their own
 // presses.
-func (a *application) mt5OrdersOverlay(c *ui.Context, t *ui.Theme, k palette) {
+func (a *application) mt5OrdersOverlay(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() || s.HideLines || len(s.OrderLevels) == 0 {
 		return
@@ -509,20 +510,26 @@ func (a *application) mt5OrdersOverlay(c *ui.Context, t *ui.Theme, k palette) {
 		if armed {
 			armedNow = o.Ticket
 		}
-		tag := ui.Column(c.Key(fmt.Sprintf("mt5-order-%d", o.Ticket))).Absolute().Right(axisW+8).Top(y).
-			Padding(4, 6).Gap(3).Radius(4).Background(k.field).Border(1, k.accent.Alpha(0.65)).
+		tag := ui.Column().Key(fmt.Sprintf("mt5-order-%d", o.Ticket)).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(y), mygostyle.Padding(4, 6), mygostyle.Gap(3), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.65))).
 			Label(lang.F("#%d %s %s %s @ %s", o.Ticket, side, mt5OrderKindShort(o.Kind),
 				mt5Num(o.Volume), mt5PriceText(o.Price, s.Spec.Digits)))
-		hovered := false
+		tag.OnHover(func(in bool) {
+			switch {
+			case in:
+				s.OrderTagOn = o.Ticket
+			case s.OrderTagOn == o.Ticket:
+				s.OrderTagOn = 0
+			}
+			a.repaint()
+		})
 		tag.Children(func() {
-			row := ui.Row(c).Gap(5).AlignItems(ui.Center)
-			hovered = row.Hovered()
+			row := ui.Row().Style(mygostyle.Gap(5), mygostyle.Align(mygostyle.Center))
 			row.Children(func() {
-				fixedText(c, span(side, 10.5, sideCol, 650))
-				fixedText(c, span(mt5OrderKindShort(o.Kind), 10.5, k.accent, 650))
-				fixedText(c, span(mt5Num(o.Volume), 10.5, t.Text, 400))
-				fixedText(c, span(mt5PriceText(o.Price, s.Spec.Digits), 11, t.Text, 400))
-				fixedText(c, span(lang.F("#%d", o.Ticket), 10, t.TextMuted, 400))
+				fixedText(span(side, 10.5, sideCol, 650))
+				fixedText(span(mt5OrderKindShort(o.Kind), 10.5, k.accent, 650))
+				fixedText(span(mt5Num(o.Volume), 10.5, t.Text, 400))
+				fixedText(span(mt5PriceText(o.Price, s.Spec.Digits), 11, t.Text, 400))
+				fixedText(span(lang.F("#%d", o.Ticket), 10, t.TextMuted, 400))
 				tip := lang.F("撤单 #%d（点两次）", o.Ticket)
 				if armed {
 					tip = lang.F("再点一次：撤单 #%d", o.Ticket)
@@ -530,36 +537,38 @@ func (a *application) mt5OrdersOverlay(c *ui.Context, t *ui.Theme, k palette) {
 				if blocked != "" {
 					tip = blocked
 				}
-				if b := mt5PillButton(c, k, fmt.Sprintf("mt5-order-cancel-%d", o.Ticket), tip,
-					clearIcon, k.down, armed, blocked != ""); b.Clicked() {
+				b := mt5PillButton(k, fmt.Sprintf("mt5-order-cancel-%d", o.Ticket), tip,
+					clearIcon, k.down, armed, blocked != "")
+				b.OnClick(func() {
+					defer a.publishUI()
 					target := o
-					a.afterBuild(func() { a.mt5OrderArmCancel(target) })
-				}
+					a.mt5OrderArmCancel(target)
+				})
 			})
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				a.mt5OrderStopChip(c, t, k, o, mt5StopSL)
-				a.mt5OrderStopChip(c, t, k, o, mt5StopTP)
+			ui.Row().Style(mygostyle.Gap(5), mygostyle.Align(mygostyle.Center)).Children(func() {
+				a.mt5OrderStopChip(t, k, o, mt5StopSL)
+				a.mt5OrderStopChip(t, k, o, mt5StopTP)
 			})
 		})
-		if armed && !hovered && s.OrderCarry == nil {
+		if armed && s.OrderTagOn != o.Ticket && s.OrderCarry == nil {
 			// The pointer left the tag: an arm that outlived it would fire on
 			// a button nobody is looking at.
-			a.afterBuild(a.mt5OrderDisarm)
+			a.mt5OrderDisarm()
 		}
 	}
 	if s.OrderArm != 0 && armedNow != s.OrderArm {
 		// The order it was waiting on is gone from the book.
-		a.afterBuild(a.mt5OrderDisarm)
+		a.mt5OrderDisarm()
 	}
 	if s.OrderArm != 0 && time.Since(s.OrderArmAt) > mt5ReduceArmedFor {
-		a.afterBuild(a.mt5OrderDisarm)
+		a.mt5OrderDisarm()
 	}
 }
 
 // mt5OrderStopChip is one of an order's protective prices: a switch that
 // takes its line in the pointer's hand (or puts it down), the price it stands
 // at, and the ✕ that sends it away.
-func (a *application) mt5OrderStopChip(c *ui.Context, t *ui.Theme, k palette, o mt5trade.Order, which int) {
+func (a *application) mt5OrderStopChip(t *ui.Theme, k palette, o mt5trade.Order, which int) {
 	s := a.mt5View()
 	sl, tp := mt5OrderStops(s.Spec, o)
 	price, col := sl, k.down
@@ -580,33 +589,36 @@ func (a *application) mt5OrderStopChip(c *ui.Context, t *ui.Theme, k palette, o 
 	if price > 0 {
 		tip = lang.F("按住%s线拖动，松手落定；✕ 清掉", name)
 	}
-	b := ui.ButtonBase(c.Key(fmt.Sprintf("mt5-order-stop-%d-%s", o.Ticket, mt5StopName(which)))).
-		Height(18).PaddingX(5).Shrink(0).Center().Radius(3).Cursor(ui.CursorPointer).
-		Label(tip).Tooltip(tip).Border(1, col.Alpha(0.45))
+	b := ui.ButtonBase().Key(fmt.Sprintf("mt5-order-stop-%d-%s", o.Ticket, mt5StopName(which))).Style(mygostyle.Height(18), mygostyle.PaddingX(5), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(3), mygostyle.Cursor(mygostyle.CursorPointer)).
+		Label(tip).Tooltip(tip).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.45)))
 	ink := col
 	switch {
 	case price <= 0:
 		ink = t.TextMuted
-		b.Border(1, k.line)
-		b.Background(k.bg.Alpha(0.4))
+		b.Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line))
+		b.Style(mygostyle.Background(k.bg.Alpha(0.4)))
 	case carrying:
-		b.Background(col.Alpha(0.3))
-		b.Border(1, col)
-	case b.Hovered():
-		b.Background(k.hover)
+		b.Style(mygostyle.Background(col.Alpha(0.3)))
+		b.Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col))
 	}
-	if b.Children(func() {
-		fixedText(c, ui.Span{Text: text, Size: 10.5, Weight: 600, Color: ink, Features: "tnum"})
-	}).Clicked() {
+	if price > 0 && !carrying {
+		b.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+	}
+	b.Children(func() {
+		fixedText(ui.Span{Text: text, Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))})
+	}).OnClick(func() {
+		defer a.publishUI()
 		target, w := o, which
-		a.afterBuild(func() { a.mt5OrderStopStart(target, w) })
-	}
+		a.mt5OrderStopStart(target, w)
+	})
 	if price > 0 {
-		if x := mt5PillButton(c, k,
+		x := mt5PillButton(k,
 			fmt.Sprintf("mt5-order-stop-off-%d-%s", o.Ticket, mt5StopName(which)),
-			lang.F("清掉%s", name), clearIcon, k.down, false, false); x.Clicked() {
+			lang.F("清掉%s", name), clearIcon, k.down, false, false)
+		x.OnClick(func() {
+			defer a.publishUI()
 			target, w := o, which
-			a.afterBuild(func() { a.mt5OrderStopClear(target, w) })
-		}
+			a.mt5OrderStopClear(target, w)
+		})
 	}
 }

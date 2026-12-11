@@ -37,9 +37,9 @@ func mt5TestPosLinesSwitch(t *testing.T, tt *ui.Tester) {
 	if !ok {
 		t.Fatalf("no switch on the bar: %v", tt.Texts())
 	}
-	tt.Move(b.X+b.W/2, b.Y+b.H/2)
+	tt.MoveTo(testPoint(b.X+b.W/2, b.Y+b.H/2))
 	tt.Frame()
-	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	tt.ClickAt(testPoint(b.X+b.W/2, b.Y+b.H/2))
 	tt.Frame()
 	tt.Frame()
 }
@@ -72,8 +72,8 @@ func TestMT5PosLinesSwitchClearsTheChart(t *testing.T) {
 	}
 	// And it left no handle behind: a press where it stood is a press on the
 	// candles, not on a row nobody can see.
-	tt.Press(pill.X+pill.W/2, pill.Y+pill.H/2)
-	tt.Release(pill.X+pill.W/2, pill.Y+pill.H/2)
+	tt.Press(testPoint(pill.X+pill.W/2, pill.Y+pill.H/2), 0)
+	tt.Release(testPoint(pill.X+pill.W/2, pill.Y+pill.H/2))
 	tt.Frame()
 	tt.Frame()
 	if s.StopCarry != nil || !s.HideLines {
@@ -111,15 +111,20 @@ func mt5TestEveryLine(t *testing.T) (*application, *ui.Tester, mt5trade.Position
 		Ticket: 776300001, Symbol: p.Symbol, Side: mt5trade.Buy, Kind: mt5trade.Limit,
 		Volume: 0.20, Price: mid - 3, SL: mid - 5, TP: mid + 4, SetupTime: 1,
 	}}
+	a.publishUI()
 	s.Reduce.Lines = []mt5ReduceLine{
 		{Key: "cut", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: s.Terminal, Login: s.Login,
 			Price: mid + 2, Volume: 50, IsPercent: true},
 		{Key: "all", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: s.Terminal, Login: s.Login,
 			Price: mid - 1, Volume: 100, IsPercent: true, IsStop: true},
 	}
+	a.publishUI()
 	s.Reduce.Carry = nil
+	a.publishUI()
 	s.PendLine = &mt5PendLine{Price: mid + 5, SL: mid + 1, TP: mid + 9, Symbol: p.Symbol, Side: mt5trade.Buy}
+	a.publishUI()
 	s.Line = &mt5LineOrder{SL: mid - 4, TP: mid + 8, Symbol: p.Symbol}
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	return a, tt, p
@@ -158,8 +163,11 @@ func TestMT5PosLinesSwitchPutsAwayEveryLineOfTheModule(t *testing.T) {
 	// frame, so a value that survives a frame is a painter that did not run.
 	const sentinel float32 = 12345
 	s.Reduce.Lines[0].Y, s.Reduce.Lines[1].Y = sentinel, sentinel
+	a.publishUI()
 	s.PendLine.Y = sentinel
+	a.publishUI()
 	s.Line.SLY, s.Line.TPY, s.Line.EY = sentinel, sentinel, sentinel
+	a.publishUI()
 
 	mt5TestPosLinesSwitch(t, tt)
 	if !s.HideLines {
@@ -168,8 +176,11 @@ func TestMT5PosLinesSwitchPutsAwayEveryLineOfTheModule(t *testing.T) {
 	// The switch's own frame was drawn before the lines were put away. From
 	// the next one on, nothing of the module is drawn at all.
 	s.Reduce.Lines[0].Y, s.Reduce.Lines[1].Y = sentinel, sentinel
+	a.publishUI()
 	s.PendLine.Y = sentinel
+	a.publishUI()
 	s.Line.SLY, s.Line.TPY, s.Line.EY = sentinel, sentinel, sentinel
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	for _, l := range s.Reduce.Lines {
@@ -212,6 +223,7 @@ func TestMT5AClearedChartTakesNoLine(t *testing.T) {
 	a, tt, _ := mt5TestEveryLine(t)
 	s := a.mt5View()
 	s.HideLines = true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	m := a.mapper()
@@ -220,8 +232,8 @@ func TestMT5AClearedChartTakesNoLine(t *testing.T) {
 	at := func(price float64) float32 { return m.y(price) + a.bounds.Y }
 	for _, price := range []float64{s.Reduce.Lines[0].Price, s.PendLine.Price, s.Line.SL} {
 		y := at(price)
-		tt.Press(120, y)
-		tt.Release(120, y)
+		tt.Press(testPoint(120, y), 0)
+		tt.Release(testPoint(120, y))
 		tt.Frame()
 		tt.Frame()
 		if s.Reduce.Carry != nil || s.PendLine.holding() || s.Line.carried() {
@@ -243,7 +255,9 @@ func TestMT5DrawingALineBringsTheLinesBack(t *testing.T) {
 	bare := p
 	bare.SL, bare.TP = 0, 0
 	s.Positions = []mt5trade.Position{bare}
+	a.publishUI()
 	s.HideLines = true
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	a.mt5StopPlace(bare)
@@ -273,8 +287,11 @@ func TestMT5DrawingAnyLineBringsTheLinesBack(t *testing.T) {
 			a, tt, p := mt5TestEveryLine(t)
 			s := a.mt5View()
 			s.PendLine, s.Line = nil, nil
+			a.publishUI()
 			s.Reduce.Carry, s.Reduce.Lines = nil, nil
+			a.publishUI()
 			s.HideLines = true
+			a.publishUI()
 			tt.Frame()
 			tt.Frame()
 			tc.draw(a, p)
@@ -294,10 +311,12 @@ func TestMT5AHiddenLineStillClosesThePosition(t *testing.T) {
 	a, p := mt5TestWatch(t)
 	s := a.mt5View()
 	s.HideLines = true
+	a.publishUI()
 	s.Reduce.Lines = []mt5ReduceLine{{
 		Key: "cut", Ticket: p.Ticket, Symbol: p.Symbol, Terminal: s.Terminal, Login: s.Login,
 		Price: p.PriceNow + 1, Above: true, Volume: 50, IsPercent: true,
 	}}
+	a.publishUI()
 	fired := false
 	a.spawn = func(func()) { fired = true }
 	a.mt5ReduceApplyReads([]mt5LineRead{{
@@ -332,6 +351,7 @@ func TestMT5ClearingTheChartLetsGoOfTheLinesInHand(t *testing.T) {
 	s.Reduce.Carry = &mt5ReduceCarry{
 		Ticket: p.Ticket, Symbol: p.Symbol, Price: mid, Volume: 50, IsPercent: true,
 	}
+	a.publishUI()
 	a.togglePosLines()
 	if !s.HideLines || s.Reduce.Carry != nil {
 		t.Fatalf("a cut line was left in the pointer's hand: %+v", s.Reduce.Carry)
@@ -340,7 +360,9 @@ func TestMT5ClearingTheChartLetsGoOfTheLinesInHand(t *testing.T) {
 
 	// A position's stop, and the draft a pending order is placed with.
 	s.StopCarry = &mt5StopCarry{Ticket: p.Ticket, Which: mt5StopSL, Price: mid - 1, Symbol: p.Symbol}
+	a.publishUI()
 	s.PendLine.Held = true
+	a.publishUI()
 	a.togglePosLines()
 	if s.StopCarry != nil || s.PendLine.holding() {
 		t.Fatalf("a line in hand survived the switch: stop %+v, draft %+v", s.StopCarry, s.PendLine)
@@ -351,7 +373,9 @@ func TestMT5ClearingTheChartLetsGoOfTheLinesInHand(t *testing.T) {
 	// clearing the chart is not a price to send.
 	sl, tp := s.Line.SL, s.Line.TP
 	s.Line.Drag, s.Line.DragSL, s.Line.DragTP = mt5LineDragSL, sl, tp
+	a.publishUI()
 	s.Line.SL = mid - 6
+	a.publishUI()
 	a.togglePosLines()
 	if s.Line.carried() || s.Line.SL != sl {
 		t.Fatalf("the pair stayed in hand at %v, want the %v it was taken from", s.Line.SL, sl)
@@ -361,6 +385,7 @@ func TestMT5ClearingTheChartLetsGoOfTheLinesInHand(t *testing.T) {
 	// And a pair still following the pointer is stood where it is, rather
 	// than left to jump back under the pointer when the lines come back.
 	s.Line.Placing = true
+	a.publishUI()
 	a.togglePosLines()
 	if s.Line.Placing {
 		t.Fatal("the pair went back to following the pointer")
@@ -373,6 +398,7 @@ func TestMT5AClearedChartStillListsItsLines(t *testing.T) {
 	a, tt, _ := mt5TestEveryLine(t)
 	s := a.mt5View()
 	s.HideLines = true
+	a.publishUI()
 	a.mt5ReduceOpen(true)
 	tt.Frame()
 	tt.Frame()
