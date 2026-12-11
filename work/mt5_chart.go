@@ -174,7 +174,11 @@ func (a *application) mt5Painted() {
 		// built, and an element made there has no box until the frame after
 		// it — the panel of the trade would be a frame with nothing in it,
 		// its tags and its bar gone and back.
-		a.postBumpMT5View()
+		//
+		// The tags alone: what moved is where a tag stands, and the bar with
+		// its buttons and its field is not built from that. Asking for it
+		// too would build the bar again on every quote.
+		a.postBumpMT5Tags()
 	}
 }
 

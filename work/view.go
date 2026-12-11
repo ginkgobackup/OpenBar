@@ -133,14 +133,32 @@ func (a *application) refreshMT5View() {
 	}
 	s := a.mt5View()
 	s.Drawn++
-	a.postBumpMT5View()
+	a.postBumpMT5(mt5BumpBar | mt5BumpTags)
 	if cl := a.mt5BarCell(); cl != nil && cl.chartEl.Valid() {
 		cl.chartEl.Repaint()
 	}
 }
 
-// bumpMT5View has the whole of the panel built again, and only that: the
-// stamp of the picture it was drawn from is the caller's to write.
+// mt5Bump is which half of the panel a frame owes: the bar and the panes that
+// act on what is open, which read the trade as they are built, and the tags
+// laid over the chart, which are built from where the last paint put them.
+//
+// They are asked for apart because the two are written by different hands. A
+// trade written is both. A quote that moves lays every tag somewhere else and
+// nothing of the bar: asking for the bar there would build it again many times
+// a second, and a bar built again under a hand that is on it is a press the
+// release never finds — the element it took is gone with the frame it was
+// built in.
+type mt5Bump uint8
+
+const (
+	mt5BumpBar mt5Bump = 1 << iota
+	mt5BumpTags
+)
+
+// bumpMT5View has the bar and the panes that act on what is open built again,
+// and only that: the stamp of the picture it was drawn from is the caller's to
+// write.
 func (a *application) bumpMT5View() {
 	if a.mt5Revision == nil {
 		return
@@ -148,8 +166,17 @@ func (a *application) bumpMT5View() {
 	a.mt5Revision.Update(func(v int) int { return v + 1 })
 }
 
-// postBumpMT5View is bumpMT5View held to the start of the next frame, once
-// however many writes ask for it.
+// bumpMT5Tags has the tags and the pills laid over the chart built again where
+// the last paint put them.
+func (a *application) bumpMT5Tags() {
+	if a.mt5Tags == nil {
+		return
+	}
+	a.mt5Tags.Update(func(v int) int { return v + 1 })
+}
+
+// postBumpMT5View is the whole of the panel asked for, held to the start of
+// the next frame, once however many writes ask for it.
 //
 // What it holds back is the build of the panel: a write makes the elements of
 // it anew on the spot, and an element made outside the frame that lays out is
@@ -158,28 +185,81 @@ func (a *application) bumpMT5View() {
 // and the frame still sees the boxes of the last one — which is where the
 // pointer finds the tag it is on.
 func (a *application) postBumpMT5View() {
-	if a.mt5Revision == nil || a.mt5BumpPosted {
+	a.postBumpMT5(mt5BumpBar | mt5BumpTags)
+}
+
+// postBumpMT5Tags is the tags alone asked for, as a paint that moved one asks
+// for them: the bar is left as it stands.
+func (a *application) postBumpMT5Tags() {
+	a.postBumpMT5(mt5BumpTags)
+}
+
+func (a *application) postBumpMT5(m mt5Bump) {
+	if a.mt5Revision == nil || m == 0 {
 		return
 	}
-	if a.mt5PanelHeld() {
-		// The pointer has hold of a panel. A panel built again is one the
-		// press no longer holds — the element it took is gone with the
-		// frame it was built in — so what the panel shows is left as it
-		// stands until the hand lets go, and the read it missed is made
-		// then (mt5PanelLetGo).
-		a.mt5BumpHeld = true
+	if a.mt5PanelHeld() || (a.ptrDown && !a.ptrChart) {
+		// The pointer has hold of the panel, or is down on it. A panel
+		// built again is one the press no longer holds — the element it
+		// took is gone with the frame it was built in, and the release
+		// that follows reaches an element nobody sees, so a button does
+		// nothing and a field is never given the focus the press would
+		// have given it. What the panel shows is left as it stands until
+		// the hand lets go, and the read it missed is made then
+		// (mt5PanelLetGo). A press on a chart's own canvas is not one of
+		// these: the tags follow the candles under it.
+		a.mt5BumpHeld |= m
+		return
+	}
+	a.mt5BumpPending |= m
+	if a.mt5BumpPosted {
 		return
 	}
 	c := a.chartContext
 	if c == nil {
-		a.bumpMT5View()
+		a.bumpMT5Now()
 		return
 	}
 	a.mt5BumpPosted = true
 	c.Post(func() {
 		a.mt5BumpPosted = false
-		a.bumpMT5View()
+		a.bumpMT5Now()
 	})
+}
+
+// bumpMT5Now is what the frame owes the panel, asked for as it begins.
+func (a *application) bumpMT5Now() {
+	m := a.mt5BumpPending
+	a.mt5BumpPending = 0
+	if m&mt5BumpBar != 0 {
+		a.bumpMT5View()
+	}
+	if m&mt5BumpTags != 0 {
+		a.bumpMT5Tags()
+	}
+}
+
+// mt5Pressed is the pointer of the window seen from above the element it goes
+// to: the press and the release that ends it, wherever in the window they land.
+// A press reaches only the element that took it, and the panel's own elements
+// offer no pointer handler of their own, so this is the only place the panel
+// hears that a hand is on it.
+//
+// It is what holds the panel from being built again while the hand is down —
+// what the press took hold of goes with the frame that builds it, and the
+// release then reaches an element nobody sees. The press the chart's own canvas
+// takes is told apart by the chart itself (ptrChart): the candles move under
+// it, and the tags laid over them must move with them.
+func (a *application) mt5Pressed(ev ui.InputEvent) {
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		a.ptrDown = true
+	case ui.InputPointerUp:
+		// A release the window never sees arrives as this, canceled: being
+		// down never outlives the gesture.
+		a.ptrDown, a.ptrChart = false, false
+		a.mt5PanelLetGo()
+	}
 }
 
 func (a *application) render() {
@@ -190,6 +270,9 @@ func (a *application) render() {
 	a.legendLayout = ui.NewSignal(0)
 	if a.mt5Revision == nil {
 		a.mt5Revision = ui.NewSignal(0)
+	}
+	if a.mt5Tags == nil {
+		a.mt5Tags = ui.NewSignal(0)
 	}
 	ui.Watch(func() float32 { return c.Size().Get().Width }, func(w, _ float32) { a.winW = w })
 	ui.Watch(func() float32 { return float32(styleSignal.Get().Zoom) }, func(_, _ float32) { c.SetZoom(float32(a.uiZoom())) })
@@ -246,7 +329,7 @@ func (a *application) render() {
 	})
 	symbol := modelValue(a, func() [2]string { cl := a.activeCell(); return [2]string{cl.symbol, cl.interval} })
 	tabCount := modelValue(a, func() int { return len(a.tabs) })
-	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(func() mygostyle.Color { return paletteState.Get().bg })).Children(func() {
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(func() mygostyle.Color { return paletteState.Get().bg })).ObserveInput(a.mt5Pressed).Children(func() {
 		region(func(t *ui.Theme, k palette) {
 			type strip struct {
 				count, tab int
@@ -887,6 +970,20 @@ func (a *application) chart(t *ui.Theme, k palette) {
 		r := box.Bounds()
 		over = hx >= 0 && hy >= 0 && hx < r.W && hy < r.H
 		a.ptrX, a.ptrY, a.ptrIn = hx, hy, over
+		// The pointer is down from the press to the release, and what it is
+		// down on is not built anew between them: a panel that rebuilt under
+		// the hand would have the press taken by one element and the release
+		// come to a frame that no longer holds it.
+		// A press the chart's own canvas took is the one press the panel is
+		// not held for: the candles move under it and the tags must follow.
+		// The window sees every press before the element it goes to does
+		// (mt5Press), so it is this that says the press is the chart's.
+		switch ev.Kind {
+		case ui.PointerPress:
+			a.ptrChart = true
+		case ui.PointerRelease, ui.PointerCancel:
+			a.ptrChart = false
+		}
 		// What is over the chart is read as it moves rather than as the
 		// frame is built, and only from a move: a press is the pointer
 		// still, and a lock read as shut by a press that never travelled is
@@ -915,6 +1012,11 @@ func (a *application) chart(t *ui.Theme, k palette) {
 				a.publishUI()
 			}
 		})
+		if ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel {
+			// The hand is off it, so what it wrote while it was on is built
+			// now: the panel that was held back is the panel this frame owes.
+			a.mt5PanelLetGo()
+		}
 		refreshPointer()
 	}).OnScroll(func(ev ui.ScrollEvent) bool {
 		return a.onCell(cl, func() bool {
@@ -1064,21 +1166,37 @@ func (a *application) chart(t *ui.Theme, k palette) {
 			// as its state is written, not on every frame: what these read of
 			// the trade is read at the build, and a read held past it is a
 			// figure the trader changed and cannot see changed.
+			//
+			// The bar and the panes that act on what is open are asked for by
+			// the state alone. The tags laid over the candles are the other
+			// half: a quote that moves lays them somewhere else, so they are
+			// asked for by the paint as well — and by a signal of their own,
+			// since a bar built again on every quote is a bar whose buttons a
+			// hand cannot press (postBumpMT5).
 			ui.Dynamic(func() {
 				a.mt5Revision.Get()
 				a.on(cl, func() {
 					a.mt5TradingBar(t, k)
 					a.mt5AccountPanel(t, k)
 					a.mt5ConfirmDialog(t, k)
+				})
+			})
+			ui.Dynamic(func() {
+				a.mt5Revision.Get()
+				a.mt5Tags.Get()
+				a.on(cl, func() {
 					a.mt5PositionOverlay(t, k)
 					a.mt5OrdersOverlay(t, k)
 					a.mt5PendLineOverlay(t, k)
 					a.mt5ReduceLinesOverlay(t, k)
 					a.mt5LineOrderOverlay(t, k)
-					// Above the chart's own tags: a panel a tag can print
-					// over is a panel whose buttons cannot be read.
-					a.mt5ReducePanel(t, k)
 				})
+			})
+			ui.Dynamic(func() {
+				a.mt5Revision.Get()
+				// Above the chart's own tags: a panel a tag can print
+				// over is a panel whose buttons cannot be read.
+				a.on(cl, func() { a.mt5ReducePanel(t, k) })
 			})
 		})
 	})

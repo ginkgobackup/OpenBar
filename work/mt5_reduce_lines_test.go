@@ -673,6 +673,7 @@ func TestMT5AReduceLineOffTheChartIsNotDrawnOrTaken(t *testing.T) {
 
 	// And the panel still lists it: the list is where such a line is read.
 	a.mt5ReduceOpen(true)
+	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	if want := lang.F("%s %s @ %s", lang.T("减仓"), mt5Num2(50)+"%",

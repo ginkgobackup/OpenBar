@@ -174,7 +174,7 @@ func (a *application) mt5BarStripDraw(t *ui.Theme, k palette, box mt5BarBox) {
 	if h <= 0 {
 		h = box.H
 	}
-	left, top := a.mt5BarDrag(panel, box, h)
+	left, top := a.mt5BarDrag(panel, box, h, "strip")
 	panel.Style(mygostyle.Left(left), mygostyle.Top(top)).Children(func() {
 		a.mt5BarStripRows(t, k, l)
 	})
@@ -626,6 +626,7 @@ type mt5PanelHand struct {
 	Off      *ui.Signal[ui.Point]
 	Dragging *ui.Signal[bool]
 	H        float32 // how tall it was drawn, for the bounds of the next frame
+	Bound    float32 // the height the bounds were last taken from, -1 before any
 }
 
 // mt5PanelHand is the hand of the panel that goes by key, made on first use.
@@ -635,7 +636,7 @@ func (a *application) mt5PanelHand(key string, at ui.Point) *mt5PanelHand {
 	}
 	hand := a.panelAt[key]
 	if hand == nil {
-		hand = &mt5PanelHand{Off: ui.NewSignal(at), Dragging: ui.NewSignal(false)}
+		hand = &mt5PanelHand{Off: ui.NewSignal(at), Dragging: ui.NewSignal(false), Bound: -1}
 		a.panelAt[key] = hand
 	}
 	return hand
@@ -645,6 +646,10 @@ func (a *application) mt5PanelHand(key string, at ui.Point) *mt5PanelHand {
 // has one, else the last it took. A panel is built again between frames, and a
 // panel built is a panel with no box until the frame lays it out, so the height
 // a bound is worked out from has to be kept.
+//
+// The measure is kept for the panel's name, and the bar's shapes go by a name
+// each: the strip's row is nothing the card can be bounded by, and a height
+// carried from one shape to another is a bound the other is put outside of.
 func (a *application) mt5PanelHeight(key string, panel ui.Element, at ui.Point) float32 {
 	hand := a.mt5PanelHand(key, at)
 	if h := panel.Bounds().H; h > 0 {
@@ -653,9 +658,21 @@ func (a *application) mt5PanelHeight(key string, panel ui.Element, at ui.Point) 
 	// A panel is built anew each frame, and a built element has no box: the
 	// height it is drawn at is the one the paint gives it, and the paint of
 	// this frame is the measure of the next.
+	//
+	// A measure the bounds were not taken from asks for the panel again. The
+	// bar and the panes are built when the trade is written and at no other
+	// time, so a panel whose height the paint has just learned would keep the
+	// loose bound it was first given until something else happened to build
+	// it — and a panel held by a loose bound is one dragged past the edge of
+	// the chart, where its title cannot be reached again.
 	panel.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-		if r.H > 0 {
-			hand.H = r.H
+		if r.H <= 0 {
+			return
+		}
+		hand.H = r.H
+		if hand.Bound != r.H {
+			hand.Bound = r.H
+			a.postBumpMT5(mt5BumpBar)
 		}
 	})
 	return hand.H
@@ -677,11 +694,12 @@ func (a *application) mt5PanelHeld() bool {
 // mt5PanelLetGo is the pointer letting a panel go: the read the panel missed
 // while it was held is made now.
 func (a *application) mt5PanelLetGo() {
-	if !a.mt5BumpHeld {
+	if a.mt5BumpHeld == 0 {
 		return
 	}
-	a.mt5BumpHeld = false
-	a.postBumpMT5View()
+	held := a.mt5BumpHeld
+	a.mt5BumpHeld = 0
+	a.postBumpMT5(held)
 }
 
 // mt5ConfirmDialog asks before an order is sent, with every field the server

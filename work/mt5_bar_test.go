@@ -3,6 +3,8 @@ package main
 import (
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"candle/lang"
 	"candle/mt5trade"
 )
@@ -379,5 +381,119 @@ func TestMT5OrderingIsTurnedOffFromTheToolsMenu(t *testing.T) {
 	}
 	if _, ok := tt.Find(lang.T("MT5 下单工具栏")); !ok {
 		t.Fatal("the bar is not drawn with MT5 ordering on again")
+	}
+}
+
+// A press is two events in two frames: the pointer is down for as long as a
+// hand takes, and the frames between them build the bar again. Whatever the
+// press took hold of goes with the frame it was built in, and the release
+// reaches an element nobody sees any more — every button of the bar is one
+// that lights under the finger and does nothing, and a field loses the focus
+// it was given before the first letter can reach it.
+func TestMT5BarTakesAPressAcrossAFrame(t *testing.T) {
+	a, tt := mt5TestOpenIn(t, 1280, 800)
+	s := a.mt5View()
+	s.Open = false
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	r, ok := tt.Find(lang.T("MT5 账户"))
+	if !ok {
+		t.Fatalf("the bar has no account button: %v", tt.Texts())
+	}
+	// Down in one frame, up in another, with the terminal's own read landing
+	// between them: the bar is written while the hand is still on it.
+	tt.PressButton(r.Center(), 0, 1)
+	a.publishUI()
+	tt.Frame()
+	tt.ReleaseButton(r.Center(), 0)
+	tt.Frame()
+	tt.Frame()
+	if !a.mt5View().Open {
+		t.Fatal("a press held across a frame opened nothing: the bar was built anew under the hand")
+	}
+}
+
+// And the market is the other hand on the bar: a quote that moves writes the
+// place of every tag laid over the chart, and a bar built again from that is
+// a bar built again many times a second — under the press of a hand that is
+// on it for a tenth of a second, a whole trade.
+func TestMT5BarTakesAPressWhileTheMarketMoves(t *testing.T) {
+	a, tt, _ := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Open = false
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	r, ok := tt.Find(lang.T("MT5 账户"))
+	if !ok {
+		t.Fatalf("the bar has no account button: %v", tt.Texts())
+	}
+	tt.PressButton(r.Center(), 0, 1)
+	mt5TestTicks(a, tt, 6)
+	tt.ReleaseButton(r.Center(), 0)
+	tt.Frame()
+	tt.Frame()
+	if !a.mt5View().Open {
+		t.Fatal("a press the market moved under opened nothing")
+	}
+}
+
+// mt5TestTicks moves the quote n times, a frame after each, as a terminal
+// reads and the chart repaints.
+func mt5TestTicks(a *application, tt *ui.Tester, n int) {
+	for i := 0; i < n; i++ {
+		s := a.mt5View()
+		s.Spec.Bid += 0.10
+		s.Spec.Ask += 0.10
+		a.repaint()
+		tt.Frame()
+	}
+}
+
+// And the picture moving is the tags' business alone: a frame that painted a
+// tag somewhere else asks for the tags again and leaves the bar where it
+// stands, since a bar built again under a hand that is on it is a press the
+// release never finds.
+func TestMT5PaintRebuildsTheTagsAndNotTheBar(t *testing.T) {
+	a, tt, _ := mt5TestStopLines(t)
+	tt.Frame()
+	bar, tags := a.mt5Revision.Peek(), a.mt5Tags.Peek()
+	// A read lands and the frame after it paints the lines somewhere else.
+	a.mt5View().Drawn++
+	a.mt5Painted()
+	a.bumpMT5Now()
+	if got := a.mt5Revision.Peek(); got != bar {
+		t.Fatalf("a paint built the bar again: %d -> %d", bar, got)
+	}
+	if a.mt5Tags.Peek() == tags {
+		t.Fatal("a paint that moved the tags asked for nothing: they stand where the last one put them")
+	}
+}
+
+// And a field keeps the focus the press gave it: a size typed at the bar is
+// read back as the size of what is sent, however the market moves between
+// the letters.
+func TestMT5BarFieldTakesATypedSizeWhileTheMarketMoves(t *testing.T) {
+	a, tt, _ := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Volume = ""
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Focus(lang.T("MT5 下单手数")); err != nil {
+		t.Fatal(err)
+	}
+	for i, key := range "0.25" {
+		if i > 0 {
+			mt5TestTicks(a, tt, 2)
+		}
+		tt.Type(string(key))
+		tt.Frame()
+	}
+	tt.Frame()
+	tt.Frame()
+	if got := a.mt5View().Volume; got != "0.25" {
+		t.Fatalf("the field read %q after typing 0.25", got)
 	}
 }

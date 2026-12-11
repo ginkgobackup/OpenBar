@@ -293,11 +293,17 @@ const mt5FloatRow = 46
 // mt5BarDrag puts a floating shape where the pointer has left it, kept inside
 // the plot. Every shape that stands over the candles may be dragged off them —
 // a card covering the last three bars is a card the trader moves, not one they
-// read around — and the offset is one per panel, so the shape comes back where
+// read around — and the offset is one per shape, so the shape comes back where
 // it was put when the chart is read again.
-func (a *application) mt5BarDrag(panel ui.Element, box mt5BarBox, h float32) (float32, float32) {
+//
+// A shape is held by its own name rather than by the bar's: the four are one
+// key on the element, since only one of them is on screen at a time, but their
+// heights are nothing to each other — the strip's row is 42 points and the
+// card's is 167 — and a height carried from one to the other is a bound the
+// other is put outside of (mt5PanelHeight).
+func (a *application) mt5BarDrag(panel ui.Element, box mt5BarBox, h float32, shape string) (float32, float32) {
 	s := a.mt5View()
-	return a.mt5PanelDrag("mt5-bar", panel, &s.BarAt, box.X, box.Y, box.W, h, a.plotW, a.plotH)
+	return a.mt5PanelDrag("mt5-bar-"+shape, panel, &s.BarAt, box.X, box.Y, box.W, h, a.plotW, a.plotH)
 }
 
 // mt5BarStripRows are the strip's rows: one of controls, two when the bar is
@@ -787,7 +793,7 @@ func (a *application) mt5BarRailDraw(t *ui.Theme, k palette, box mt5BarBox) {
 	if h <= 0 {
 		h = box.H
 	}
-	left, top := a.mt5BarDrag(panel, box, h)
+	left, top := a.mt5BarDrag(panel, box, h, "rail")
 	panel.Style(mygostyle.Left(left), mygostyle.Top(top)).Children(func() {
 		a.mt5RailAccount(t, k)
 		a.mt5BarRule(k)
@@ -862,7 +868,7 @@ func (a *application) mt5BarCardDraw(t *ui.Theme, k palette, box mt5BarBox) {
 	if h <= 0 {
 		h = box.H
 	}
-	left, top := a.mt5BarDrag(panel, box, h)
+	left, top := a.mt5BarDrag(panel, box, h, "card")
 	panel.Style(mygostyle.Left(left), mygostyle.Top(top)).Children(func() {
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
 			a.mt5AccountPill(t, k, mt5BarLayout{})
@@ -903,7 +909,7 @@ func (a *application) mt5BarCardDraw(t *ui.Theme, k palette, box mt5BarBox) {
 func (a *application) mt5BarCapsuleDraw(t *ui.Theme, k palette, box mt5BarBox) {
 	panel := ui.Row().Key("mt5-trading-bar").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Width(box.W), mygostyle.Height(box.H), mygostyle.Padding(3), mygostyle.Align(mygostyle.Center), mygostyle.Radius(10), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.20)})).
 		Label(lang.T("MT5 下单工具栏"))
-	left, top := a.mt5BarDrag(panel, box, box.H)
+	left, top := a.mt5BarDrag(panel, box, box.H, "capsule")
 	panel.Style(mygostyle.Left(left), mygostyle.Top(top)).Children(func() {
 		a.mt5CapsAccount(t, k, box.W > mt5CapsWMin)
 		a.mt5CapsLots(t, k)

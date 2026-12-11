@@ -143,21 +143,47 @@ type application struct {
 	searchGen                        int // grows as what the search looks through changes
 	watchRevision                    *ui.Signal[int]
 	mt5Revision                      *ui.Signal[int]
-	mt5BumpPosted                    bool
-	mt5Boxes                         map[string]mt5PointerBox
-	mt5BoxSeq                        int
-	panelAt                          map[string]*mt5PanelHand
-	mt5BumpHeld                      bool
-	popupSignals                     map[*bool]*ui.Signal[bool]
-	uiReaders                        map[any]func()
-	foldSignal                       *ui.Signal[int]
-	legendLayout                     *ui.Signal[int]
-	found                            foundCache
-	dayOpens                         map[string]dayOpen  // Binance's markets' prices as the day began, by symbol
-	ext                              map[string]extState // US stocks' pre-market and after-hours prices, by symbol
-	paper                            paperForm           // the live paper trading bar's order being made
-	trading                          tradingState
-	realTrade                        realTradingState
+	// mt5Tags is the panel's other half: the tags and the lines' pills laid
+	// over the chart are built from where the last paint put them, and a
+	// quote that moves rewrites that place many times a second. It is a
+	// signal of its own so that the market moving builds the tags again and
+	// leaves the bar — the buttons and the field a hand is on — where it
+	// stands.
+	mt5Tags       *ui.Signal[int]
+	mt5BumpPosted bool
+	mt5Boxes      map[string]mt5PointerBox
+	mt5BoxSeq     int
+	panelAt       map[string]*mt5PanelHand
+	// mt5BumpHeld is what the panel owes while the pointer is on it, kept
+	// until the hand lets go; mt5BumpPending is what the next frame owes. A
+	// bump is what makes the bar and its panes be built again, and what is
+	// asked for is kept as which of the two halves it is (mt5Bump).
+	mt5BumpHeld    mt5Bump
+	mt5BumpPending mt5Bump
+	// ptrDown is the pointer held down in the window, from the press to the
+	// release. It is what keeps a panel from being built anew under the hand
+	// that presses it: the press is taken by an element, the release comes to
+	// the one that took it, and an element replaced between the two takes
+	// nothing. A release the window never sees arrives as a cancel, so being
+	// down never outlives the gesture.
+	ptrDown bool
+	// ptrChart is the same press taken by a chart's own canvas rather than by
+	// the panel over it. A chart is dragged and scrolled with the pointer
+	// down, and the tags laid over it follow the candles as it moves: holding
+	// them until the hand lets go would be a stop tag left at a price the
+	// chart no longer shows. What the panel builds is held; what the chart
+	// paints is not.
+	ptrChart     bool
+	popupSignals map[*bool]*ui.Signal[bool]
+	uiReaders    map[any]func()
+	foldSignal   *ui.Signal[int]
+	legendLayout *ui.Signal[int]
+	found        foundCache
+	dayOpens     map[string]dayOpen  // Binance's markets' prices as the day began, by symbol
+	ext          map[string]extState // US stocks' pre-market and after-hours prices, by symbol
+	paper        paperForm           // the live paper trading bar's order being made
+	trading      tradingState
+	realTrade    realTradingState
 
 	searchIdx         int
 	searchReveal      bool
