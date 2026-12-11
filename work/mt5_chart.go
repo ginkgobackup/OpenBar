@@ -321,7 +321,7 @@ func (p mt5Pad) hits(x, y float32) bool {
 // mt5PillButton is a small round button carrying a mark, as the pills of the
 // tags are.
 func mt5PillButton(k palette, key, tip string, icon *ui.SVG, col mygostyle.Color, on, off bool) ui.Element {
-	b := ui.ButtonBase().Key(key).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).Disabled(off)
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).Disabled(off).Group()
 	ink, hoverInk := col, mt5FillInk(k, col, col)
 	switch {
 	case off:
@@ -343,8 +343,13 @@ func mt5PillButton(k palette, key, tip string, icon *ui.SVG, col mygostyle.Color
 	}
 	// The icon lets the pointer through to the button it is drawn on: a mark
 	// that takes the press is a button with a dead spot in the middle of it.
+	//
+	// The ink follows the button's hover rather than its own, since an
+	// element the pointer passes through is never hovered itself: written as
+	// a Hover, the mark kept the colour of the fill it was then drawn on and
+	// vanished into it — a filled button with nothing on it.
 	return b.Children(func() {
-		ui.Icon(icon).Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.TextColor(ink), mygostyle.Hover(mygostyle.TextColor(hoverInk))).PassThrough(true)
+		ui.Icon(icon).Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.TextColor(ink), mygostyle.GroupHover(mygostyle.TextColor(hoverInk))).PassThrough(true)
 	})
 }
 

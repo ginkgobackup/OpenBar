@@ -247,10 +247,35 @@ func TestMT5PillActionFillsUnderThePointer(t *testing.T) {
 	shot(t, tt, "mt5-pill-hover-close")
 }
 
-// The pill's ✕ asks twice, as its reverse and half do, and asks by itself: the
-// bar's switch is about the orders the bar sends. With that switch on, the
-// first press of a close must still only arm — a dialog would be the bar
-// speaking for a press made on the chart.
+// TestMT5PillActionTurnsItsMarkWithItsFill is the same rule for the pill's
+// three actions, whose faces are marks rather than words: a mark takes the
+// colour of the text it sits in, so the colour has to be the button's. Drawn
+// as the mark's own, with the pointer let through to the button — which is
+// how the mark keeps a dead spot out of the middle of a button this small —
+// the ✕ kept the red it was drawn in and went red on red the moment the
+// button filled.
+func TestMT5PillActionTurnsItsMarkWithItsFill(t *testing.T) {
+	a, tt, picked := mt5TestStopLines(t)
+	hoverPill(t, tt, a)
+	cl, ok := tt.Find(lang.F("平仓 #%d", picked.Ticket))
+	if !ok {
+		t.Fatalf("the pill offers no close: %v", tt.Texts())
+	}
+	// The pointer on the pill but off the button: the mark is the red of the
+	// close on a tint of it, and nothing in the button is white.
+	if n := mt5Whites(tt, cl, 5); n > 0 {
+		t.Fatalf("%d white pixels in the close with the pointer off it", n)
+	}
+	// Two points in from the button's edge, off the mark in the middle: the
+	// button fills, and the mark has to turn with it.
+	tt.MoveTo(testPoint(cl.X+2, cl.Y+cl.H/2))
+	tt.Frame()
+	tt.Frame()
+	if n := mt5Whites(tt, cl, 5); n == 0 {
+		t.Fatalf("the close filled under the pointer but its mark did not turn: nothing white in %v", cl)
+	}
+}
+
 func TestMT5PillCloseAsksTwice(t *testing.T) {
 	a, tt, picked := mt5TestStopLines(t)
 	s := a.mt5View()

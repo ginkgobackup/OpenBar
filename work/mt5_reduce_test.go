@@ -679,3 +679,50 @@ func mt5Spread(c color.RGBA) int {
 	}
 	return int(hi - lo)
 }
+
+// mt5Whites counts the near-white pixels of the frame inside r, inset points
+// in from its edge: the ink a button that fills in its own colour puts its
+// mark in. The inset keeps the rounded corners out, which show what is behind
+// them — a field that is near white on the light themes.
+func mt5Whites(tt *ui.Tester, r ui.Rect, inset float32) int {
+	img := tt.Image()
+	n := 0
+	for y := int(r.Y + inset); y < int(r.Y+r.H-inset); y++ {
+		for x := int(r.X + inset); x < int(r.X+r.W-inset); x++ {
+			if c := img.RGBAAt(x, y); c.R > 232 && c.G > 232 && c.B > 232 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// TestMT5ReduceButtonTurnsItsWordWithItsFill is the button of the panel that
+// fills solid in its own colour under the pointer: whether the word turns
+// white has to be the button's answer and not the word's, since the word is
+// six points narrower than the button on each side. Written as a hover on the
+// word, the ink followed the pointer and not the button — a red button with
+// red on it wherever the press was aimed off the letters.
+func TestMT5ReduceButtonTurnsItsWordWithItsFill(t *testing.T) {
+	_, tt, _, _ := mt5TestReduce(t)
+	r, ok := tt.Find(lang.T("平仓"))
+	if !ok {
+		t.Fatalf("the panel has no 平仓: %v", tt.Texts())
+	}
+	// The pointer well off it: the word is the side's own red on a tint of the
+	// same, and nothing in the button is white.
+	tt.MoveTo(testPoint(r.X-24, r.Y+r.H/2))
+	tt.Frame()
+	tt.Frame()
+	if n := mt5Whites(tt, r, 1); n > 0 {
+		t.Fatalf("%d white pixels in the button with the pointer away from it", n)
+	}
+	// On the button's own padding, three points in from its edge and off the
+	// word: the fill is the button's, and the word has to turn with it.
+	tt.MoveTo(testPoint(r.X+3, r.Y+r.H/2))
+	tt.Frame()
+	tt.Frame()
+	if n := mt5Whites(tt, r, 1); n == 0 {
+		t.Fatalf("the button filled under the pointer but its word did not turn: nothing white in %v", r)
+	}
+}

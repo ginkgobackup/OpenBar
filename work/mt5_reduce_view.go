@@ -33,7 +33,7 @@ func mt5ReduceCell(text string, w float32, size float32, weight int, col mygosty
 // read as "this one, here".
 func (a *application) mt5ReduceButton(t *ui.Theme, k palette, key, label, tip string,
 	col, ink mygostyle.Color, height float32, on bool, armed bool, press func()) ui.Element {
-	b := ui.ButtonBase().Key(key).Style(mygostyle.Height(height), mygostyle.PaddingX(6), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(tip).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.45))).Disabled(!on)
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Height(height), mygostyle.PaddingX(6), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(tip).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.45))).Disabled(!on).Group()
 	bg := col.Alpha(0.12)
 	switch {
 	case armed:
@@ -52,9 +52,17 @@ func (a *application) mt5ReduceButton(t *ui.Theme, k palette, key, label, tip st
 		b.Style(mygostyle.Hover(mygostyle.Background(col), mygostyle.BorderWidth(1), mygostyle.BorderColor(col)))
 	}
 	b.Children(func() {
-		word := fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(ink))})
+		// The colour is the element's, not the span's: a span that carries its
+		// own has it whatever the element is drawn in, so no hover reaches the
+		// word — and this button fills solid under the pointer.
+		word := fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(600))})
+		word.Style(mygostyle.TextColor(ink))
 		if on && !armed {
-			word.Style(mygostyle.Hover(mygostyle.TextColor(hoverInk)))
+			// The ink follows the button, not itself: the button is filled
+			// from its own edge in, and a word that turned white only under
+			// the pointer itself was the fill's own colour on the padding
+			// around it.
+			word.Style(mygostyle.GroupHover(mygostyle.TextColor(hoverInk)))
 		}
 	}).OnClick(func() {
 		defer a.publishUI()
@@ -243,12 +251,12 @@ func (a *application) mt5ReduceHeader(t *ui.Theme, k palette, pos []mt5trade.Pos
 			Tooltip(lang.T("按住面板的空白处拖动，可以把它移到别处"))
 		ui.Text(lang.F("%d 笔 · %s 手", len(pos), mt5Num2(vol))).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.TextMuted), mygostyle.Grow(1)).Style(mygostyle.SingleLine(true))
 		ui.Text(mt5SignedMoney(gain, s.Account.Currency)).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(k.move(gain)), mygostyle.Shrink(0)).Style(mygostyle.SingleLine(true))
-		b := ui.ButtonBase().Key("mt5-reduce-close").Style(mygostyle.Height(22), mygostyle.PaddingX(7), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("关闭持仓管理")).Tooltip(lang.T("关闭持仓管理")).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line))
+		b := ui.ButtonBase().Key("mt5-reduce-close").Style(mygostyle.Height(22), mygostyle.PaddingX(7), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("关闭持仓管理")).Tooltip(lang.T("关闭持仓管理")).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).Group()
 		b.Style(mygostyle.Hover(mygostyle.Background(k.down), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.down)))
 		b.Children(func() {
 			ink := t.TextMuted
-			mark := fixedText(ui.Span{Text: "✕", Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(ink))})
-			mark.Style(mygostyle.Hover(mygostyle.TextColor(mt5FillInk(k, k.down, ink))))
+			mark := fixedText(ui.Span{Text: "✕", Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(600))})
+			mark.Style(mygostyle.TextColor(ink), mygostyle.GroupHover(mygostyle.TextColor(mt5FillInk(k, k.down, ink))))
 		}).OnClick(func() {
 			defer a.publishUI()
 			a.mt5ReduceOpen(false)
@@ -418,14 +426,15 @@ func (a *application) mt5ReduceStopCell(t *ui.Theme, k palette, p mt5trade.Posit
 		b := ui.ButtonBase().Key(fmt.Sprintf("mt5-reduce-price-off-%d-%d", p.Ticket, which)).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(3), mygostyle.Cursor(mygostyle.CursorPointer)).
 			Label(lang.F("关闭 #%d 的%s", p.Ticket, mt5StopName(which))).
 			Tooltip(lang.F("把 #%d 的%s从服务器上删掉", p.Ticket, mt5StopName(which))).
-			Disabled(!a.mt5CanWrite())
+			Disabled(!a.mt5CanWrite()).
+			Group()
 		if a.mt5CanWrite() {
 			b.Style(mygostyle.Hover(mygostyle.Background(col)))
 		}
 		b.Children(func() {
 			mark := ui.Icon(closeIcon).Style(mygostyle.Width(9), mygostyle.Height(9), mygostyle.TextColor(col))
 			if a.mt5CanWrite() {
-				mark.Style(mygostyle.Hover(mygostyle.TextColor(mt5FillInk(k, col, col))))
+				mark.Style(mygostyle.GroupHover(mygostyle.TextColor(mt5FillInk(k, col, col))))
 			}
 		}).OnClick(func() {
 			defer a.publishUI()

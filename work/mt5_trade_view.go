@@ -269,7 +269,7 @@ func (a *application) mt5BarPin(t *ui.Theme, k palette, w float32) {
 	if pinned {
 		tip = lang.T("已钉在这张图表上，点一下让它跟着当前图表走")
 	}
-	b := ui.ButtonBase().Key("mt5-pin").Style(mygostyle.Width(w), mygostyle.Height(28), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("钉住下单栏")).Tooltip(tip)
+	b := ui.ButtonBase().Key("mt5-pin").Style(mygostyle.Width(w), mygostyle.Height(28), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("钉住下单栏")).Tooltip(tip).Group()
 	ink := t.TextMuted
 	if pinned {
 		b.Style(mygostyle.Background(k.accent.Alpha(0.14)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.4)))
@@ -279,7 +279,7 @@ func (a *application) mt5BarPin(t *ui.Theme, k palette, w float32) {
 	b.Children(func() {
 		mark := ui.Icon(pinIcon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(ink))
 		if !pinned {
-			mark.Style(mygostyle.Hover(mygostyle.TextColor(t.Text)))
+			mark.Style(mygostyle.GroupHover(mygostyle.TextColor(t.Text)))
 		}
 	}).OnClick(func() {
 		defer a.publishUI()
@@ -320,7 +320,7 @@ func (a *application) mt5ReduceOpenButton(t *ui.Theme, k palette) {
 // narrow handles rather than a handle over the edge.
 func (a *application) mt5BarIcon(t *ui.Theme, k palette, key, label, tip string, icon *ui.SVG, off bool, w float32, on func()) {
 	b := ui.ButtonBase().Key(key).Style(mygostyle.Width(w), mygostyle.Height(28), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6)).
-		Label(label).Tooltip(tip)
+		Label(label).Tooltip(tip).Group()
 	ink := t.TextMuted
 	if off {
 		b.Disabled(true)
@@ -331,7 +331,7 @@ func (a *application) mt5BarIcon(t *ui.Theme, k palette, key, label, tip string,
 	b.Children(func() {
 		ic := ui.Icon(icon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(ink))
 		if !off {
-			ic.Style(mygostyle.Hover(mygostyle.TextColor(t.Text)))
+			ic.Style(mygostyle.GroupHover(mygostyle.TextColor(t.Text)))
 		}
 	})
 	b.OnClick(func() { defer a.publishUI(); on() })
@@ -359,7 +359,7 @@ func (a *application) mt5BarHandle(t *ui.Theme, k palette) {
 	if waiting {
 		ink, ring = k.accent, k.accent.Alpha(0.55)
 	}
-	b := ui.ButtonBase().Key("mt5-bar-handle").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(12), mygostyle.Bottom(float32(timeH)+10), mygostyle.Height(38), mygostyle.PaddingX(8), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(9), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("显示 MT5 下单工具栏")).Tooltip(tip).Style(mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(ring), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.22)}))
+	b := ui.ButtonBase().Key("mt5-bar-handle").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(12), mygostyle.Bottom(float32(timeH)+10), mygostyle.Height(38), mygostyle.PaddingX(8), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(9), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("显示 MT5 下单工具栏")).Tooltip(tip).Style(mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(ring), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.22)})).Group()
 	b.Style(mygostyle.Hover(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.55)), mygostyle.Background(k.chip)))
 	hoverInk := ink
 	if !waiting {
@@ -367,9 +367,10 @@ func (a *application) mt5BarHandle(t *ui.Theme, k palette) {
 	}
 	b.Children(func() {
 		mark := ui.Icon(mt5BarGlyph).Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.TextColor(ink))
-		mark.Style(mygostyle.Hover(mygostyle.TextColor(hoverInk)))
+		mark.Style(mygostyle.GroupHover(mygostyle.TextColor(hoverInk)))
 		if open > 0 {
-			fixedText(ui.Span{Text: lang.F(" %d", open), Style: mygostyle.Of(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))})
+			count := fixedText(ui.Span{Text: lang.F(" %d", open), Style: mygostyle.Of(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"))})
+			count.Style(mygostyle.TextColor(ink), mygostyle.GroupHover(mygostyle.TextColor(hoverInk)))
 		}
 	}).OnClick(func() {
 		defer a.publishUI()
@@ -598,17 +599,35 @@ func (a *application) mt5PanelDrag(key string, panel ui.Element, at *ui.Point, x
 		// panel is put outside of the moment it is drawn.
 		h = m
 	}
-	minX := 8 - x
-	maxX := max(plotW-8-w-x, minX)
-	minY, maxY := 8-top, max(plotH-8-h-top, 8-top)
-	if h <= 0 {
-		// A panel whose height the frame before this one has not measured
-		// yet is held across only: a bound guessed from no height is a
-		// bound the panel is put outside of the moment it is drawn.
-		minY, maxY = -(top + plotH), plotH
-	}
+	hand.fit(x, top, w, h, plotW, plotH)
+	// The height the bounds are held with is the one the paint gives the
+	// panel, and it is written into the bounds the drag reads as it moves
+	// (draggable's are read where the pointer is, not where the element was
+	// built). Asked for as a build instead — a panel measured taller than
+	// its bounds is a panel built again to hold them — the measure would
+	// drive the build that follows the paint, and a build is a panel whose
+	// hand is no longer on it: hovering a button in it would measure the
+	// hover, build again, measure without it, and never come to rest.
+	panel.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+		if r.H <= 0 {
+			return
+		}
+		// How tall it is, written where the drag reads it: this frame's
+		// height, for the bounds of the next one.
+		hand.H = r.H
+		hand.fit(x, top, w, r.H, plotW, plotH)
+		// Once, for a panel whose height the first build could not know: the
+		// place the caller stands it at is worked out from the height, and a
+		// panel still placed by a guess is one put outside the plot it
+		// belongs to. Once it is: a second measure asking for a second build
+		// would be the loop above by another name.
+		if hand.Built == 0 {
+			hand.Built = r.H
+			a.postBumpMT5(mt5BumpBar)
+		}
+	})
 	panel.Draggable(hand.Off, ui.DraggableOptions{
-		Bounds:    &ui.Rect{X: minX, Y: minY, W: max(maxX-minX, 0), H: max(maxY-minY, 0)},
+		Bounds:    &hand.Bounds,
 		Rigid:     true,
 		Dragging:  hand.Dragging,
 		Animation: ui.Animation{Duration: time.Nanosecond, Ease: ui.Linear},
@@ -626,7 +645,22 @@ type mt5PanelHand struct {
 	Off      *ui.Signal[ui.Point]
 	Dragging *ui.Signal[bool]
 	H        float32 // how tall it was drawn, for the bounds of the next frame
-	Bound    float32 // the height the bounds were last taken from, -1 before any
+	Bounds   ui.Rect // the offset it is held within, as it is drawn
+	Built    float32 // the height a build was asked for on, 0 before any
+}
+
+// fit holds the bounds this panel is dragged within: the offset space its
+// place in the plot leaves it, closed by the height it is drawn at. A panel
+// whose height is not known yet is held across only — a bound guessed from no
+// height is a bound the panel is put outside of the moment it is drawn.
+func (hand *mt5PanelHand) fit(x, top, w, h, plotW, plotH float32) {
+	minX := 8 - x
+	maxX := max(plotW-8-w-x, minX)
+	minY, maxY := 8-top, max(plotH-8-h-top, 8-top)
+	if h <= 0 {
+		minY, maxY = -(top + plotH), plotH
+	}
+	hand.Bounds = ui.Rect{X: minX, Y: minY, W: max(maxX-minX, 0), H: max(maxY-minY, 0)}
 }
 
 // mt5PanelHand is the hand of the panel that goes by key, made on first use.
@@ -636,16 +670,16 @@ func (a *application) mt5PanelHand(key string, at ui.Point) *mt5PanelHand {
 	}
 	hand := a.panelAt[key]
 	if hand == nil {
-		hand = &mt5PanelHand{Off: ui.NewSignal(at), Dragging: ui.NewSignal(false), Bound: -1}
+		hand = &mt5PanelHand{Off: ui.NewSignal(at), Dragging: ui.NewSignal(false)}
 		a.panelAt[key] = hand
 	}
 	return hand
 }
 
-// mt5PanelHeight is how tall the panel was drawn: this frame's measure when it
-// has one, else the last it took. A panel is built again between frames, and a
-// panel built is a panel with no box until the frame lays it out, so the height
-// a bound is worked out from has to be kept.
+// mt5PanelHeight is how tall the panel was drawn the last time it was. A panel
+// is built again between frames, and a panel built is a panel with no box until
+// the frame lays it out, so the height a place is worked out from has to be
+// kept.
 //
 // The measure is kept for the panel's name, and the bar's shapes go by a name
 // each: the strip's row is nothing the card can be bounded by, and a height
@@ -655,26 +689,6 @@ func (a *application) mt5PanelHeight(key string, panel ui.Element, at ui.Point) 
 	if h := panel.Bounds().H; h > 0 {
 		hand.H = h
 	}
-	// A panel is built anew each frame, and a built element has no box: the
-	// height it is drawn at is the one the paint gives it, and the paint of
-	// this frame is the measure of the next.
-	//
-	// A measure the bounds were not taken from asks for the panel again. The
-	// bar and the panes are built when the trade is written and at no other
-	// time, so a panel whose height the paint has just learned would keep the
-	// loose bound it was first given until something else happened to build
-	// it — and a panel held by a loose bound is one dragged past the edge of
-	// the chart, where its title cannot be reached again.
-	panel.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-		if r.H <= 0 {
-			return
-		}
-		hand.H = r.H
-		if hand.Bound != r.H {
-			hand.Bound = r.H
-			a.postBumpMT5(mt5BumpBar)
-		}
-	})
 	return hand.H
 }
 
@@ -1066,7 +1080,7 @@ func (a *application) mt5LiveRow(t *ui.Theme, k palette) {
 // where the press spends money.
 func (a *application) mt5LiveButton(k palette, key, label, tip string,
 	col, ink mygostyle.Color, solid bool, press func()) {
-	b := ui.ButtonBase().Key(key).Style(mygostyle.Height(28), mygostyle.PaddingX(10), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(tip).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.5)))
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Height(28), mygostyle.PaddingX(10), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(tip).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.5))).Group()
 	bg := col.Alpha(0.12)
 	hoverInk := mygostyle.Hex("#ffffff")
 	if solid {
@@ -1077,9 +1091,10 @@ func (a *application) mt5LiveButton(k palette, key, label, tip string,
 		b.Style(mygostyle.Hover(mygostyle.Background(col)))
 	}
 	b.Children(func() {
-		word := fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(ink))})
+		word := fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(11.5), mygostyle.FontWeight(600))})
+		word.Style(mygostyle.TextColor(ink))
 		if !solid {
-			word.Style(mygostyle.Hover(mygostyle.TextColor(hoverInk)))
+			word.Style(mygostyle.GroupHover(mygostyle.TextColor(hoverInk)))
 		}
 	}).OnClick(func() {
 		defer a.publishUI()

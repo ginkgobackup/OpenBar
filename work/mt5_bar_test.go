@@ -497,3 +497,88 @@ func TestMT5BarFieldTakesATypedSizeWhileTheMarketMoves(t *testing.T) {
 		t.Fatalf("the field read %q after typing 0.25", got)
 	}
 }
+
+// A panel measured taller than the bounds its place was worked out from is a
+// panel whose bounds are held to that measure — not one built again to hold
+// them. Built again, the measure would drive the frame after it, and that
+// frame would measure a panel nothing had been written into: the panes would
+// be built on every one of them, and a hand on a button would never reach the
+// press that follows.
+func TestMT5APanelIsNotBuiltAgainForBeingMeasured(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	mt5TestPositions(a)
+	s := a.mt5View()
+	s.Open = true
+	a.publishUI()
+	// The one build a measure may ask for: what the place a panel stands at
+	// is worked out from is its height, and the first frame that draws it is
+	// the first that knows it.
+	for i := 0; i < 4; i++ {
+		tt.Frame()
+	}
+	for i := 0; i < 20; i++ {
+		tt.Frame()
+		if a.mt5BumpPosted || a.mt5BumpPending != 0 || a.mt5BumpHeld != 0 {
+			t.Fatalf("frame %d of a panel nothing was written to asked for it again: posted=%v pending=%d held=%d",
+				i, a.mt5BumpPosted, a.mt5BumpPending, a.mt5BumpHeld)
+		}
+	}
+}
+
+// A pointer on a button is not a write: the button under it reads as one and
+// nothing of the panel is built again. Built again, the hover is a state the
+// frame after it re-reads — the element the pointer is on goes with the frame,
+// the one that stands next is not the one it was on, and the pane shimmers
+// between the two for as long as the hand rests there.
+func TestMT5HoveringAButtonDoesNotBuildThePanel(t *testing.T) {
+	for _, style := range []struct{ key, name string }{
+		{mt5BarStrip, "the strip"},
+		{mt5BarRail, "the rail"},
+		{mt5BarCard, "the card"},
+		{mt5BarCapsule, "the capsule"},
+	} {
+		a, tt := mt5TestOpenIn(t, 1500, 900)
+		a.set.MT5Bar = style.key
+		mt5TestPositions(a)
+		s := a.mt5View()
+		s.Open = true
+		a.publishUI()
+		for i := 0; i < 3; i++ {
+			tt.Frame()
+		}
+		if style.key == mt5BarCapsule {
+			if err := tt.Click(lang.T("更多下单设置")); err != nil {
+				t.Fatalf("%s: %v", style.name, err)
+			}
+			tt.Frame()
+			tt.Frame()
+		}
+		var names []string
+		seen := map[string]bool{}
+		for _, info := range tt.AccessAll() {
+			if info.Name == "" || seen[info.Name] || info.Bounds.W <= 0 || info.Role != ui.RoleButton {
+				continue
+			}
+			seen[info.Name] = true
+			names = append(names, info.Name)
+		}
+		if len(names) < 3 {
+			t.Fatalf("%s: %d buttons to put the pointer on: %v", style.name, len(names), tt.Texts())
+		}
+		for _, name := range names {
+			if _, ok := tt.Find(name); !ok {
+				continue
+			}
+			if err := tt.Hover(name); err != nil {
+				t.Fatalf("%s: %v", style.name, err)
+			}
+			for i := 0; i < 3; i++ {
+				tt.Frame()
+			}
+			if a.mt5BumpPosted || a.mt5BumpPending != 0 || a.mt5BumpHeld != 0 {
+				t.Fatalf("%s: the pointer on %q asked for the panel again: posted=%v pending=%d held=%d",
+					style.name, name, a.mt5BumpPosted, a.mt5BumpPending, a.mt5BumpHeld)
+			}
+		}
+	}
+}

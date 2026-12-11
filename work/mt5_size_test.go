@@ -232,6 +232,34 @@ func TestMT5LotsFloorLeavesNoFloatTail(t *testing.T) {
 	}
 }
 
+// The menu of the size takes a choice, and takes the next one too: the
+// button opens it, a row closes it, and opening it again still chooses.
+func TestMT5SizeMenuTakesASecondChoice(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	tt.Frame()
+	tt.Frame()
+	if s.Size != mt5FixedLots && s.Size != "" {
+		t.Fatalf("the panel starts in %q, not on the lots typed", s.Size)
+	}
+	pick := func(label string) {
+		t.Helper()
+		click(t, tt, lang.T("手数怎么定"))
+		click(t, tt, lang.T(label))
+	}
+	pick("风控")
+	if s.Size != mt5ByRisk {
+		t.Fatalf("the menu did not take 风控: %q", s.Size)
+	}
+	if s.Sizes {
+		t.Fatal("the menu stayed open after a row was chosen")
+	}
+	pick("杠杆")
+	if s.Size != mt5ByLev {
+		t.Fatalf("the menu did not take 杠杆 the second time: %q", s.Size)
+	}
+}
+
 // A step that is not a power of ten keeps its own decimals: 0.25 sizes to
 // hundredths, so a quarter lot is not rounded down to a tenth.
 func TestMT5LotsFloorKeepsAnOddStepDecimals(t *testing.T) {

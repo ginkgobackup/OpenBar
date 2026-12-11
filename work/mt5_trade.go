@@ -317,6 +317,10 @@ type mt5PointerBox struct {
 	// still come to stand over one another, and the one the pointer is on is
 	// the one drawn last, as it is the one read where they cross.
 	Seq int
+	// Gen is the build of the overlay that last laid it out: a box the
+	// overlay no longer draws keeps the generation it was painted with, and
+	// goes at the second build after it.
+	Gen int64
 }
 
 // ptrInChart says whether the pointer last heard of is inside the chart's own
@@ -353,20 +357,32 @@ func (a *application) mt5KeepPointerBox(bx mt5PointerBox) func(*ui.Painter, ui.R
 		bx.R = r
 		a.mt5BoxSeq++
 		bx.Seq = a.mt5BoxSeq
+		bx.Gen = a.mt5BoxGen[bx.Kind]
 		a.mt5Boxes[bx.Key] = bx
 	}
 }
 
-// mt5DropPointerBoxes forgets the boxes of one kind, as the overlay that
-// lays them out is built again: the ones it does not lay out this time are
-// ones that are gone, and a box left behind is a tag the pointer finds
-// after it has been taken off the chart.
+// mt5DropPointerBoxes forgets the boxes of one kind the overlay that lays them
+// out no longer paints: the ones it does not lay out this time are ones that
+// are gone, and a box left behind is a tag the pointer finds after it has been
+// taken off the chart.
+//
+// Gone is counted in builds, and the count is the one after this. The boxes
+// the last build painted are what is on the screen until this one is painted
+// over them, and a pointer that moved in between would be one reading a
+// picture that is still showing as nothing at all — the tag it is on gone for
+// the length of the frame, the hover cleared, the panel built again to clear
+// it, and the tag back in the paint it was never missing from.
 func (a *application) mt5DropPointerBoxes(kind int) {
+	if a.mt5BoxGen == nil {
+		a.mt5BoxGen = make(map[int]int64, 4)
+	}
 	for k, b := range a.mt5Boxes {
-		if b.Kind == kind {
+		if b.Kind == kind && b.Gen < a.mt5BoxGen[kind] {
 			delete(a.mt5Boxes, k)
 		}
 	}
+	a.mt5BoxGen[kind]++
 }
 
 // mt5UpdateHover reads the pointer against the boxes painted last, and

@@ -173,7 +173,7 @@ func (a *application) mt5Recall(t *ui.Theme, k palette, p mt5Preset, width float
 	}
 	s := a.mt5View()
 	b := ui.ButtonBase().Key("mt5-recall").Style(mygostyle.Width(width), mygostyle.Height(28), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("最近用过的%s", lang.T(p.label))).
-		Tooltip(lang.F("最近用过的%s：点一下就用这个数下单", lang.T(p.label)))
+		Tooltip(lang.F("最近用过的%s：点一下就用这个数下单", lang.T(p.label))).Group()
 	if s.Recall {
 		b.Style(mygostyle.Background(k.chosen))
 	}
@@ -185,7 +185,7 @@ func (a *application) mt5Recall(t *ui.Theme, k palette, p mt5Preset, width float
 		}
 		caret := ui.Icon(mt5RecallIcon).Style(mygostyle.Width(11), mygostyle.Height(11), mygostyle.TextColor(ink))
 		if !s.Recall {
-			caret.Style(mygostyle.Hover(mygostyle.TextColor(t.Text)))
+			caret.Style(mygostyle.GroupHover(mygostyle.TextColor(t.Text)))
 		}
 	})
 	b.OnClick(func() {

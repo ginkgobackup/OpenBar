@@ -76,7 +76,7 @@ func (a *application) mt5PosLinesToggle(t *ui.Theme, k palette, w float32) {
 	if hidden {
 		tip, icon = lang.T("显示 MT5 的所有画线（持仓、止损止盈、挂单、减仓线和全平线）"), posLinesOffIcon
 	}
-	b := ui.ButtonBase().Key("mt5-poslines").Style(mygostyle.Width(w), mygostyle.Height(28), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("MT5 画线")).Tooltip(tip)
+	b := ui.ButtonBase().Key("mt5-poslines").Style(mygostyle.Width(w), mygostyle.Height(28), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("MT5 画线")).Tooltip(tip).Group()
 	ink := t.TextMuted
 	if hidden {
 		b.Style(mygostyle.Background(k.accent.Alpha(0.14)), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.4)))
@@ -86,7 +86,7 @@ func (a *application) mt5PosLinesToggle(t *ui.Theme, k palette, w float32) {
 	b.Children(func() {
 		mark := ui.Icon(icon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(ink))
 		if !hidden {
-			mark.Style(mygostyle.Hover(mygostyle.TextColor(t.Text)))
+			mark.Style(mygostyle.GroupHover(mygostyle.TextColor(t.Text)))
 		}
 	}).OnClick(func() {
 		defer a.publishUI()

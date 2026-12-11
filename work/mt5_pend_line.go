@@ -561,7 +561,7 @@ func (a *application) mt5PendLineOverlay(t *ui.Theme, k palette) {
 			}
 			ready := !held && blocked == "" && err == nil
 			send := ui.ButtonBase().Key("mt5-pend-send").Style(mygostyle.Height(18), mygostyle.PaddingX(7), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(3), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.5))).
-				Disabled(!ready)
+				Disabled(!ready).Group()
 			if tip != "" {
 				send.Tooltip(tip)
 			}
@@ -574,9 +574,10 @@ func (a *application) mt5PendLineOverlay(t *ui.Theme, k palette) {
 				if !ready {
 					ink = t.TextMuted
 				}
-				word := fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))})
+				word := fixedText(ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.FontFeatures("tnum"))})
+				word.Style(mygostyle.TextColor(ink))
 				if ready {
-					word.Style(mygostyle.Hover(mygostyle.TextColor(mt5FillInk(k, k.accent, ink))))
+					word.Style(mygostyle.GroupHover(mygostyle.TextColor(mt5FillInk(k, k.accent, ink))))
 				}
 			}).OnClick(func() {
 				defer a.publishUI()

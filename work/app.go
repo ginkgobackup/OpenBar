@@ -153,6 +153,7 @@ type application struct {
 	mt5BumpPosted bool
 	mt5Boxes      map[string]mt5PointerBox
 	mt5BoxSeq     int
+	mt5BoxGen     map[int]int64
 	panelAt       map[string]*mt5PanelHand
 	// mt5BumpHeld is what the panel owes while the pointer is on it, kept
 	// until the hand lets go; mt5BumpPending is what the next frame owes. A
