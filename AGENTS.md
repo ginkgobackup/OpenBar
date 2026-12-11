@@ -47,6 +47,31 @@ openbar-release cut 0.12.14 -mode local   # local parallel build + concurrent up
 openbar-release cut 0.12.14 -mode tag     # tag push for GitHub Actions release
 ```
 
+## Sync False Alarms
+
+Two things go red or noisy after a sync with `upstream` without anything being
+broken, and both have cost time:
+
+1. **Three upstream-red tests.** `go test ./work` fails
+   `TestChartCanvasCrosshair`, `TestChartCanvasSyncedCells` and
+   `TestRenderGradientQuads` (all in `work/render_perf_test.go`: direct vs
+   retained canvas rendering, and a gradient quad off by 4 in one channel).
+   A pristine `v0.18.0` checkout fails the same three the same way. A full run
+   showing **exactly** these is green for our purposes; anything else is new
+   and is ours. Settle it against a clean upstream tree rather than guessing:
+
+   ```sh
+   git worktree add -f /tmp/up afabee7          # the upstream commit being synced
+   cd /tmp/up/work && go test -count=1 .
+   git worktree remove --force /tmp/up
+   ```
+
+2. **`gofmt -l` lists files after a checkout or a scripted rewrite.** Those
+   files have CRLF in the working tree, not bad formatting. `.gitattributes`
+   pins `* text=auto eol=lf`, so git normalizes them on add and the content
+   is clean — check one by diffing a CRLF-stripped copy before reformatting a
+   file nobody touched.
+
 ## Non-Negotiable Repository Invariants
 
 1. **Bilingual UI (zh-CN / en)**: Every user-visible Chinese string must go through `lang.T` or `lang.F` with a matching translation in `work/lang/en.go`. `go test ./lang` and `TestEnglishShowsNoChinese` must pass.
