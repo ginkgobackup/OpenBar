@@ -16,9 +16,8 @@ import (
 // minutes under it (intradayFeedOf), and drawChart asks drawIntraday before
 // it draws the bars as the settings say.
 //
-// Everything here is a file of our own: the chart engine knows of 分时 only
-// at the few lines that call into it, so that a sync with upstream has as
-// little of it to carry as a bar size of the menu's can have.
+// Everything here is a file of its own: the chart engine knows of 分时 only
+// at the few lines that call into it.
 
 const intradayKey = "分时"
 
@@ -169,7 +168,7 @@ func (a *application) intradayFit(w float32, bars []market.Bar) {
 	a.view.offset = w/a.view.spacing - float32(traded) // the session's first bar at the left edge
 	a.scale = prices{}
 	a.syncTime()
-	a.repaint() // this frame was laid out already, for the view before the fit
+	a.post(func() {}) // this frame was laid out already, for the view before the fit
 }
 
 // intradaySlots is the minutes a session of sym trades, as the dialog counts

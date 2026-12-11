@@ -83,6 +83,7 @@ type application struct {
 	splitHeld   string                   // the line between charts being dragged
 	layoutMenu  bool                     // the layout menu is open
 	tabMenu     bool                     // the menu a new tab starts from is open
+	tabMiddle   int                      // 1 + the tab the middle button went down on, 0 for none
 	tabsSub     bool                     // the layout menu shows the ways a new tab starts
 	pendTab     *tabSettings             // the tab the search makes once it picks a market
 	watchMenu   bool                     // the menu of where the watchlist goes is open
@@ -1654,7 +1655,7 @@ func (a *application) delay() time.Duration {
 // a line anywhere else cuts every candle it is drawn in two.
 func (a *application) dayOf() func(int64) int64 {
 	if a.interval == intradayKey {
-		return a.intradayDayOf()
+		return a.intradayDayOf() // 分时's day is the one its bars are of
 	}
 	if market.IsMT5(a.symbol) {
 		return midnights(time.UTC)
