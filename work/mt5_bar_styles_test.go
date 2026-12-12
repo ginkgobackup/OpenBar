@@ -866,3 +866,64 @@ func TestMT5BarShapesKeepClearOfTheBarsBeneathThem(t *testing.T) {
 		}
 	}
 }
+
+// The band is a row of the page, not a shape over a plot: it is not drawn by
+// mt5BarDrag and takes no drag, so it has to be registered with the pointer on
+// its own. Unregistered, the hand on 手数怎么定 or on the size is a hand on
+// nothing, and every read the terminal makes builds the whole page's bar again
+// underneath it — the buttons jump and the field being typed in is replaced by
+// another one.
+func TestMT5TheBandsBarWaitsForTheHand(t *testing.T) {
+	for _, style := range []struct{ key, name string }{
+		{mt5BarTop, "the top band"},
+		{mt5BarBottom, "the bottom band"},
+	} {
+		a, tt := mt5TestOpenIn(t, 1500, 900)
+		a.set.MT5Bar = style.key
+		a.publishUI()
+		for i := 0; i < 3; i++ {
+			tt.Frame()
+		}
+		if shown, _ := a.mt5BarShown(); shown != style.key {
+			t.Fatalf("%s: drawn as %q at %.0f × %.0f", style.name, shown, a.plotW, a.plotH)
+		}
+		// The button and the field are two children of the same band: the
+		// engine hands a hover to the element and to all of its ancestors,
+		// so both are the band's, and both have to hold it.
+		for _, name := range []string{"手数怎么定", "MT5 下单手数"} {
+			r, ok := tt.Find(lang.T(name))
+			if !ok {
+				t.Fatalf("%s: %q is not on the bar at all: %v", style.name, name, tt.Texts())
+			}
+			tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2))
+			for i := 0; i < 3; i++ {
+				tt.Frame()
+			}
+			if a.mt5BumpPosted || a.mt5BumpPending != 0 || a.mt5BumpHeld != 0 {
+				t.Fatalf("%s: the pointer on %q asked for the panel: posted=%v pending=%d held=%d",
+					style.name, name, a.mt5BumpPosted, a.mt5BumpPending, a.mt5BumpHeld)
+			}
+			// Five seconds of it, as the follow and the watch post it.
+			for i := 0; i < 20; i++ {
+				a.post(func() {})
+				tt.Frame()
+				if a.mt5BumpPosted || a.mt5BumpPending != 0 {
+					t.Fatalf("%s: frame %d built the bar under the hand on %q: posted=%v pending=%d",
+						style.name, i, name, a.mt5BumpPosted, a.mt5BumpPending)
+				}
+				if a.mt5BumpHeld == 0 {
+					t.Fatalf("%s: frame %d published nothing for the hand on %q to hold: the read is not landing",
+						style.name, i, name)
+				}
+			}
+			if !tt.HasText(lang.T(name)) {
+				t.Fatalf("%s: %q went away while the reads were held", style.name, name)
+			}
+			tt.MoveTo(testPoint(chartLeft(a)+a.plotW/2, a.bounds.Y+a.plotH/2))
+			tt.Frame()
+			if a.mt5BumpHeld != 0 {
+				t.Fatalf("%s: the hand left %q and the bar is still held: held=%d", style.name, name, a.mt5BumpHeld)
+			}
+		}
+	}
+}

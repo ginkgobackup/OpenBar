@@ -593,28 +593,25 @@ func (a *application) mt5PanelPointerOn(panel ui.Element, key string) {
 }
 
 // mt5PointerOnPanel is whether the pointer is on the panel rather than on the
-// chart under it: on the bar, on one of the panes, or on a pill laid over the
-// candles. What the tags are read against is the pointer as it moves
-// (mt5UpdateHover), and what the panes are read against is the engine's own
-// hover, so the two are asked together.
+// chart under it: on the bar, or on one of the panes that act on what is open.
+// What the panes are read against is the engine's own hover, which is what
+// mt5PanelPointerOn registers, so the two are asked together.
 //
-// The pair's own tag — the stop and the target of the next order — is not one
-// of these, though the pointer on it is on the panel as much as anywhere. It is
-// a pair of marks rather than buttons: the padlock is pressed by where it was
-// drawn, and what the tag says is read from the pair itself, so a build under
-// the hand costs it nothing. What it does cost is the box it was drawn in: held
-// back, the tag is still where the pair no longer is, and the press a hand aims
-// at the line lands on nothing (mt5UpdateHover reads the pointer against the
-// boxes of the last paint). A pill and a stop's tag are buttons the pointer
-// lands in, and those are what the hold is for.
+// The tags laid over the candles are not these, though the pointer on one is on
+// the panel as much as anywhere. A tag stands on a line, and where the line fell
+// is the paint's — a tag held back is a tag left where its line no longer is,
+// and the pointer that comes to it is a pointer on nothing: what it finds is a
+// box at the old place, and the build that mends it is the build that takes the
+// tag out from under the hand. So the tags are built as the paint asks
+// (mt5Painted), and it is the press that is held instead — what a press takes
+// hold of is what a build would go with (ptrDown).
 func (a *application) mt5PointerOnPanel() bool {
 	for _, on := range a.ptrPanel {
 		if on {
 			return true
 		}
 	}
-	s := a.mt5View()
-	return s.HoverPill != 0 || s.HoverStop != 0 || s.Reduce.Lock.Hover
+	return false
 }
 
 // mt5PanelDrag is a panel of the chart's held by the pointer: at is where it

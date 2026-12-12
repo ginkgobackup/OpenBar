@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"image/color"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -276,42 +277,40 @@ func TestMT5PillActionTurnsItsMarkWithItsFill(t *testing.T) {
 	}
 }
 
-// The pill is the other half of the panel, and it is built again by the paint
-// rather than by the state alone: a quote that moves lays the tag somewhere
-// else, so on a market that is moving it is built again many times a second.
-// A hand on it cannot have that either — the row is what offers the three
-// presses, and the actions it offers are built because the pointer is on the
-// row: a build that takes the row away takes the buttons the hand is reaching
-// for, and the hover that would bring them back is read from a box the frame
-// has not painted yet. The build waits for the hand to leave, as it does on
-// the bar.
-func TestMT5ABuildWaitsForTheHandOnThePill(t *testing.T) {
+// A pill stands on a line, and where the line fell is the paint's: it is built
+// where the last paint left it, and a pill held back is a pill left where its
+// line no longer is — the pointer that comes to it lands on a box of the old
+// place, and the build that mends it is the build that takes the pill out from
+// under the hand. So the tags are not held: what is held is the press, and the
+// reads that land under one must leave it alone (ptrDown).
+func TestMT5ThePillKeepsItsPressUnderTheReads(t *testing.T) {
 	a, tt, picked := mt5TestStopLines(t)
 	hoverPill(t, tt, a)
 	name := lang.F("平仓 #%d", picked.Ticket)
 	if !tt.HasText(name) {
 		t.Fatalf("the pill offers no close: %v", tt.Texts())
 	}
-	if a.mt5BumpPosted || a.mt5BumpPending != 0 {
-		t.Fatalf("the pointer on the pill left a build owed: posted=%v pending=%d",
-			a.mt5BumpPosted, a.mt5BumpPending)
-	}
+	// Five seconds of the terminal's own read with the pointer on the pill:
+	// the pill stands where the paint put it, and its actions stand with it.
 	for i := 0; i < 20; i++ {
 		a.post(func() {})
 		tt.Frame()
-		if a.mt5BumpPosted || a.mt5BumpPending != 0 {
-			t.Fatalf("frame %d built the tags under the hand: posted=%v pending=%d",
-				i, a.mt5BumpPosted, a.mt5BumpPending)
-		}
 		if !tt.HasText(name) {
 			t.Fatalf("frame %d took the pill's close out from under the hand: %v", i, tt.Texts())
 		}
+		r, ok := tt.Find(name)
+		if !ok {
+			t.Fatalf("frame %d lost the pill: %v", i, tt.Texts())
+		}
+		mid := r.Y + r.H/2
+		if want := a.bounds.Y + a.mt5View().TagYs[0] + 11; math.Abs(float64(mid-want)) > 2 {
+			t.Fatalf("frame %d left the pill at %v, and its line is at %v", i, mid, want)
+		}
 	}
-	// Off it, and what waited is built.
-	tt.MoveTo(testPoint(chartLeft(a)+a.plotW/2, a.bounds.Y+a.plotH/2))
-	tt.Frame()
-	if a.mt5BumpHeld != 0 {
-		t.Fatalf("the hand left the pill and the tags are still held: held=%d", a.mt5BumpHeld)
+	// And the press still lands on what it aims at.
+	click(t, tt, name)
+	if got := a.mt5View().Reduce.Armed; got != "close" {
+		t.Fatalf("the press on the pill's close landed on nothing: armed %q", got)
 	}
 }
 

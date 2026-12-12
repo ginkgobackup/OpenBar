@@ -374,6 +374,11 @@ func (a *application) mt5BarTopDraw(t *ui.Theme, k palette, w float32) {
 	h := mt5BandH(w)
 	band := ui.Column().Key("mt5-trading-bar").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(h), mygostyle.Padding(0, 8), mygostyle.Background(k.field), mygostyle.BorderWidth(1, 0, 0, 0), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).
 		Label(lang.T("MT5 下单工具栏"))
+	// The band is the page's row rather than a chart's, so it is not one of the
+	// shapes mt5BarDrag puts anywhere: it is registered on its own, or the
+	// pointer on it would hold nothing and the page's bar would be built again
+	// by every read the terminal makes (mt5PointerOnPanel).
+	a.mt5PanelPointerOn(band, "mt5-bar-band-top")
 	band.Children(func() {
 		a.mt5BarStripRows(t, k, mt5BarLayoutFor(w))
 	})
@@ -390,6 +395,7 @@ func (a *application) mt5BarBottomDraw(t *ui.Theme, k palette, w float32) {
 	h := mt5BandH(w)
 	band := ui.Column().Key("mt5-trading-bar").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(h), mygostyle.Padding(0, 8), mygostyle.Background(k.field), mygostyle.BorderWidth(1, 0, 0, 0), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).
 		Label(lang.T("MT5 下单工具栏"))
+	a.mt5PanelPointerOn(band, "mt5-bar-band-bottom")
 	band.Children(func() {
 		a.mt5BarStripRows(t, k, mt5BarLayoutFor(w))
 	})
