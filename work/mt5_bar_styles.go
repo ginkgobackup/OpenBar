@@ -981,6 +981,11 @@ func (a *application) mt5CapsLots(t *ui.Theme, k palette) {
 		}
 	})
 	ui.PopoverBase(b, a.popup(&s.Sizes), func(panel ui.Element) {
+		// A menu the pointer is in is a menu a hand is reading: the bar it
+		// hangs from is not built again under it, or the row the pointer is
+		// on goes with the frame and the press after it reaches nothing. It
+		// is the menu that opened only the first time.
+		a.mt5PanelPointerOn(panel, "mt5-size-menu")
 		// The capsule stands at the plot's right edge, and a panel hung from
 		// the left of the button would run out over the price axis: its own
 		// right edge is the button's.
@@ -1049,6 +1054,7 @@ func (a *application) mt5CapsMore(t *ui.Theme, k palette) {
 	// capsule stands at the plot's, and a panel hung from the button's left
 	// would run out over the price axis.
 	ui.PopoverBase(b, a.popup(&s.Caps), func(panel ui.Element) {
+		a.mt5PanelPointerOn(panel, "mt5-caps-menu")
 		panel.Style(mygostyle.Width(250), mygostyle.Padding(6), mygostyle.Gap(6), mygostyle.Radius(10), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 8, Blur: 22, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.26)}))
 		panel.Children(func() {
 			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {

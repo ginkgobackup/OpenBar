@@ -582,3 +582,49 @@ func TestMT5HoveringAButtonDoesNotBuildThePanel(t *testing.T) {
 		}
 	}
 }
+
+// The trade is written four times a second by the terminal's own read, whether
+// or not anything moved — twice for the panel's follow and twice for the lines'
+// watch — and every write builds the panel again. What a hand is on cannot be
+// built again under it: the button goes with the frame, and the one that stands
+// next is a different element, so the hover goes with it, the tip that was
+// opening closes, and a press that began on one ends on nothing. The build
+// waits for the hand to leave, and what it waited for is built as it does.
+func TestMT5ABuildWaitsForTheHandOnTheBar(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	mt5TestPositions(a)
+	for i := 0; i < 3; i++ {
+		tt.Frame()
+	}
+	r, ok := tt.Find(lang.T("手数怎么定"))
+	if !ok {
+		t.Fatalf("the bar has no size menu to put the pointer on: %v", tt.Texts())
+	}
+	tt.MoveTo(testPoint(r.X+r.W/2, r.Y+r.H/2))
+	for i := 0; i < 3; i++ {
+		tt.Frame()
+	}
+	if a.mt5BumpPosted || a.mt5BumpPending != 0 || a.mt5BumpHeld != 0 {
+		t.Fatalf("the pointer on a button asked for the panel: posted=%v pending=%d held=%d",
+			a.mt5BumpPosted, a.mt5BumpPending, a.mt5BumpHeld)
+	}
+	// Five seconds of it, as the follow and the watch post it.
+	for i := 0; i < 20; i++ {
+		a.post(func() {})
+		tt.Frame()
+		if a.mt5BumpPosted || a.mt5BumpPending != 0 {
+			t.Fatalf("frame %d built the bar under the hand: posted=%v pending=%d",
+				i, a.mt5BumpPosted, a.mt5BumpPending)
+		}
+		if a.mt5BumpHeld == 0 {
+			t.Fatalf("frame %d published nothing for the hand to hold: the read is not landing", i)
+		}
+	}
+	// Off it, and what waited is built: the figures the hand was on are the
+	// figures of the frame it left, not of the frame it arrived.
+	tt.MoveTo(testPoint(chartLeft(a)+a.plotW/2, a.bounds.Y+a.plotH/2))
+	tt.Frame()
+	if a.mt5BumpHeld != 0 {
+		t.Fatalf("the hand left the bar and it is still held: held=%d", a.mt5BumpHeld)
+	}
+}

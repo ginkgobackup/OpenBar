@@ -276,6 +276,45 @@ func TestMT5PillActionTurnsItsMarkWithItsFill(t *testing.T) {
 	}
 }
 
+// The pill is the other half of the panel, and it is built again by the paint
+// rather than by the state alone: a quote that moves lays the tag somewhere
+// else, so on a market that is moving it is built again many times a second.
+// A hand on it cannot have that either — the row is what offers the three
+// presses, and the actions it offers are built because the pointer is on the
+// row: a build that takes the row away takes the buttons the hand is reaching
+// for, and the hover that would bring them back is read from a box the frame
+// has not painted yet. The build waits for the hand to leave, as it does on
+// the bar.
+func TestMT5ABuildWaitsForTheHandOnThePill(t *testing.T) {
+	a, tt, picked := mt5TestStopLines(t)
+	hoverPill(t, tt, a)
+	name := lang.F("平仓 #%d", picked.Ticket)
+	if !tt.HasText(name) {
+		t.Fatalf("the pill offers no close: %v", tt.Texts())
+	}
+	if a.mt5BumpPosted || a.mt5BumpPending != 0 {
+		t.Fatalf("the pointer on the pill left a build owed: posted=%v pending=%d",
+			a.mt5BumpPosted, a.mt5BumpPending)
+	}
+	for i := 0; i < 20; i++ {
+		a.post(func() {})
+		tt.Frame()
+		if a.mt5BumpPosted || a.mt5BumpPending != 0 {
+			t.Fatalf("frame %d built the tags under the hand: posted=%v pending=%d",
+				i, a.mt5BumpPosted, a.mt5BumpPending)
+		}
+		if !tt.HasText(name) {
+			t.Fatalf("frame %d took the pill's close out from under the hand: %v", i, tt.Texts())
+		}
+	}
+	// Off it, and what waited is built.
+	tt.MoveTo(testPoint(chartLeft(a)+a.plotW/2, a.bounds.Y+a.plotH/2))
+	tt.Frame()
+	if a.mt5BumpHeld != 0 {
+		t.Fatalf("the hand left the pill and the tags are still held: held=%d", a.mt5BumpHeld)
+	}
+}
+
 func TestMT5PillCloseAsksTwice(t *testing.T) {
 	a, tt, picked := mt5TestStopLines(t)
 	s := a.mt5View()

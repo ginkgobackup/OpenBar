@@ -155,12 +155,30 @@ type application struct {
 	mt5BoxSeq     int
 	mt5BoxGen     map[int]int64
 	panelAt       map[string]*mt5PanelHand
+	// ptrPanel is which of the panel's panes the pointer is on, by name. It is
+	// what says a hand is reading one: a pane built again under the pointer is
+	// a pane whose buttons are new elements, and the one the pointer is on is
+	// a press nobody answers — the hover it had went with the frame it was
+	// built in, and the frame after it re-reads it, so the pane shimmers for
+	// as long as the hand rests there (mt5PointerOnPanel).
+	ptrPanel map[string]bool
 	// mt5BumpHeld is what the panel owes while the pointer is on it, kept
 	// until the hand lets go; mt5BumpPending is what the next frame owes. A
 	// bump is what makes the bar and its panes be built again, and what is
 	// asked for is kept as which of the two halves it is (mt5Bump).
 	mt5BumpHeld    mt5Bump
 	mt5BumpPending mt5Bump
+	// mt5BumpForced is a build the pointer's being on the panel is not to hold:
+	// the one change the pointer itself makes, which is what says where the
+	// pointer is (postBumpMT5Forced).
+	mt5BumpForced bool
+	// ptrPanelTouched is a press that landed on the panel. The pointer is still
+	// on it after the button went, and what the press did is what the trader is
+	// waiting to see — a menu that closes, a line that is armed, an order asked
+	// about — so the panel is built for it as it would be with the hand off.
+	// The next move of the pointer takes it back: a hand that has not pressed
+	// is one again reading, not one making something to look at.
+	ptrPanelTouched bool
 	// ptrDown is the pointer held down in the window, from the press to the
 	// release. It is what keeps a panel from being built anew under the hand
 	// that presses it: the press is taken by an element, the release comes to

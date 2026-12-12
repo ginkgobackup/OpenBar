@@ -360,6 +360,7 @@ func (a *application) mt5BarHandle(t *ui.Theme, k palette) {
 		ink, ring = k.accent, k.accent.Alpha(0.55)
 	}
 	b := ui.ButtonBase().Key("mt5-bar-handle").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(12), mygostyle.Bottom(float32(timeH)+10), mygostyle.Height(38), mygostyle.PaddingX(8), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(9), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("显示 MT5 下单工具栏")).Tooltip(tip).Style(mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(ring), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.22)})).Group()
+	a.mt5PanelPointerOn(b, "mt5-bar-handle")
 	b.Style(mygostyle.Hover(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.55)), mygostyle.Background(k.chip)))
 	hoverInk := ink
 	if !waiting {
@@ -563,6 +564,59 @@ func (a *application) mt5OrderSends(t *ui.Theme, k palette, l mt5BarLayout) {
 	}
 }
 
+// mt5PanelPointerOn says that the pane built here is one the pointer's being on
+// is what keeps from being built again, by name. The hover is the engine's and
+// is the panel's own: it is moved to the element the pointer is on and to every
+// element it is inside of, so the pane hears it from any of its buttons, and
+// the element the pane is built as hears it leave when the pointer walks off.
+//
+// The name is dropped with the element, since an element taken off the screen
+// never hears the pointer leave it: a pane dismissed under the pointer would
+// otherwise be one the panel is held for for ever, and nothing it owes would
+// ever be built.
+func (a *application) mt5PanelPointerOn(panel ui.Element, key string) {
+	if a.ptrPanel == nil {
+		a.ptrPanel = make(map[string]bool, 4)
+	}
+	panel.OnHover(func(in bool) {
+		a.ptrPanel[key] = in
+		if !in {
+			a.mt5PanelLetGo()
+			return
+		}
+		// The hand came off what it had pressed and onto this: whatever the
+		// press wrote has been built, and the reads are held from here as they
+		// are with the hand anywhere else (ptrPanelTouched).
+		a.ptrPanelTouched = false
+	})
+	ui.OnCleanup(func() { delete(a.ptrPanel, key) })
+}
+
+// mt5PointerOnPanel is whether the pointer is on the panel rather than on the
+// chart under it: on the bar, on one of the panes, or on a pill laid over the
+// candles. What the tags are read against is the pointer as it moves
+// (mt5UpdateHover), and what the panes are read against is the engine's own
+// hover, so the two are asked together.
+//
+// The pair's own tag — the stop and the target of the next order — is not one
+// of these, though the pointer on it is on the panel as much as anywhere. It is
+// a pair of marks rather than buttons: the padlock is pressed by where it was
+// drawn, and what the tag says is read from the pair itself, so a build under
+// the hand costs it nothing. What it does cost is the box it was drawn in: held
+// back, the tag is still where the pair no longer is, and the press a hand aims
+// at the line lands on nothing (mt5UpdateHover reads the pointer against the
+// boxes of the last paint). A pill and a stop's tag are buttons the pointer
+// lands in, and those are what the hold is for.
+func (a *application) mt5PointerOnPanel() bool {
+	for _, on := range a.ptrPanel {
+		if on {
+			return true
+		}
+	}
+	s := a.mt5View()
+	return s.HoverPill != 0 || s.HoverStop != 0 || s.Reduce.Lock.Hover
+}
+
 // mt5PanelDrag is a panel of the chart's held by the pointer: at is where it
 // has been dragged to from the place the layout gives it, and x and top are
 // that place, under the name key. w and h are the panel's size as the frame
@@ -593,6 +647,7 @@ func (a *application) mt5OrderSends(t *ui.Theme, k palette, l mt5BarLayout) {
 // and what it opens the panel at next time, is where it was put.
 func (a *application) mt5PanelDrag(key string, panel ui.Element, at *ui.Point, x, top, w, h, plotW, plotH float32) (float32, float32) {
 	hand := a.mt5PanelHand(key, *at)
+	a.mt5PanelPointerOn(panel, key)
 	if m := a.mt5PanelHeight(key, panel, *at); m > 0 {
 		// How tall the panel is, as it was drawn: a panel built this frame
 		// has no box yet, and a bound guessed from no height is a bound the
@@ -713,7 +768,11 @@ func (a *application) mt5PanelLetGo() {
 	}
 	held := a.mt5BumpHeld
 	a.mt5BumpHeld = 0
-	a.postBumpMT5(held)
+	// Let through even though the pointer is still on the panel: this is the
+	// hand letting go, and what the press did is what the trader is waiting
+	// to see — a menu that closes, a line that is armed, an order asked
+	// about. Held again for being on it, none of them would ever show.
+	a.postBumpMT5Forced(held)
 }
 
 // mt5ConfirmDialog asks before an order is sent, with every field the server

@@ -463,7 +463,7 @@ func (a *application) mt5ReduceArm(kind string, p mt5trade.Position, from mt5Arm
 	// The button reads the arm as it is built, so arming has to ask for the
 	// frame that builds it: an armed button nobody is shown is one that never
 	// says 确认?
-	defer a.publishUI()
+	defer a.publishUIPressed()
 	s := a.mt5View()
 	r := &s.Reduce
 	a.mt5ReduceTouch()

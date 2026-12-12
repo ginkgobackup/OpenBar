@@ -198,9 +198,9 @@ func (a *application) postBumpMT5(m mt5Bump) {
 	if a.mt5Revision == nil || m == 0 {
 		return
 	}
-	if a.mt5PanelHeld() || (a.ptrDown && !a.ptrChart) {
-		// The pointer has hold of the panel, or is down on it. A panel
-		// built again is one the press no longer holds — the element it
+	if a.mt5HoldsBump() {
+		// The pointer has hold of the panel, is on it, or is down on it. A
+		// panel built again is one the press no longer holds — the element it
 		// took is gone with the frame it was built in, and the release
 		// that follows reaches an element nobody sees, so a button does
 		// nothing and a field is never given the focus the press would
@@ -208,6 +208,17 @@ func (a *application) postBumpMT5(m mt5Bump) {
 		// the hand lets go, and the read it missed is made then
 		// (mt5PanelLetGo). A press on a chart's own canvas is not one of
 		// these: the tags follow the candles under it.
+		//
+		// Being on it counts as well as holding it. The pointer on a button
+		// is how the button says it is the one the press will go to, and
+		// the hover that says so is the engine's, held by the element the
+		// pointer is on: a bar built again every second by the terminal's
+		// own read is a bar whose buttons are new elements once a second,
+		// and the hand on one of them is a hand on the nothing the frame
+		// left — the hover goes, comes back on the frame after, and goes
+		// again. That is the shimmer over the bar, and the menu that opens
+		// only the first time: what it opened on was built for the press,
+		// and the press after it lands on the frame that replaced it.
 		a.mt5BumpHeld |= m
 		return
 	}
@@ -227,10 +238,40 @@ func (a *application) postBumpMT5(m mt5Bump) {
 	})
 }
 
+// mt5HoldsBump is whether what the panel owes waits for the pointer rather
+// than being built on the next frame.
+func (a *application) mt5HoldsBump() bool {
+	return a.mt5PanelHeld() || (a.mt5PointerOnPanel() && !a.mt5BumpForced && !a.ptrPanelTouched) || (a.ptrDown && !a.ptrChart)
+}
+
+// postBumpMT5Forced asks for a build the pointer's being on the panel does not
+// hold. The pointer's own changes are these: a pill's buttons are built
+// because the pointer is on the pill, and a build held for the pointer would
+// hold the very buttons it is waiting for.
+func (a *application) postBumpMT5Forced(m mt5Bump) {
+	a.mt5BumpForced = true
+	a.postBumpMT5(m)
+	a.mt5BumpForced = false
+}
+
+// publishUIPressed is publishUI for what a press wrote. A press is the one
+// hand that is not held: the button it pressed has to say what the press made
+// of it — armed, chosen, confirmed — and a build held until the pointer leaves
+// is a button that never says it, so the second press never comes.
+func (a *application) publishUIPressed() {
+	a.mt5BumpForced = true
+	a.publishUI()
+	a.mt5BumpForced = false
+}
+
 // bumpMT5Now is what the frame owes the panel, asked for as it begins.
 func (a *application) bumpMT5Now() {
 	m := a.mt5BumpPending
 	a.mt5BumpPending = 0
+	// What the press wrote has been asked for and is about to be built, so the
+	// press is owed nothing more: the reads that follow are held again as they
+	// were (ptrPanelTouched).
+	a.ptrPanelTouched = false
 	if m&mt5BumpBar != 0 {
 		a.bumpMT5View()
 	}
@@ -254,6 +295,10 @@ func (a *application) mt5Pressed(ev ui.InputEvent) {
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		a.ptrDown = true
+		// A press on the panel is a press that makes something to look at:
+		// what it writes is built as it would be with the hand off
+		// (ptrPanelTouched).
+		a.ptrPanelTouched = a.mt5PointerOnPanel()
 	case ui.InputPointerUp:
 		// A release the window never sees arrives as this, canceled: being
 		// down never outlives the gesture.

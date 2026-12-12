@@ -350,7 +350,14 @@ func paperMenuButton[V ui.StringValue](a *application, t *ui.Theme, k palette, k
 		}
 		shown.Set(*open)
 	})
-	ui.Popover(b, shown, func(ui.Element) { menu() })
+	ui.Popover(b, shown, func(panel ui.Element) {
+		// A menu the hand is in is not built again under it: the row it is
+		// reaching for goes with the frame that builds the bar it hangs
+		// from, and the press after it lands on nothing. It is the menu that
+		// took a choice only the first time (mt5PointerOnPanel).
+		a.mt5PanelPointerOn(panel, "menu-"+key)
+		menu()
+	})
 }
 
 // paperChoice is a row of a menu of the bar's, checked when chosen.

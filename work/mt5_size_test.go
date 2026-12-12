@@ -232,6 +232,38 @@ func TestMT5LotsFloorLeavesNoFloatTail(t *testing.T) {
 	}
 }
 
+// A menu of the size hangs from a button of the bar, and the bar under it is
+// built again by the terminal's own read: a menu built again is a menu whose
+// rows the pointer is no longer on, and a choice that lands on a row the frame
+// replaced takes nothing. It is the menu that took a choice only the first
+// time. The menu waits for the hand to leave it, as the bar does.
+func TestMT5TheSizeMenuIsNotBuiltAgainUnderTheHand(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	tt.Frame()
+	tt.Frame()
+	click(t, tt, lang.T("手数怎么定"))
+	row, ok := tt.Find(lang.T("风控"))
+	if !ok {
+		t.Fatalf("the menu did not open on its rows: %v", tt.Texts())
+	}
+	tt.MoveTo(testPoint(row.X+row.W/2, row.Y+row.H/2))
+	tt.Frame()
+	tt.Frame()
+	for i := 0; i < 20; i++ {
+		a.post(func() {})
+		tt.Frame()
+		if a.mt5BumpPosted || a.mt5BumpPending != 0 {
+			t.Fatalf("frame %d built the menu under the hand: posted=%v pending=%d",
+				i, a.mt5BumpPosted, a.mt5BumpPending)
+		}
+	}
+	// And the row the hand is on is the row it presses: the choice is taken.
+	click(t, tt, lang.T("风控"))
+	if s := a.mt5View(); s.Size != mt5ByRisk {
+		t.Fatalf("the menu did not take 风控 after the market wrote under it: %q", s.Size)
+	}
+}
+
 // The menu of the size takes a choice, and takes the next one too: the
 // button opens it, a row closes it, and opening it again still chooses.
 func TestMT5SizeMenuTakesASecondChoice(t *testing.T) {

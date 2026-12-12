@@ -392,6 +392,10 @@ func (a *application) mt5DropPointerBoxes(kind int) {
 // and the panel is built again as its state is written, not on every frame.
 func (a *application) mt5UpdateHover() {
 	s := a.mt5View()
+	// The pointer moved, so it is a hand reading again rather than one that
+	// has just made something: what a press wrote is built, and from here the
+	// panel waits for the hand to leave (ptrPanelTouched).
+	a.ptrPanelTouched = false
 	var line, reduce string
 	var pill, stop int64
 	var stopWhich int
@@ -470,7 +474,29 @@ func (a *application) mt5UpdateHover() {
 		changed = true
 	}
 	if changed {
-		a.refreshMT5View()
+		a.mt5RefreshHover()
+	}
+	// The pointer has walked off everything the panel is: what it owes has
+	// been waiting for the hand to leave, and this is where it leaves.
+	if a.mt5BumpHeld != 0 && !a.mt5PointerOnPanel() {
+		a.mt5PanelLetGo()
+	}
+}
+
+// mt5RefreshHover builds the tags again for a change the pointer made. What
+// the pointer is on is what the tags say — a pill shows its buttons because
+// the pointer is on its row, a lock is drawn open because the pointer is on
+// it — and none of it is built into the bar, so the bar is left as it stands:
+// a bar built again on every tag the pointer crosses is a bar whose own
+// buttons a hand cannot press.
+//
+// The build is let through where a build asked for by the market is held: what
+// is being built is the answer to where the pointer is, and a bump held for
+// the pointer being there would hold it for ever.
+func (a *application) mt5RefreshHover() {
+	a.postBumpMT5Forced(mt5BumpTags)
+	if cl := a.mt5BarCell(); cl != nil && cl.chartEl.Valid() {
+		cl.chartEl.Repaint()
 	}
 }
 
