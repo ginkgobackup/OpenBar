@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"path/filepath"
 	"testing"
@@ -206,6 +207,8 @@ func TestMT5DrawnOrderButtonOnThePanel(t *testing.T) {
 // pair is not the trader's until it is placed, and the press that places it
 // is not the chart's to act on.
 func TestMT5DrawnPairFollowsThePointerUntilPlaced(t *testing.T) {
+	testChartCanvas = true
+	defer func() { testChartCanvas = false }()
 	a, tt := mt5TestLine(t)
 	s := a.mt5View()
 	tt.Frame()
@@ -222,8 +225,9 @@ func TestMT5DrawnPairFollowsThePointerUntilPlaced(t *testing.T) {
 	m := a.mapper()
 	// The tester moves in the window; the chart's own input is in its box.
 	x, y := m.w-40+a.bounds.X, m.y(s.Line.SL)+a.bounds.Y
-	tt.MoveTo(testPoint(x, y-60))
-	tt.Frame()
+	mt5TestFollowedByAFrame(t, a, tt, "a pair following the pointer", func() {
+		tt.MoveTo(testPoint(x, y-60))
+	})
 	want := mt5LinePrice(s.Spec, m.sc.at(y-60-a.bounds.Y, m.ax))
 	if math.Abs(s.Line.SL-want) > 1e-9 {
 		t.Fatalf("the stop stayed at %v, want the price under the pointer, %v", s.Line.SL, want)
@@ -234,7 +238,7 @@ func TestMT5DrawnPairFollowsThePointerUntilPlaced(t *testing.T) {
 	if !ok {
 		t.Fatalf("the stop at %v is neither side of %v", s.Line.SL, s.Spec.Bid)
 	}
-	entry := mt5LineEntry(s.Spec, side)
+	entry := mt5LineEntryPrice(s.Spec, side)
 	if (s.Line.TP-entry)*direction(side) <= 0 {
 		t.Fatalf("the target at %v is on the losing side of a %q", s.Line.TP, side)
 	}
@@ -267,6 +271,8 @@ func TestMT5DrawnPairFollowsThePointerUntilPlaced(t *testing.T) {
 // click that reads a line is not the click that moves it. It is the line that
 // says which way the order goes, so it is the one that has to be movable.
 func TestMT5DrawnStopLineIsMovedByADrag(t *testing.T) {
+	testChartCanvas = true
+	defer func() { testChartCanvas = false }()
 	a, tt := mt5TestLine(t)
 	s := a.mt5View()
 	tt.Frame()
@@ -306,10 +312,18 @@ func TestMT5DrawnStopLineIsMovedByADrag(t *testing.T) {
 	if !closeEnough(s.Line.SL, stood) {
 		t.Fatalf("the stop moved to %v under a press that did not travel", s.Line.SL)
 	}
-	tt.MoveTo(testPoint(x, y+40))
+	mt5TestFollowedByAFrame(t, a, tt, "a stop dragged with the button down", func() {
+		tt.MoveTo(testPoint(x, y+40))
+	})
 	want := mt5LinePrice(s.Spec, m.sc.at(y+40-a.bounds.Y, m.ax))
 	if math.Abs(s.Line.SL-want) > 1e-9 {
 		t.Fatalf("the stop is at %v, want the price under the pointer, %v", s.Line.SL, want)
+	}
+	// The tag of the line in hand stands on it: one that stepped a row clear of
+	// a pill would name a price a row away from where the line is, and would
+	// jump as the hand went past the tags drawn before it.
+	if line, ok := s.mt5LineOf(mt5LinePend, "mt5-line-sl"); ok && !line.Hold {
+		t.Fatal("the dragged stop's tag is not held on its line")
 	}
 	// Letting go puts it down where it was left: one press and one drag are
 	// the whole gesture, and nothing stays in hand afterwards.
@@ -566,7 +580,7 @@ func mt5TestUnlock(t *testing.T, a *application, tt *ui.Tester) {
 	if !s.Line.Unlocked {
 		t.Fatal("the lock was pressed and the pair stayed shut")
 	}
-	if _, ok := tt.Find(lang.T("已解锁：可以拖动这条线；落线自动上锁，移开信息条也会上锁")); !ok {
+	if _, ok := tt.Find(lang.T("已解锁：可以拖动这条线；落线自动上锁，放着不动一会儿也会上锁")); !ok {
 		t.Fatal("the open lock does not say it is open")
 	}
 }
@@ -805,7 +819,7 @@ func TestMT5DrawnLockIsShownByReadingTheTag(t *testing.T) {
 func TestMT5DrawnLockOpensAndShutsOnItsOwnMark(t *testing.T) {
 	a, tt := mt5TestStoodPair(t)
 	s := a.mt5View()
-	open := lang.T("已解锁：可以拖动这条线；落线自动上锁，移开信息条也会上锁")
+	open := lang.T("已解锁：可以拖动这条线；落线自动上锁，放着不动一会儿也会上锁")
 	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
 	if !s.Line.Unlocked {
 		t.Fatal("the pair did not open when its lock was pressed")
@@ -826,17 +840,19 @@ func TestMT5DrawnLockOpensAndShutsOnItsOwnMark(t *testing.T) {
 	}
 }
 
-// Walked away from, the lock shuts: the pointer leaves the tag and is near
-// neither line, so there is nothing it could be about to drag. The first move
-// out still reads the hover of the frame it left, which is what the second
-// one settles — a hand walking to the line makes several.
-func TestMT5DrawnLockShutsWhenThePointerLeavesTheTag(t *testing.T) {
+// A lock outlives the pointer leaving the tag: unlocking is the first half of a
+// drag, and the walk from the tag down to the line is the second. A lock shut
+// on the way folds the tag back and takes the line with it, so the trader opens
+// it again — several times for one drag. What shuts a lock is the clock.
+func TestMT5DrawnLockOutlivesThePointerLeavingTheTag(t *testing.T) {
 	a, tt := mt5TestStoodPair(t)
 	s := a.mt5View()
 	m := a.mapper()
 	if !s.Line.Unlocked {
 		t.Fatal("the pair is shut before the test has walked away from it")
 	}
+	// Off the tag, and near neither line: nothing here is a drag being walked
+	// into, and the lock still stands.
 	far := func() (float32, float32) {
 		return m.w - 300 + a.bounds.X, m.y(s.Line.SL) + 80 + a.bounds.Y
 	}
@@ -845,9 +861,23 @@ func TestMT5DrawnLockShutsWhenThePointerLeavesTheTag(t *testing.T) {
 	tt.Frame()
 	tt.MoveTo(testPoint(x, y+1))
 	tt.Frame()
-	if s.Line.Unlocked {
-		t.Fatal("the lock stayed open with the pointer off the tag and off both lines")
+	if !s.Line.Unlocked {
+		t.Fatal("the lock shut with the pointer off the tag and off both lines")
 	}
+	// The tag still reads as open, which is what tells a trader who walked
+	// back to it that the line can be taken.
+	if _, ok := tt.Find(lang.T("已解锁：可以拖动这条线；落线自动上锁，放着不动一会儿也会上锁")); !ok {
+		t.Fatalf("the tag folded back with its lock still open: %v", tt.Texts())
+	}
+	// And the press the lock was opened for is still the line's, wherever on
+	// it the hand comes down.
+	tt.Advance(time.Second)
+	ly := m.y(s.Line.SL) + a.bounds.Y
+	tt.Press(testPoint(m.w*0.35+a.bounds.X, ly), 0)
+	if s.Line.Drag != mt5LineDragSL {
+		t.Fatalf("a line opened away from the tag took no press: drag %d", s.Line.Drag)
+	}
+	tt.Release(testPoint(m.w*0.35+a.bounds.X, ly))
 }
 
 // Left alone, the lock shuts itself: a pair opened and then walked away from
@@ -907,6 +937,155 @@ func TestMT5DrawnLockIsHeldByThePointerOnIt(t *testing.T) {
 	if s.Line.Unlocked {
 		t.Fatal("the pair stayed open after a line was let go")
 	}
+}
+
+// The row the order is sent from is hung off the stop, not off the price the
+// order fills at: the fill price is a live quote, and a row that moves with it
+// is a button the hand chases across the chart instead of pressing. The stop
+// moves only when the trader drags it, and the side of the order is read from
+// it, so the row stands one row from the stop's tag, on the side of the fill
+// price — the band between the two, where the chart prints nothing else.
+func TestMT5TheSendRowHangsOffTheStop(t *testing.T) {
+	a, tt := mt5TestStandPair(t)
+	s := a.mt5View()
+	span := a.shown.hi - a.shown.lo
+	// A stop a third of the chart under the price: a long, and a band with room
+	// for the row between the stop and the fill.
+	s.Line.SL, s.Line.TP = s.Spec.Bid-span*0.3, s.Spec.Bid+span*0.3
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	row, laid := s.mt5LineOf(mt5LinePend, "mt5-line-order")
+	if !laid || row.TagY < 0 {
+		t.Fatalf("the row the order is sent from was not laid out: %+v", s.Lines)
+	}
+	stop, laid := s.mt5LineOf(mt5LinePend, "mt5-line-sl")
+	if !laid || stop.TagY < 0 {
+		t.Fatalf("the stop's tag was not laid out: %+v", s.Lines)
+	}
+	if row.TagY >= stop.TagY {
+		t.Fatalf("the row of a long stands at or under its stop: row %v, stop %v", row.TagY, stop.TagY)
+	}
+	if gap := stop.TagY - row.TagY; math.Abs(float64(gap-mt5TagStep)) > 1 {
+		t.Fatalf("the row is %v from the stop's tag, want one row (%v)", gap, mt5TagStep)
+	}
+	shot(t, tt, "mt5-draw-row-off-the-stop")
+	// A tick moves the price the order fills at and leaves the row where it
+	// is: that is the whole of hanging it off the stop.
+	entry := s.Line.EY
+	s.Spec.Bid += span * 0.02
+	a.publishUI()
+	a.mt5LineMoved() // the quote is a tick: the picture is painted again
+	tt.Frame()
+	tt.Frame()
+	if s.Line.EY == entry {
+		t.Fatal("the fill price's own line did not move with the quote, so nothing was ticked")
+	}
+	if again, _ := s.mt5LineOf(mt5LinePend, "mt5-line-order"); again.TagY != row.TagY {
+		t.Fatalf("the row moved with the quote: %v -> %v", row.TagY, again.TagY)
+	}
+	// A band too thin for the row takes the far side of the stop, which is
+	// empty chart, rather than printing over the price it fills at.
+	s.Line.SL = s.Spec.Bid - span*0.005
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	row, _ = s.mt5LineOf(mt5LinePend, "mt5-line-order")
+	stop, _ = s.mt5LineOf(mt5LinePend, "mt5-line-sl")
+	if row.TagY <= stop.TagY {
+		t.Fatalf("the row stayed in a band too thin for it: row %v, stop %v", row.TagY, stop.TagY)
+	}
+	shot(t, tt, "mt5-draw-row-turned-out")
+}
+
+// A tag the column stepped aside from its line is still a handle. The number is
+// what a hand aims at: the line under it is a hairline, and one among the lines
+// this module lays over the same price — a position's, another drawn pair's —
+// is one a trader cannot be expected to find. The tag opens the pair and takes
+// the line it names, wherever the column has put it.
+func TestMT5APressOnASteppedAsidePairTagTakesItsLine(t *testing.T) {
+	a, tt := mt5TestStandPair(t)
+	s := a.mt5View()
+	m := a.mapper()
+	// Off the pair, since a build under a hand on a tag is held back: the row
+	// has to be built again with the price the test gives it.
+	tt.MoveTo(testPoint(m.w*0.4, a.plotH*0.25))
+	tt.Frame()
+	// A target eight pixels under the stop: the two tags cannot both stand on
+	// their own lines, and the later one steps aside.
+	s.Line.TP = mt5LinePrice(s.Spec, m.sc.at(m.y(s.Line.SL)+8, m.ax))
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	mt5TestUnlock(t, a, tt)
+	tagText := lang.F("止盈 %s", mt5PriceText(s.Line.TP, s.Spec.Digits))
+	tag, ok := tt.Find(tagText)
+	if !ok {
+		t.Fatalf("the target's tag, %q, is not drawn: %v", tagText, tt.Texts())
+	}
+	// The tag is the fixture only if it really was stepped aside: a press on it
+	// has to be further from the price than the line's own reach.
+	if d := tag.Y + tag.H/2 - (m.y(s.Line.TP) + a.bounds.Y); math.Abs(float64(d)) <= mt5LineTagH/2 {
+		t.Fatalf("the two tags both stand on their own lines (%v pixels apart): nothing was stepped aside", d)
+	}
+	// Off the padlock, which leads the row, and onto the number it prints.
+	x, y := tag.X+tag.W*0.7, tag.Y+tag.H/2
+	tt.MoveTo(testPoint(x, y))
+	tt.Frame()
+	tt.Frame()
+	tt.Press(testPoint(x, y), 0)
+	if s.Line.Drag != mt5LineDragTP {
+		t.Fatalf("a press on the tag of a stepped-aside target took drag %d", s.Line.Drag)
+	}
+	tt.Release(testPoint(x, y))
+}
+
+// The pair being drawn keeps its place in the column: a stop drawn on a
+// position's price stands on its own line, and the pill that was already there
+// is the one that steps aside. A tag a foot from the line it names is one the
+// trader has to trace back, and the pair is the thing being put where the hand
+// means it — while the pill only says where a position was opened, which the
+// position's row in the panel says as well. The row that sends the order goes
+// with the stop, one row apart, wherever the stop ends up.
+func TestMT5TheDrawnStopKeepsItsPlaceInTheColumn(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	m := a.mapper()
+	span := a.shown.hi - a.shown.lo
+	s.Spec.Bid, s.Spec.Ask = p.PriceOpen+span*0.2, p.PriceOpen+span*0.2+0.30
+	a.publishUI()
+	a.toggleMT5LineOrder()
+	tt.Frame()
+	// A stop on the position's own price, where the pill's tag stands: only one
+	// of the two can keep that row.
+	s.Line.SL = p.PriceOpen
+	s.Line.TP = p.PriceOpen + span*0.4
+	s.Line.Placing = false
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	stop, laid := s.mt5LineOf(mt5LinePend, "mt5-line-sl")
+	if !laid || stop.TagY < 0 {
+		t.Fatalf("the stop's tag was not laid out: %+v", s.Lines)
+	}
+	if d := stop.TagY - (m.y(s.Line.SL) - 11); math.Abs(float64(d)) > 1 {
+		t.Fatalf("the stop's tag stands %v from its own line", d)
+	}
+	row, laid := s.mt5LineOf(mt5LinePend, "mt5-line-order")
+	if !laid || row.TagY < 0 {
+		t.Fatalf("the row the order is sent from was not laid out: %+v", s.Lines)
+	}
+	if gap := stop.TagY - row.TagY; math.Abs(float64(gap-mt5TagStep)) > 0.5 {
+		t.Fatalf("the row stands %v from the tag of its stop, want one row (%v)", gap, mt5TagStep)
+	}
+	pill, laid := s.mt5LineOf(mt5LineEntry, fmt.Sprintf("mt5-pill-%d", p.Ticket))
+	if !laid || pill.TagY < 0 {
+		t.Fatalf("the pill's tag was not laid out: %+v", s.Lines)
+	}
+	if math.Abs(float64(pill.TagY-(m.y(p.PriceOpen)-11))) <= 1 {
+		t.Fatal("the pill's tag kept the row, so nothing stepped aside for the stop")
+	}
+	shot(t, tt, "mt5-draw-stop-keeps-its-line")
 }
 
 // A short's stop is carried a spread above the line, since the ask is what
@@ -1028,7 +1207,7 @@ func TestMT5DrawnTargetSwitch(t *testing.T) {
 	if req.TP <= s.Spec.Bid {
 		t.Fatalf("the target came back at %v, on the losing side of a long", req.TP)
 	}
-	entry := mt5LineEntry(s.Spec, mt5trade.Buy)
+	entry := mt5LineEntryPrice(s.Spec, mt5trade.Buy)
 	ratio := math.Abs(req.TP-entry) / math.Abs(entry-req.SL)
 	if math.Abs(ratio-2) > 1e-6 {
 		t.Fatalf("the target came back at 1:%v, want the pair's own 1:2", ratio)

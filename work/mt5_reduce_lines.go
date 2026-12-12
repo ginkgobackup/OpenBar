@@ -219,8 +219,10 @@ func (a *application) mt5ReduceStartPrice(p mt5trade.Position) float64 {
 func (a *application) mt5ReduceLineStart(ticket int64, isStop bool) {
 	// The line is painted from this state, and the tag on it is built from
 	// what the paint wrote: both have to be asked for, or the line arrives
-	// with nothing to read it by.
-	defer a.publishUI()
+	// with nothing to read it by. Asked for as a press asks, not as a read
+	// does: the hand that pressed 减仓 is still on the panel, and a build
+	// held until it leaves is a panel that never says the line is in hand.
+	defer a.publishUIPressed()
 	s := a.mt5View()
 	r := &s.Reduce
 	a.mt5ReduceLinesLoad()
@@ -358,8 +360,12 @@ func (a *application) mt5ReduceLineCommit() {
 // A line at rest is not the pointer's. A press within reach of a line is how
 // the chart is panned, and a reduce line moved by a hand that meant to pan
 // closes part of a position at a price nobody chose. So the line refuses the
-// press until its tag's lock is pressed, and the lock shuts itself: by the
-// line being put down, by the pointer walking off it, and by being left alone.
+// press until its tag's lock is pressed, and the lock shuts itself: by the line
+// being put down, by the padlock being pressed again, and by being left alone
+// for mt5LineUnlockFor. What it never shuts on is the pointer leaving the tag:
+// the lock is opened to drag the line, and the walk from the tag to the line is
+// the first half of that drag — a lock that shuts on the way is a drag the
+// trader starts over, tag folded back under the hand that just opened it.
 type mt5ReduceLock struct {
 	Key string
 	At  time.Time
@@ -407,12 +413,13 @@ func (a *application) mt5ReduceLineToggleLock(key string) {
 	*l = mt5ReduceLock{Key: key, At: time.Now()}
 }
 
-// mt5ReduceLockLeave closes the lock of a line the pointer has walked off: an
-// open line is the line the pointer is on, and nothing else. A hand on either
-// the line or the tag that names it is a hand on the line, which is the same
-// test that takes a press. y is the window's, as the tags were laid out in it,
-// and the line is measured where the chart measures it.
-func (a *application) mt5ReduceLockLeave(x, y float32) {
+// mt5ReduceLockTouch winds the clock of a lock the pointer is still within
+// reach of: a hand on the line the lock opens is a hand still working on it. It
+// does not shut one — the lock outlives the pointer leaving the tag, and what
+// shuts it is the clock (mt5ReduceLockShut), the padlock pressed again, and the
+// line being put down. y is the window's, as the tags were laid out in it, and
+// the line is measured where the chart measures it.
+func (a *application) mt5ReduceLockTouch(x, y float32) {
 	s := a.mt5View()
 	r := &s.Reduce
 	l := &r.Lock
@@ -425,9 +432,7 @@ func (a *application) mt5ReduceLockLeave(x, y float32) {
 	}
 	if i >= 0 && l.holds(r.Lines[i].Key) {
 		l.At = time.Now()
-		return
 	}
-	l.shut()
 }
 
 // mt5ReduceAt is the reduce line the pointer at y is meant for, as an index
@@ -466,16 +471,12 @@ func (a *application) mt5ReduceAt(y float32) int {
 func (a *application) mt5ReduceTagAt(x, y float32) int {
 	s := a.mt5View()
 	r := &s.Reduce
-	for i := len(r.Lines) - 1; i >= 0; i-- {
-		l := &r.Lines[i]
-		if !a.mt5ReduceShownOn(*l) {
-			continue
-		}
-		box, ok := r.TagRects[l.Key]
-		if !ok || box.W <= 0 || box.H <= 0 {
-			continue
-		}
-		if x >= box.X && x <= box.X+box.W && y >= box.Y && y <= box.Y+box.H {
+	line, ok := a.mt5TagOfKindAt(mt5LineReduce, x, y)
+	if !ok {
+		return -1
+	}
+	for i := range r.Lines {
+		if r.Lines[i].Key == line.Key && a.mt5ReduceShownOn(r.Lines[i]) {
 			return i
 		}
 	}
@@ -1116,11 +1117,11 @@ func (a *application) mt5ReduceLineInput(ev ui.PointerEvent, inPlot bool) bool {
 			}
 		}
 	}
-	// A lock follows the pointer even with no line in hand: it is held by a
-	// pointer within reach of the line it names, and shut by one that has
-	// walked off it.
+	// A lock is wound by a pointer within reach of the line it names, and it
+	// outlives the pointer leaving the tag: what shuts it is the clock, so that
+	// the walk from the tag to the line is not a lock shut under the hand.
 	if c == nil && ev.Kind == ui.PointerMove {
-		a.mt5ReduceLockLeave(wx, wy)
+		a.mt5ReduceLockTouch(wx, wy)
 	}
 	if c == nil && ev.Kind != ui.PointerPress {
 		return false
@@ -1191,8 +1192,9 @@ func (a *application) mt5ReduceLineInput(ev ui.PointerEvent, inPlot bool) bool {
 			c.Moved = true
 		}
 		yy := max(float32(0), min(ev.Y, a.plotH))
-		if price := mt5LinePrice(s.Spec, m.sc.at(yy, m.ax)); price > 0 {
+		if price := mt5LinePrice(s.Spec, m.sc.at(yy, m.ax)); price > 0 && price != c.Price {
 			c.Price = price
+			a.mt5LineMoved()
 		}
 		return true
 	case ui.PointerRelease:
@@ -1256,7 +1258,7 @@ func (a *application) drawMT5ReduceLines(p *ui.Painter, plot ui.Rect, y func(flo
 			}
 			dash(p, plot.X, v, plot.X+plot.W, v, 1, col, pattern)
 		}
-		*yy = a.mt5TagTop(v - a.bounds.Y - 11)
+		*yy = a.mt5TagTop(v - a.baseY - 11)
 	}
 	for i := range r.Lines {
 		l := &r.Lines[i]
@@ -1273,6 +1275,25 @@ func (a *application) drawMT5ReduceLines(p *ui.Painter, plot ui.Rect, y func(flo
 			price = r.Carry.Price
 		}
 		paint(price, col, carried, &l.Y, &l.Off)
+		// The line joins the frame's one list, where every tag is laid out
+		// together: a close at a price steps aside from the pills and the
+		// stops as well as from the closes drawn before it. Its tag takes two
+		// rows — the readings, and the buttons under them.
+		//
+		// A line the pane does not show has no tag, unless it is the one in
+		// hand: that one is drawn wherever the pointer has taken it, held
+		// inside the pane (paint clamps it), and it is the only line whose tag
+		// is drawn at a price the pane is not showing. Being in hand, its tag
+		// stands on it rather than stepping aside from the tags drawn before
+		// it, which would walk it a row at a time as the hand moved.
+		s.Lines = append(s.Lines, mt5Line{
+			Kind: mt5LineReduce, Key: l.Key,
+			Y: l.Y, Off: int8(l.Off),
+			Line: l.Off == 0,
+			Tag:  l.Off == 0 || carried,
+			Span: 2,
+			Hold: carried,
+		})
 	}
 	if c := r.Carry; c != nil && c.Key == "" && c.Symbol == code {
 		col := k.amber
@@ -1283,7 +1304,25 @@ func (a *application) drawMT5ReduceLines(p *ui.Painter, plot ui.Rect, y func(flo
 		off := 0
 		paint(c.Price, col, true, &yy, &off)
 		r.CarryY, r.CarryOff = yy, off
+		// The line being drawn is a line of the frame's too: it stands in the
+		// column where every other tag does, and it is the pointer's, so it is
+		// never stepped aside from the line it is being drawn on.
+		s.Lines = append(s.Lines, mt5Line{
+			Kind: mt5LineReduce, Key: "mt5-reduce-carry",
+			Y: yy, Off: int8(off),
+			Line: true, Tag: true, Span: 2, Hold: true,
+		})
 	}
+}
+
+// mt5LinesHidden is whether the lines are off the whole app rather than off
+// this one chart of it. The overlay is built once per cell and the tags are
+// laid out only by the cell the MT5 bar stands on, so "this cell shows none"
+// and "the app shows none" are two different things, and only the second one
+// takes the boxes away.
+func (a *application) mt5LinesHidden() bool {
+	s := a.mt5View()
+	return s.HideLines || !s.On || a.replay.active || a.replay.picking
 }
 
 // mt5ReduceLinesOverlay is what each line says and what can be done with it:
@@ -1294,84 +1333,108 @@ func (a *application) drawMT5ReduceLines(p *ui.Painter, plot ui.Rect, y func(flo
 // that they never stand between the pointer and the line it wants.
 func (a *application) mt5ReduceLinesOverlay(t *ui.Theme, k palette) {
 	s := a.mt5View()
-	if s.HideLines || !a.mt5ChartVisible() {
+	if a.mt5LinesHidden() {
 		// The tags went with the lines, and the lock with the tag that
-		// carries it: a line nobody can see is not one to leave open.
+		// carries it: a line nobody can see is not one to leave open. The
+		// boxes go with them too — a box is a handle, and a handle on a line
+		// that is not on the chart is a press owed to something that is not
+		// there.
 		s.Reduce.Lock.shut()
 		s.Reduce.Pads = nil
-		s.Reduce.TagRects = nil
+		a.mt5DropPointerBoxes(mt5BoxReduce)
+		return
+	}
+	if !a.mt5ChartVisible() {
+		// This cell stands for something other than the market the lines are
+		// drawn on, so it lays none of them out — and takes nothing away
+		// either: the boxes belong to the frame for the whole app, and the
+		// cell that does lay the tags out has already put them down for this
+		// build. Taking them away here left that cell's tags painting into a
+		// map this build had thrown away, which is a dead frame at best and a
+		// panic out of the window procedure at worst. Nothing is read of them
+		// from here in any case: a box is a tag of one market and one size,
+		// and a read on another chart's is refused by its market
+		// (mt5ReduceShownOn).
 		return
 	}
 	r := &s.Reduce
-	// The tags are this frame's, as the places they are laid out in are.
-	r.TagRects = make(map[string]ui.Rect, len(r.Lines))
+	// The rows are this build's own: a pad is written as it paints, and a pad
+	// left from the build before is a lock the pointer would find on a tag
+	// that had already moved out from under it.
 	r.Pads = r.Pads[:0]
+	a.mt5DropPointerBoxes(mt5BoxReduce)
 	code, _ := mt5SymbolOf(a.symbol)
-	used := append([]float32{}, s.TagYs...)
-	place := func(y float32) float32 {
-		for _, previous := range used {
-			if math.Abs(float64(y-previous)) < 25 {
-				y = previous + 26
-			}
-		}
-		used = append(used, y)
-		return y
-	}
-	tag := func(key string, y float32, col mygostyle.Color, tip string, carried bool, spans ...ui.Span) {
-		// Where the tag is drawn is what the pointer is read against, and
-		// what a press on it is read by: it is laid over the market and lets
-		// the pointer through to it, so the boxes are taken as it paints —
-		// at the build it has none, and a box read there is none
-		// (mt5UpdateHover, mt5ReduceTagAt).
-		keep := a.mt5KeepPointerBox(mt5PointerBox{Kind: mt5BoxReduce, Key: key})
-		row := ui.Row().Key(key).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(place(y)), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Padding(3, 6), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.7))).
-			PassThrough(true).Label(tip).
-			DrawOver(func(_ *ui.Painter, box ui.Rect) {
-				keep(nil, box)
-				if box.W > 0 && box.H > 0 {
-					// One stepped aside from a pill stands where it is drawn,
-					// not where its line is: the press that reads it follows
-					// the tag.
-					r.TagRects[key] = box
-				}
-			})
+	// Where each tag stands is the pass's, not this build's: the column of
+	// tags is one column for every kind of line (mt5LinePass), so a tag steps
+	// aside from the pills and the stops drawn before it as well as from the
+	// lines like itself. The buttons under a tag are laid out with it and
+	// follow it by the same pose (mt5FollowLine).
+	tag := func(key string, line mt5Line, col mygostyle.Color, tip string, carried bool, spans []ui.Span) {
 		// A lock being read is not a lock left alone: the clock runs from
 		// the last time the pointer was found on the tag (mt5UpdateHover),
 		// so a tag the pointer walked off is one nothing refreshes.
 		hover := r.Lock.On == key
-		row.Children(func() {
-			// The padlock is there while the pointer is on the tag or the
-			// line is already open, and it leads the row because the tag is
-			// taken hold of near the axis, where the price prints and where
-			// a press is the press that drags the line.
-			if open := r.Lock.holds(key); !carried && (hover || open) {
-				mark, said := mt5LineLockIcon, lang.T("解锁：按下这把锁，之后才能拖动这条线")
-				if open {
-					mark, said = mt5LineOpenIcon, lang.T("已解锁：可以拖动这条线；落线自动上锁，移开信息条也会上锁")
+		a.mt5TagRow(mt5TagRow{
+			Line: line, Y: line.TagY,
+			PadY: 3, PadX: 6, Gap: 6,
+			Label: tip, Bg: k.field, Border: col.Alpha(0.7),
+			// Where the tag is drawn is what the pointer is read against, and
+			// what a press on it is read by: it is laid over the market and
+			// lets the pointer through to it, so the box is taken as it
+			// paints — at the build it has none, and a box read there is none
+			// (mt5UpdateHover, mt5TagAt).
+			Build: func(dy func() float32) {
+				// The padlock is there while the pointer is on the tag or the
+				// line is already open, and it leads the row because the tag is
+				// taken hold of near the axis, where the price prints and where
+				// a press is the press that drags the line.
+				if open := r.Lock.holds(key); !carried && (hover || open) {
+					mark, said := mt5LineLockIcon, lang.T("解锁：按下这把锁，之后才能拖动这条线")
+					if open {
+						mark, said = mt5LineOpenIcon, lang.T("已解锁：可以拖动这条线；落线自动上锁，放着不动一会儿也会上锁")
+					}
+					mt5PillButton(k, key+"-lock", said, mark, col, open, false).PassThrough(true).
+						// Where it was drawn is what the press opens it by: the
+						// press itself is read by the module's own input, before
+						// anything laid over the chart can take it, and the box
+						// is taken as it paints — at the build there is none. It
+						// is the row's box moved by the pose, since the pad is
+						// drawn inside a row the pose has moved: a pad left where
+						// the layout put it is a lock nobody can press once the
+						// tag has followed the market.
+						DrawOver(func(_ *ui.Painter, box ui.Rect) {
+							if box.W > 0 && box.H > 0 {
+								box.Y += dy()
+								r.Pads = append(r.Pads, mt5Pad{Key: key, R: box})
+							}
+						})
 				}
-				mt5PillButton(k, key+"-lock", said, mark, col, open, false).PassThrough(true).
-					// Where it was drawn is what the press opens it by: the
-					// press itself is read by the module's own input, before
-					// anything laid over the chart can take it, and the box
-					// is taken as it paints — at the build there is none.
-					DrawOver(func(_ *ui.Painter, box ui.Rect) {
-						if box.W > 0 && box.H > 0 {
-							r.Pads = append(r.Pads, mt5Pad{Key: key, R: box})
-						}
-					})
-			}
-			// The text lets the pointer through, so that a press on it is a
-			// press on the line under it.
-			for _, sp := range spans {
-				if sp.Text == "" {
-					continue
+				// The text lets the pointer through, so that a press on it is a
+				// press on the line under it.
+				for _, sp := range spans {
+					if sp.Text == "" {
+						continue
+					}
+					fixedText(sp).PassThrough(true)
 				}
-				fixedText(sp).PassThrough(true)
-			}
+			},
 		})
 	}
-	row := func(key string, y float32, col mygostyle.Color, l mt5ReduceLine, carried bool, hint string) {
-		ui.Row().Key(key+"-btns").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(place(y)), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center)).
+	row := func(key string, line mt5Line, col mygostyle.Color, l mt5ReduceLine, carried bool, hint string) {
+		// The buttons are the tag's second row, and they stand one step under
+		// it and move with it: laid out where the pass put the tag and posed
+		// from there by the same follow, so that the two never come apart.
+		laid := line.TagY + mt5TagStep
+		follow := a.mt5FollowLine(mt5LineReduce, line.Key, laid, mt5TagStep)
+		ui.Row().Key(key+"-btns").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(laid), ui.LivePose(func() mygostyle.Transform { return mygostyle.Transform{Y: follow()} }), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center)).
+			// The buttons under the tag take the pointer themselves, and the
+			// tag above them lets it through: the chart hears nothing of a hand
+			// once it is on one of them. What does hear it is this row — a
+			// hover enters the row and then the button, as it does a row in
+			// CSS — and that is what says the hand is on a tag's buttons
+			// (mt5TagButtons), so the build they were made in is not thrown
+			// away under it.
+			OnHover(a.mt5TagButtons).
 			Children(func() {
 				if carried {
 					fixedText(ui.Span{Text: hint, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(col))})
@@ -1467,8 +1530,16 @@ func (a *application) mt5ReduceLinesOverlay(t *ui.Theme, k palette) {
 				}
 			}
 		}
-		tag(l.Key, l.Y, col, tip, carried, spans...)
-		row(l.Key, l.Y+24, col, l, carried, hint)
+		// Where the line's tag is: the paint put it there and the pass stepped
+		// it aside from the tags before it — the pills, the stops, the other
+		// closes. A line the pane does not show has none, and the check above
+		// has already dropped it.
+		line, laid := s.mt5LineOf(mt5LineReduce, l.Key)
+		if !laid || line.TagY < 0 {
+			continue
+		}
+		tag(l.Key, line, col, tip, carried, spans)
+		row(l.Key, line, col, l, carried, hint)
 	}
 	// The tags have said where the pointer is, so this is the frame that can
 	// tell a lock still being read from one nobody has touched.
@@ -1502,8 +1573,15 @@ func (a *application) mt5ReduceLinesOverlay(t *ui.Theme, k palette) {
 				tip += "；" + lang.T("盈亏按这条线的价格估算：全部指整笔持仓，平掉指这条线减掉的那部分；含隔夜利息和手续费，按手数摊分")
 			}
 		}
-		tag("mt5-reduce-carry", r.CarryY, col, tip, true, spans...)
-		row("mt5-reduce-carry", r.CarryY+24, col, mt5ReduceLine{Key: "mt5-reduce-carry"}, true,
+		// The line in hand is a line of the frame like any other — it was
+		// added to the list by the paint — so its tag stands where the pass
+		// put it, and both rows are built from that one place.
+		line, laid := s.mt5LineOf(mt5LineReduce, "mt5-reduce-carry")
+		if !laid || line.TagY < 0 {
+			return
+		}
+		tag("mt5-reduce-carry", line, col, tip, true, spans)
+		row("mt5-reduce-carry", line, col, mt5ReduceLine{Key: "mt5-reduce-carry"}, true,
 			lang.T("松手落定"))
 	}
 }

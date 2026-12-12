@@ -193,6 +193,12 @@ func (a *application) mt5OrderStopStartPrice(o mt5trade.Order, which int) float6
 
 // mt5OrderStopClear sends a modify that takes one of the two away: nought is
 // how the server reads "none".
+//
+// The other price is the one the server already holds against a waiting order's
+// fixed entry, so there is nothing here it could refuse: the check that keeps a
+// dragged line off the wrong side is about a price being put somewhere new, and
+// asking it again here would refuse to take a stop away because of the distance
+// of the one being left alone.
 func (a *application) mt5OrderStopClear(o mt5trade.Order, which int) {
 	s := a.mt5View()
 	sl, tp := mt5OrderStops(s.Spec, o)
@@ -202,10 +208,6 @@ func (a *application) mt5OrderStopClear(o mt5trade.Order, which int) {
 		tp = 0
 	}
 	sl, tp = mt5OrderStopsWire(s.Spec, o.Side, sl, tp)
-	if why := a.mt5OrderStopRefusal(o, sl, tp); why != "" {
-		s.Message = why
-		return
-	}
 	a.mt5SendOrderStops(o, sl, tp)
 }
 
@@ -213,12 +215,54 @@ func (a *application) mt5OrderStopClear(o mt5trade.Order, which int) {
 // prices for o, "" when it would: on the side the order's own price needs,
 // and far enough from that price.
 func (a *application) mt5OrderStopRefusal(o mt5trade.Order, sl, tp float64) string {
-	s := a.mt5View()
-	if err := mt5StopsSide(o.Side, o.Price, sl, tp); err != nil {
-		return mt5ErrorText(err)
+	if sl > 0 {
+		if why := a.mt5OrderStopWhy(o, mt5StopSL, sl); why != "" {
+			return why
+		}
 	}
-	if err := mt5CheckStops(s.Spec, o.Side, o.Price, sl, tp); err != nil {
-		return mt5ErrorText(err)
+	if tp > 0 {
+		return a.mt5OrderStopWhy(o, mt5StopTP, tp)
+	}
+	return ""
+}
+
+// mt5OrderStopWhy says why a protective price may not stand where it is, "" when
+// it may: the side of the price the order is filled at, and the market's least
+// distance from it.
+//
+// It is said in the order's own terms rather than the quote's — a waiting order
+// is filled at its own price, so a stop measured against the market now is a
+// stop the trader would move to a place that still will not do — and it is said
+// twice: on the line while it is dragged (mt5PaintCarryHint), and in the panel
+// when it is let go of. One rule, said where the hand is.
+func (a *application) mt5OrderStopWhy(o mt5trade.Order, which int, price float64) string {
+	s := a.mt5View()
+	if price <= 0 || o.Price <= 0 {
+		return ""
+	}
+	name := lang.T("止损")
+	if which == mt5StopTP {
+		name = lang.T("止盈")
+	}
+	// Over is whether the price has to be the higher of the two: a buy's stop
+	// waits under its price and its target over it, a sell's the other way
+	// about. A price on the order's own price is on neither side, so it is on
+	// the wrong one — the side is what the trader has to hear, not the distance.
+	over := (which == mt5StopTP) == (o.Side == mt5trade.Buy)
+	delta := price - o.Price
+	if over && delta <= 0 {
+		return lang.F("%s 要高于挂单价 %s", name, mt5PriceText(o.Price, s.Spec.Digits))
+	}
+	if !over && delta >= 0 {
+		return lang.F("%s 要低于挂单价 %s", name, mt5PriceText(o.Price, s.Spec.Digits))
+	}
+	// The market's least distance, measured the way the check that sends it
+	// measures: a shade wider than the server's own, since a quote that drifts
+	// between this and the round trip moves what the server sees.
+	if lv := s.Spec.StopsLevel; lv > 0 && s.Spec.Point > 0 {
+		if math.Abs(delta) < s.Spec.Points(lv)*1.05 {
+			return lang.F("%s 离挂单价不足 %d 点", name, lv)
+		}
 	}
 	return ""
 }
@@ -256,6 +300,14 @@ func (a *application) mt5OrderStopCommit() {
 	}
 	sl, tp = mt5OrderStopsWire(s.Spec, o.Side, sl, tp)
 	if why := a.mt5OrderStopRefusal(o, sl, tp); why != "" {
+		// A price it may not be sent at is a price it is not taken at: the
+		// line goes back to the one the server holds, and the reason is said
+		// where it was dragged to (mt5PaintCarryHint) as well as here. A line
+		// drawn from nothing has no price to go back to, so it stays in the
+		// hand that drew it, to be put somewhere it may go.
+		if c.Fresh {
+			s.OrderCarry = c
+		}
 		s.Message = why
 		return
 	}
@@ -327,8 +379,9 @@ func (a *application) mt5OrderStopInput(ev ui.PointerEvent, inPlot bool) bool {
 				c.Moved = true
 			}
 			yy := max(float32(0), min(ev.Y, a.plotH))
-			if price := mt5LinePrice(s.Spec, m.sc.at(yy, m.ax)); price > 0 {
+			if price := mt5LinePrice(s.Spec, m.sc.at(yy, m.ax)); price > 0 && price != c.Price {
 				c.Price = price
+				a.mt5LineMoved()
 			}
 			return true
 		case ui.PointerPress:
@@ -439,33 +492,99 @@ func (a *application) drawMT5Orders(p *ui.Painter, plot ui.Rect, y func(float64)
 			levels = append(levels, lv)
 			continue
 		}
-		lv.Y = a.mt5TagTop(yy - a.bounds.Y - 10)
+		lv.Y = a.mt5TagTop(yy - a.baseY - 10)
+		// The order's tag joins the frame's one column, and it reserves three
+		// rows — the figures and the two rows of chips under them — so that
+		// nothing drawn after it is printed over a button on it.
+		s.Lines = append(s.Lines, mt5Line{
+			Kind: mt5LinePend, Key: fmt.Sprintf("mt5-order-%d", o.Ticket),
+			Y: lv.Y, Line: true,
+			Tag: !s.HideLines, Span: 3,
+		})
+		c := s.OrderCarry
+		carried := c != nil && c.Ticket == o.Ticket
 		sl, tp := mt5OrderStops(s.Spec, o)
 		slCarried, tpCarried := false, false
-		if c := s.OrderCarry; c != nil && c.Ticket == o.Ticket {
+		if carried {
 			if c.Which == mt5StopSL {
 				sl, slCarried = c.Price, true
 			} else {
 				tp, tpCarried = c.Price, true
 			}
 		}
+		var carryY float32
 		if sl > 0 {
 			pattern := "dashed"
 			if slCarried {
 				pattern = "solid"
 			}
-			paint(sl, k.down, pattern)
+			if yy, ok := paint(sl, k.down, pattern); ok && slCarried {
+				carryY = yy
+			}
 		}
 		if tp > 0 {
 			pattern := "dashed"
 			if tpCarried {
 				pattern = "solid"
 			}
-			paint(tp, k.up, pattern)
+			if yy, ok := paint(tp, k.up, pattern); ok && tpCarried {
+				carryY = yy
+			}
+		}
+		if carried && carryY > 0 && !s.HideLines {
+			// The hand still holding the line is told where it may not go
+			// while there is time to move it, in the same words the panel
+			// would use after it was let go: one rule, said where the hand is.
+			wireSL, wireTP := mt5OrderStopsWire(s.Spec, o.Side, sl, tp)
+			wire := wireSL
+			if c.Which == mt5StopTP {
+				wire = wireTP
+			}
+			mt5PaintCarryHint(p, plot, a.ptrPoint(plot), a.mt5OrderStopWhy(o, c.Which, wire), k)
 		}
 		levels = append(levels, lv)
 	}
 	s.OrderLevels = levels
+}
+
+// mt5PaintCarryHint says, on the line under the hand, what letting go of it
+// would do — where it may not go, and why, while there is still time to move
+// it — or, when there is nothing wrong with it, that letting go settles it.
+//
+// It is painted rather than built: a hint built as a tag would take a row of
+// the frame's one column and, as it moved with the line, push every other tag
+// aside on each frame of the drag. It is centred on the pointer — the words
+// are about what is under the hand, and the hand is what makes them true or
+// false a frame later — and held inside the pane, since a hint half off the
+// chart is a hint half read.
+func mt5PaintCarryHint(p *ui.Painter, plot ui.Rect, at ui.Point, why string, k palette) {
+	ink := k.muted
+	if why == "" {
+		why = lang.T("松开落定，Esc 放弃")
+	} else {
+		ink = k.down
+	}
+	sp := span(why, 11.5, ink, 600)
+	w, h := paintTextSize(p, 0, sp)
+	bw, bh := w+12, h+6
+	bx := at.X - bw/2
+	by := at.Y - bh/2
+	if box := plot.X + 2; bx < box {
+		bx = box
+	}
+	if box := plot.X + plot.W - bw - 2; bx > box {
+		bx = box
+	}
+	if box := plot.Y + 2; by < box {
+		by = box
+	}
+	if box := plot.Y + plot.H - bh - 2; by > box {
+		by = box
+	}
+	box := ui.Rect{X: bx, Y: by, W: bw, H: bh}
+	p.Fill(box, k.bg.Alpha(0.92), 4)
+	p.Border(box, ink.Alpha(0.7), 1, 4)
+	label(p, bx+6, by+bh/2, sp, alignStart)
 }
 
 // mt5OrdersOverlay is what each waiting order says and what can be done with
@@ -478,20 +597,9 @@ func (a *application) mt5OrdersOverlay(t *ui.Theme, k palette) {
 	if !a.mt5ChartVisible() || s.HideLines || len(s.OrderLevels) == 0 {
 		return
 	}
-	used := append([]float32{}, s.TagYs...)
-	// An order's tag is two rows tall: it steps aside by its whole height,
-	// and reserves all of it, so the tag drawn after it cannot cover its
-	// stop and target — a button under another tag is a button nobody can
-	// press.
-	placeOrder := func(y float32) float32 {
-		for _, previous := range used {
-			if math.Abs(float64(y-previous)) < 54 {
-				y = previous + 54
-			}
-		}
-		used = append(used, y, y+26, y+52)
-		return y
-	}
+	// An order's tag is two rows tall, and the pass has already reserved all
+	// three of its rows: where it stands is not this build's to work out, and
+	// working it out here is what put it over a pill (mt5LinePass).
 	blocked := a.mt5WriteBlocked()
 	armedNow := int64(0)
 	for _, lv := range s.OrderLevels {
@@ -499,8 +607,16 @@ func (a *application) mt5OrdersOverlay(t *ui.Theme, k palette) {
 			continue
 		}
 		o := lv.Order
-		y := min(placeOrder(lv.Y), max(a.plotH-58, 0))
-		s.TagYs = append(s.TagYs, y, y+26, y+52)
+		line, laid := s.mt5LineOf(mt5LinePend, fmt.Sprintf("mt5-order-%d", o.Ticket))
+		if !laid || line.TagY < 0 {
+			continue
+		}
+		y := min(line.TagY, max(a.plotH-58, 0))
+		// It follows the line it names rather than being built where the line
+		// stood: a build held for the hand (mt5HoldsBump) is then still a tag
+		// that moves with the market, so waiting costs it nothing.
+		key := fmt.Sprintf("mt5-order-%d", o.Ticket)
+		dy := a.mt5FollowLine(mt5LinePend, key, y, 0)
 
 		side, sideCol := lang.T("买"), k.up
 		if o.Side == mt5trade.Sell {
@@ -510,17 +626,29 @@ func (a *application) mt5OrdersOverlay(t *ui.Theme, k palette) {
 		if armed {
 			armedNow = o.Ticket
 		}
-		tag := ui.Column().Key(fmt.Sprintf("mt5-order-%d", o.Ticket)).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(y), mygostyle.Padding(4, 6), mygostyle.Gap(3), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.65))).
+		tag := ui.Column().Key(key).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(y), ui.LivePose(func() mygostyle.Transform { return mygostyle.Transform{Y: dy()} }), mygostyle.Padding(4, 6), mygostyle.Gap(3), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.65))).
 			Label(lang.F("#%d %s %s %s @ %s", o.Ticket, side, mt5OrderKindShort(o.Kind),
 				mt5Num(o.Volume), mt5PriceText(o.Price, s.Spec.Digits)))
 		tag.OnHover(func(in bool) {
+			// The tag takes the pointer itself, so the chart never hears it:
+			// this is the only thing that says the hand is on a tag, and
+			// without it every read of the terminal is a tag built again
+			// under the hand (mt5PointerOnTags).
+			a.mt5TagButtons(in)
+			was := s.OrderTagOn
 			switch {
 			case in:
 				s.OrderTagOn = o.Ticket
 			case s.OrderTagOn == o.Ticket:
 				s.OrderTagOn = 0
 			}
-			a.repaint()
+			// Only a change is worth a frame: the handler runs again on every
+			// element the build makes afresh, and a frame asked for there is
+			// the build that makes it run again — the tag would be rebuilt as
+			// fast as frames come, and nothing on it could be pressed.
+			if s.OrderTagOn != was {
+				a.repaint()
+			}
 		})
 		tag.Children(func() {
 			row := ui.Row().Style(mygostyle.Gap(5), mygostyle.Align(mygostyle.Center))

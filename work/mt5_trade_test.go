@@ -15,6 +15,29 @@ import (
 	"candle/mt5trade"
 )
 
+// mt5TestFollowedByAFrame runs move and fails unless it asked the chart for a
+// frame. A line is painted into the chart's own canvas, which is kept between
+// frames: a move that writes the price and asks for nothing leaves the line
+// where the terminal's last read put it, so it steps down the chart once a
+// second instead of following the hand.
+func mt5TestFollowedByAFrame(t *testing.T, a *application, tt *ui.Tester, what string, move func()) {
+	t.Helper()
+	state := a.renderState()
+	if !state.active {
+		t.Fatal("the chart has no canvas to count")
+	}
+	// The press that took the line asked for a frame of its own, and it may
+	// still be on its way: it is drawn first, so that what is counted is the
+	// move and nothing else.
+	tt.Frame()
+	before := state.paints
+	move()
+	tt.Frame()
+	if state.paints == before {
+		t.Fatalf("%s: the move asked for no frame (paints stayed at %d)", what, before)
+	}
+}
+
 // mt5TestOpen shows a chart of an MT5 market with the panel on, without
 // reaching a terminal: it is the frame the tests lay out, not a trade.
 func mt5TestOpen(t *testing.T) (*application, *ui.Tester) {
@@ -303,7 +326,11 @@ func TestMT5ThePillKeepsItsPressUnderTheReads(t *testing.T) {
 			t.Fatalf("frame %d lost the pill: %v", i, tt.Texts())
 		}
 		mid := r.Y + r.H/2
-		if want := a.bounds.Y + a.mt5View().TagYs[0] + 11; math.Abs(float64(mid-want)) > 2 {
+		pill, laid := mt5TestPillY(a, picked.Ticket)
+		if !laid {
+			t.Fatalf("frame %d has no pill laid out: %+v", i, a.mt5View().Lines)
+		}
+		if want := a.bounds.Y + pill + 11; math.Abs(float64(mid-want)) > 2 {
 			t.Fatalf("frame %d left the pill at %v, and its line is at %v", i, mid, want)
 		}
 	}

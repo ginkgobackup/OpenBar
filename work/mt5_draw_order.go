@@ -56,11 +56,11 @@ const mt5LineTagH = 22
 // mt5LineUnlockFor is how long an opened lock stands before it shuts itself.
 // A lock is opened to move one line, which is a couple of seconds' work; a
 // lock still open long after that is one someone opened and forgot, and it
-// is exactly the pair the next stray press would move. Ten seconds is half a
-// minute's mistake not yet made: long enough to read the tag, aim, and drag
-// a line across the chart, short enough that a walked-away-from pair is shut
-// before the trader is back at the chart.
-const mt5LineUnlockFor = 10 * time.Second
+// is exactly the line the next stray press would move. Six seconds is that
+// couple of seconds twice over: long enough to read the tag, aim and drag a
+// line across the chart, short enough that a walked-away-from line is shut
+// while the trader is still looking at it.
+const mt5LineUnlockFor = 6 * time.Second
 
 // mt5LineLockIcon and mt5LineOpenIcon are the padlock the tag carries: shut
 // while the pair holds its price, open while a line can be taken. They are
@@ -142,10 +142,12 @@ type mt5LineOrder struct {
 	Unlocked bool
 
 	// UnlockAt is when the lock was last held open: when it was pressed, and
-	// again on every move that keeps it open. A lock is shut by leaving it
-	// and by being idle, and the clock is what says idle — the pointer that
-	// stops with the pair open is not one the chart hears from again, so a
-	// pair left open with the mouse resting would stand open till morning.
+	// again on every frame that finds the pointer on a tag or a move that
+	// finds it on a line. It is the clock that shuts the lock, and only the
+	// clock: the pointer leaving the tag is the walk down to the line the
+	// lock was opened for, not the end of it. What the clock counts from is
+	// the last frame or move that found the pointer with the pair, so a pair
+	// left open with the mouse resting would stand open till morning.
 	UnlockAt time.Time
 
 	// TagHover says the pointer is on one of the pair's tags, and TagOn
@@ -189,9 +191,9 @@ func mt5LineSideOf(sp mt5trade.Spec, sl float64) (mt5trade.Side, bool) {
 	return "", false
 }
 
-// mt5LineEntry is the price the order fills at: the ask for a long, the bid
-// for a short.
-func mt5LineEntry(sp mt5trade.Spec, side mt5trade.Side) float64 {
+// mt5LineEntryPrice is the price the order fills at: the ask for a long, the
+// bid for a short.
+func mt5LineEntryPrice(sp mt5trade.Spec, side mt5trade.Side) float64 {
 	return mt5OrderRef(sp, side, 0)
 }
 
@@ -204,7 +206,7 @@ func mt5LineFix(sp mt5trade.Spec, sl, tp float64) (float64, float64) {
 	if !ok || tp <= 0 {
 		return sl, tp
 	}
-	entry := mt5LineEntry(sp, side)
+	entry := mt5LineEntryPrice(sp, side)
 	dir := direction(side)
 	if (tp-entry)*dir > 0 {
 		return sl, tp
@@ -260,7 +262,7 @@ func mt5LineFollow(sp mt5trade.Spec, sl, ratio, tp float64) (float64, float64) {
 	if !ok || ratio <= 0 {
 		return sl, tp
 	}
-	entry := mt5LineEntry(sp, side)
+	entry := mt5LineEntryPrice(sp, side)
 	dist := math.Abs(entry-sl) * ratio
 	if least := sp.Points(sp.StopsLevel) * 2; least > dist {
 		dist = least
@@ -282,7 +284,7 @@ func mt5LineRatio(sp mt5trade.Spec, sl, tp float64) float64 {
 	if !ok {
 		return mt5LineStartRR
 	}
-	entry := mt5LineEntry(sp, side)
+	entry := mt5LineEntryPrice(sp, side)
 	stop := math.Abs(entry - sl)
 	if stop <= 0 {
 		return mt5LineStartRR
@@ -467,16 +469,20 @@ func (a *application) reviewMT5LineOrder() {
 func (a *application) mt5LineButton(t *ui.Theme, k palette, compact bool) {
 	s := a.mt5View()
 	on := s.Line != nil
-	label := lang.T("画线下单")
+	// The button is named for what it draws, and reads 画线 on the bar: the
+	// long name is the tooltip's and the tester's, the short one is what the
+	// row of controls has room for.
+	name := lang.T("画线下单")
+	label := lang.T("画线|Draw line")
 	if on {
-		label = lang.T("取消画线")
+		name, label = lang.T("取消画线"), lang.T("取消画线")
 	}
 	col := t.Text
 	padX := float32(9)
 	if compact {
 		padX = 6
 	}
-	b := ui.ButtonBase().Key("mt5-line").Style(mygostyle.Height(28), mygostyle.PaddingX(padX), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).
+	b := ui.ButtonBase().Key("mt5-line").Style(mygostyle.Height(28), mygostyle.PaddingX(padX), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(name).
 		Tooltip(lang.T("在现价上下各画一条线并跟随鼠标，点一下图表落定（Esc 取消）：止损线在现价下方是买多，在上方是卖空；落定后按住止损线或止盈线拖动即可移动，松手落下，点线或标签不会移动它，Esc 把线放回移动前的位置，然后按市价下单"))
 	switch {
 	case on:
@@ -542,6 +548,13 @@ func (a *application) mt5LineSendButton(t *ui.Theme, k palette, padX float32) {
 		defer a.publishUI()
 		a.reviewMT5LineOrder()
 	})
+	// The button that sends a drawn order stands for the side the lines make:
+	// the dialog it opens stands beside it as it would beside 买 or 卖.
+	anchor := "mt5-buy"
+	if sided && side == mt5trade.Sell {
+		anchor = "mt5-sell"
+	}
+	a.mt5AnchorOn(anchor, b)
 	// What the order would run at, right after the button that sends it. The
 	// lines are read as they stand this frame, so the figure moves with them
 	// while they still follow the pointer: the multiple is something to read
@@ -574,39 +587,50 @@ func (a *application) mt5LeverageChip(t *ui.Theme, k palette, req mt5trade.Reque
 }
 
 // mt5LineAt is which of the pair's lines a press at pane pixel y falls on, and
-// neither where it falls on none. The handle is the tag as it was drawn —
-// centred on its line and held inside the pane, so a line at the very edge of
-// the chart has its tag pushed in and the press follows the tag rather than
-// the line under it — and of two lines a few points apart the nearer is the
-// one meant, since taking the first of the list would take the one the pointer
-// is not on. band is how far from that tag still counts: half a tag to take a
-// line, more to say the pointer is still with the pair rather than leaving it.
+// neither where it falls on none. The line is the first handle and the tag that
+// names it the second: the column steps a tag aside from a pill, from another
+// line's tag, and from the order's row, so a tag that no longer stands on its
+// line still has to be able to take the line — a number is aimed at, and the
+// hairline under it is the hardest thing on the chart to hit, under a candle's
+// wick or among the other lines this module lays across the same price.
+//
+// Of two lines a few points apart the nearer is the one meant, since taking the
+// first of the list would take the one the pointer is not on. band is how far
+// from a handle still counts: half a tag to take a line, more to say the
+// pointer is still with the pair rather than leaving it.
 func (a *application) mt5LineAt(l *mt5LineOrder, y, band float32) int {
 	m := a.mapper()
+	s := a.mt5View()
 	best, bestD, found := mt5LineDragNone, float32(0), false
+	take := func(which int, d float32) {
+		if d <= band && (!found || d < bestD) {
+			best, bestD, found = which, d, true
+		}
+	}
 	for _, c := range []struct {
 		which int
+		key   string
 		price float64
 		off   int
 	}{
-		{mt5LineDragSL, l.SL, l.SLOff},
-		{mt5LineDragTP, l.TP, l.TPOff},
+		{mt5LineDragSL, "mt5-line-sl", l.SL, l.SLOff},
+		{mt5LineDragTP, "mt5-line-tp", l.TP, l.TPOff},
 	} {
 		if c.which == mt5LineDragTP && l.NoTP {
 			continue // a target switched off is not drawn and not grabbed
 		}
 		// A line the pane does not show is not drawn and not taken: a handle
 		// on the edge would grab a price that is not on the chart.
-		if c.off != 0 {
-			continue
+		if c.off == 0 {
+			if yy := m.y(c.price); yy >= 0 && yy <= a.plotH {
+				mid := a.mt5TagTop(yy-mt5LineTagH/2) + mt5LineTagH/2
+				take(c.which, float32(math.Abs(float64(mid-y))))
+			}
 		}
-		yy := m.y(c.price)
-		if yy < 0 || yy > a.plotH {
-			continue
-		}
-		mid := a.mt5TagTop(yy-mt5LineTagH/2) + mt5LineTagH/2
-		if d := float32(math.Abs(float64(mid - y))); d <= band && (!found || d < bestD) {
-			best, bestD, found = c.which, d, true
+		// And the tag, as the pass laid it out rather than as the line is.
+		if tag, laid := s.mt5LineOf(mt5LinePend, c.key); laid && tag.TagY >= 0 {
+			mid := tag.TagY + mt5LineTagH/2
+			take(c.which, float32(math.Abs(float64(mid-y))))
 		}
 	}
 	return best
@@ -626,14 +650,34 @@ func (a *application) mt5LineToggleLock() {
 	s.Line.UnlockAt = time.Now()
 }
 
-// mt5LineLockShut closes a lock that has stopped being held. What holds it is
-// the pointer: on the tag that carries it, or on the line it opens. What does
-// not is the clock — a pair opened and then left alone is the pair the next
+// mt5LineLockShut closes a lock that has stopped being held, and what shuts it
+// is the clock. The pointer leaving the tag does not: unlocking is the first
+// half of a drag, and the walk from the tag down to the line is the second —
+// a lock shut on the way folds the tag back and takes the line with it, so the
+// trader opens it again for one drag, several times over. What winds the clock
+// is the pointer still being with the pair: the frame that reads a tag
+// (mt5LineOverlay's tags) and the move that finds it within reach of a line
+// (mt5LineLockTouch). A pair opened and then left alone is the pair the next
 // stray press finds, so an open lock outlives its use by mt5LineUnlockFor and
 // no longer.
 func (a *application) mt5LineLockShut(l *mt5LineOrder) {
-	if l.Unlocked && !l.TagHover && time.Since(l.UnlockAt) > mt5LineUnlockFor {
+	if l.Unlocked && time.Since(l.UnlockAt) > mt5LineUnlockFor {
 		l.Unlocked = false
+	}
+}
+
+// mt5LineLockTouch winds the clock of a lock the pointer is still within reach
+// of. A hand on the line the lock opens is a hand still working on it, so a
+// pointer resting there — aiming, reading the price it would move — keeps the
+// lock it is about to use. It does not shut one: the lock outlives the pointer
+// leaving both the tag and the line, and what shuts it is the clock
+// (mt5LineLockShut), the padlock pressed again, and the line being put down.
+func (a *application) mt5LineLockTouch(l *mt5LineOrder, y float32) {
+	if !l.Unlocked || l.TagHover || l.carried() {
+		return
+	}
+	if a.mt5LineAt(l, y, mt5LineTagH+8) != mt5LineDragNone {
+		l.UnlockAt = time.Now()
 	}
 }
 
@@ -743,29 +787,21 @@ func (a *application) mt5LineInput(ev ui.PointerEvent, inPlot bool) bool {
 			if price <= 0 {
 				return false
 			}
+			sl, tp := s.Line.SL, s.Line.TP
 			s.Line.SL, s.Line.TP = mt5LineFollow(s.Spec, price, s.Line.Ratio, s.Line.TP)
+			if s.Line.SL != sl || s.Line.TP != tp {
+				a.mt5LineMoved()
+			}
 			// Not taken: the crosshair still follows the pointer, and the
 			// chart has nothing to pan while no button is down.
 			return false
 		}
 		if !s.Line.carried() {
-			// The lock shuts when the pointer leaves what it opened: hovering
-			// the tag is what showed it, and a pointer that has gone off both
-			// the tags and the lines is not about to drag anything. Shut here,
-			// on the way out, so that walking the pointer from the lock to the
-			// line it opens does not shut it halfway.
-			//
-			// The two places that hold it open also hold the clock: a pointer
-			// on the line is the gesture being walked into, and one on the tag
-			// is the trader still reading — that one the overlay counts, since
-			// it is the overlay that knows where the tags are.
-			if s.Line.Unlocked && !s.Line.TagHover {
-				if a.mt5LineAt(s.Line, ev.Y, mt5LineTagH+8) == mt5LineDragNone {
-					s.Line.Unlocked = false
-				} else {
-					s.Line.UnlockAt = time.Now()
-				}
-			}
+			// The lock is wound by a pointer within reach of the line it opens,
+			// and it is not shut by the pointer walking away from the tag:
+			// what shuts it is the clock (mt5LineLockShut), so that the walk
+			// from the tag down to the line is not a lock shut under the hand.
+			a.mt5LineLockTouch(s.Line, ev.Y)
 			return false
 		}
 		// A line in hand is a pointer still holding its lock: however long
@@ -791,6 +827,7 @@ func (a *application) mt5LineInput(ev ui.PointerEvent, inPlot bool) bool {
 		if price <= 0 {
 			return true
 		}
+		sl, tp := s.Line.SL, s.Line.TP
 		if s.Line.Drag == mt5LineDragSL {
 			s.Line.SL = price
 		} else {
@@ -800,6 +837,9 @@ func (a *application) mt5LineInput(ev ui.PointerEvent, inPlot bool) bool {
 		// A stop carried over the price turns the order over, and the
 		// target it leaves behind would stand on the losing side.
 		s.Line.SL, s.Line.TP = mt5LineFix(s.Spec, s.Line.SL, s.Line.TP)
+		if s.Line.SL != sl || s.Line.TP != tp {
+			a.mt5LineMoved()
+		}
 		return true
 	case ui.PointerRelease:
 		if !s.Line.carried() {
@@ -862,15 +902,20 @@ func (a *application) drawMT5LineOrder(p *ui.Painter, plot ui.Rect, y func(float
 	if s.HideLines || a.mt5LineStale() || !a.mt5ChartVisible() {
 		return
 	}
+	// Where the fill price would put a tag of its own, which is only what says
+	// which side of the stop the row that sends the order stands on: the row is
+	// the stop's own second row and never a tag on the price (mt5LinePairSide).
+	fill := a.mt5TagTop(y(s.Spec.Bid) - a.baseY - 11)
 	for _, l := range []struct {
+		key   string
 		price float64
 		col   mygostyle.Color
 		yy    *float32
 		off   *int
 	}{
-		{s.Line.SL, k.down, &s.Line.SLY, &s.Line.SLOff},
-		{s.Line.TP, k.up, &s.Line.TPY, &s.Line.TPOff},
-		{s.Spec.Bid, k.accent, &s.Line.EY, &s.Line.EOff},
+		{"mt5-line-sl", s.Line.SL, k.down, &s.Line.SLY, &s.Line.SLOff},
+		{"mt5-line-tp", s.Line.TP, k.up, &s.Line.TPY, &s.Line.TPOff},
+		{"mt5-line-order", s.Spec.Bid, k.accent, &s.Line.EY, &s.Line.EOff},
 	} {
 		if l.yy == &s.Line.TPY && s.Line.NoTP {
 			continue // a target switched off is not drawn at all
@@ -895,9 +940,64 @@ func (a *application) drawMT5LineOrder(p *ui.Painter, plot ui.Rect, y func(float
 			}
 			dash(p, plot.X, yy, plot.X+plot.W, yy, 1, l.col, pattern)
 		}
-		*l.yy = a.mt5TagTop(yy - a.bounds.Y - 11)
+		*l.yy = a.mt5TagTop(yy - a.baseY - 11)
 		*l.off = off
+		// The tag of each of the three joins the frame's one column, with the
+		// tags of the module's other lines: a pair drawn over a position's
+		// pill steps aside from it here rather than printing on it.
+		//
+		// The two prices name a price the pane shows, and a tag for one it
+		// does not is a tag naming something nowhere on the chart. The order's
+		// is kept even off the pane: it is the row the order is sent from, and
+		// a pair carried past the edge of the chart must still be placeable —
+		// held at the edge, as it always was.
+		//
+		// The order's row is the stop's other row and not a tag of its own: the
+		// two are placed as one block (mt5Line.Block), so the column can no more
+		// put something between the stop and the row that sends the order than
+		// it could part a tag from itself. Where the stop's line is off the pane
+		// there is no tag to carry it, and the row is left on the price.
+		line := mt5Line{
+			Kind: mt5LinePend, Key: l.key,
+			Y: *l.yy, Off: int8(off),
+			Line: off == 0,
+			Tag:  off == 0 || l.key == "mt5-line-order",
+			// The pair is what the trader is drawing: its tags take their places
+			// before the ones that only name a price already on the chart, so
+			// that the stop stands on its own line instead of on the far side of
+			// a column of pills and reductions.
+			Rank: mt5TagWorking,
+			Hold: s.Line.Placing && l.key != "mt5-line-order" ||
+				l.key == "mt5-line-sl" && s.Line.Drag == mt5LineDragSL ||
+				l.key == "mt5-line-tp" && s.Line.Drag == mt5LineDragTP,
+		}
+		if l.key == "mt5-line-sl" && off == 0 {
+			line.Block, line.Side = "mt5-line-order", mt5LinePairSide(fill, *l.yy)
+		}
+		s.Lines = append(s.Lines, line)
 	}
+}
+
+// mt5LinePairSide is which side of the stop's tag the row that sends the order
+// stands on: the side the fill price is on — the band between the stop and the
+// price, where the chart prints nothing else — and the far side of the stop
+// where that band is too thin to hold a row.
+//
+// The row used to stand on the fill price, which is a live quote: every tick
+// moved it, and a button that moves with the market is one the hand chases
+// across the chart instead of pressing. It is the stop's own row now, and the
+// stop is also the line the side of the order is read from, so the row stands
+// with the line that decides it. Side is -1 for a row above the stop's tag, 1
+// for one below it.
+func mt5LinePairSide(entry, stop float32) int8 {
+	side := int8(1)
+	if entry < stop {
+		side = -1 // the fill price is over the stop: a long's row goes above it
+	}
+	if math.Abs(float64(entry-stop)) < float64(mt5TagStep+mt5LineTagH) {
+		side = -side
+	}
+	return side
 }
 
 // mt5LineOrderOverlay is what each line says and what can be done with it:
@@ -926,7 +1026,7 @@ func (a *application) mt5LineOrderOverlay(t *ui.Theme, k palette) {
 	riskText, gainText, rrText := "", "", ""
 	if err == nil {
 		worth := mt5TickWorth(s.Spec)
-		entry := mt5LineEntry(s.Spec, side)
+		entry := mt5LineEntryPrice(s.Spec, side)
 		if worth > 0 && entry > 0 {
 			risk := req.Volume * math.Abs(entry-req.SL) * worth
 			riskText = mt5SignedMoney(-risk, s.Account.Currency)
@@ -942,92 +1042,89 @@ func (a *application) mt5LineOrderOverlay(t *ui.Theme, k palette) {
 		}
 	}
 
-	// The tags keep clear of one another: a stop and a target a few points
-	// apart would otherwise print over each other.
-	used := []float32{}
-	place := func(y float32) float32 {
-		for _, previous := range used {
-			if math.Abs(float64(y-previous)) < 25 {
-				y = previous + 26
-			}
-		}
-		used = append(used, y)
-		return y
-	}
 	// A tag says what its line is worth, and the notes after it say something
 	// about the line itself rather than the trade: a short's stop says the
 	// price the terminal will hold, a line in hand says what the next press
 	// does — both in the muted ink of a state and not the line's own color.
-	tag := func(key string, y float32, col mygostyle.Color, tip string, notes []string, texts ...string) {
-		// The tags sit on the lines they name, so they let the pointer
-		// through: a press on a tag is a press on the line under it, which
-		// is how the target is taken. The lock is the one thing on a tag
-		// that takes a press of its own, and it takes it because it is
-		// the press that says the line is meant to move.
-		row := ui.Row().Key(key).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(place(y)), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Padding(3, 6), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(col.Alpha(0.7))).
-			PassThrough(true).Label(tip).
-			// The tag lets the presses through to the chart below it, and
-			// an element the pointer passes through is one no hover
-			// reaches: what it is over is read from the box it paints in
-			// (mt5UpdateHover).
-			DrawOver(a.mt5KeepPointerBox(mt5PointerBox{Kind: mt5BoxLine, Key: key}))
-		// The pointer on this tag, which is what shows the lock and what
-		// keeps it open: a pair walked from the tag to its line is not a
-		// pair the trader has left, and a pair being read is not one left
-		// alone either — the clock runs from the last frame that found the
-		// pointer here.
-		// The clock that keeps it open runs from the pointer itself
-		// (mt5UpdateHover): a tag being read is not a tag left alone, and a
-		// tag the pointer walked off is one nothing refreshes.
+	tag := func(key string, col mygostyle.Color, tip string, notes []string, texts ...string) {
+		// The tag stands where the paint put it, in the frame's one column
+		// (mt5LinePass): a stop and a target a few points apart step aside
+		// from each other there, and from every other tag of the module.
+		line, laid := s.mt5LineOf(mt5LinePend, key)
+		if !laid || line.TagY < 0 {
+			return
+		}
+		// The pointer on this tag, which is what shows the lock. It is also
+		// what winds the lock's clock: a tag being read is not a tag left
+		// alone, and the pointer itself (mt5UpdateHover) only reports a move,
+		// so a hand resting here while the market ticks would otherwise have
+		// the lock run out from under it.
 		hover := s.Line.TagOn == key
-		row.Children(func() {
-			// Hidden until the pointer is on the tag, and shown for as
-			// long as the pair is open: the lock is how a line is moved
-			// by intent, so the state it is in has to be readable — a
-			// pair left open says so, and says how to shut it again.
-			// While the pair is still following the pointer there is
-			// nothing to lock: it is not yet the trader's.
-			//
-			// It leads the row rather than ending it: the tag is taken
-			// hold of near the axis, where the price prints, and a press
-			// there is the press that drags the line — it must not land
-			// on the lock instead.
-			if !s.Line.Placing && (hover || s.Line.Unlocked) {
-				open := s.Line.Unlocked
-				mark, said := mt5LineLockIcon, lang.T("解锁：按下这把锁，之后才能拖动这条线")
-				if open {
-					mark, said = mt5LineOpenIcon, lang.T("已解锁：可以拖动这条线；落线自动上锁，移开信息条也会上锁")
+		if hover {
+			s.Line.UnlockAt = time.Now()
+		}
+		// The tag sits on the line it names, so it lets the pointer through:
+		// a press on a tag is a press on the line under it, which is how the
+		// target is taken. The lock is the one thing on a tag that takes a
+		// press of its own, and it takes it because it is the press that
+		// says the line is meant to move.
+		a.mt5TagRow(mt5TagRow{
+			Line: line, Y: line.TagY, PadY: 3, PadX: 6, Gap: 6,
+			Label: tip, Bg: k.field, Border: col.Alpha(0.7),
+			Build: func(dy func() float32) {
+				// Hidden until the pointer is on the tag, and shown for as
+				// long as the pair is open: the lock is how a line is moved
+				// by intent, so the state it is in has to be readable — a
+				// pair left open says so, and says how to shut it again.
+				// While the pair is still following the pointer there is
+				// nothing to lock: it is not yet the trader's.
+				//
+				// It leads the row rather than ending it: the tag is taken
+				// hold of near the axis, where the price prints, and a press
+				// there is the press that drags the line — it must not land
+				// on the lock instead.
+				if !s.Line.Placing && (hover || s.Line.Unlocked) {
+					open := s.Line.Unlocked
+					mark, said := mt5LineLockIcon, lang.T("解锁：按下这把锁，之后才能拖动这条线")
+					if open {
+						mark, said = mt5LineOpenIcon, lang.T("已解锁：可以拖动这条线；落线自动上锁，放着不动一会儿也会上锁")
+					}
+					// Where it was drawn is what the press opens it by: the
+					// press is read by the module's own input, before the
+					// pointer is a button held down and no longer a pointer on
+					// a tag (see mt5Pad).
+					mt5PillButton(k, key+"-lock", said, mark, col, open, false).PassThrough(true).
+						// Where it is drawn is what the press opens it by, and
+						// a button built this frame has no box yet: the pad is
+						// the one it painted in.
+						DrawOver(func(_ *ui.Painter, r ui.Rect) {
+							if r.W > 0 && r.H > 0 {
+								// The row is posed to follow its line, and a
+								// pad recorded without that is recorded where
+								// the row was laid out rather than where it
+								// stands.
+								r.Y += dy()
+								s.Line.Pad = mt5Pad{Key: key, R: r}
+							}
+						})
 				}
-				// Where it was drawn is what the press opens it by: the
-				// press is read by the module's own input, before the
-				// pointer is a button held down and no longer a pointer on
-				// a tag (see mt5Pad).
-				mt5PillButton(k, key+"-lock", said, mark, col, open, false).PassThrough(true).
-					// Where it is drawn is what the press opens it by, and
-					// a button built this frame has no box yet: the pad is
-					// the one it painted in.
-					DrawOver(func(_ *ui.Painter, r ui.Rect) {
-						if r.W > 0 && r.H > 0 {
-							s.Line.Pad = mt5Pad{Key: key, R: r}
-						}
-					})
-			}
-			for i, text := range texts {
-				if text == "" {
-					continue
+				for i, text := range texts {
+					if text == "" {
+						continue
+					}
+					ink := t.Text
+					if i > 0 {
+						ink = col
+					}
+					fixedText(ui.Span{Text: text, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(400), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))}).PassThrough(true)
 				}
-				ink := t.Text
-				if i > 0 {
-					ink = col
+				for _, note := range notes {
+					if note == "" {
+						continue
+					}
+					fixedText(ui.Span{Text: note, Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.FontWeight(400), mygostyle.TextColor(t.TextMuted))}).PassThrough(true)
 				}
-				fixedText(ui.Span{Text: text, Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.FontWeight(400), mygostyle.TextColor(ink), mygostyle.FontFeatures("tnum"))}).PassThrough(true)
-			}
-			for _, note := range notes {
-				if note == "" {
-					continue
-				}
-				fixedText(ui.Span{Text: note, Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.FontWeight(400), mygostyle.TextColor(t.TextMuted))}).PassThrough(true)
-			}
+			},
 		})
 	}
 	slNotes := []string{}
@@ -1045,18 +1142,13 @@ func (a *application) mt5LineOrderOverlay(t *ui.Theme, k palette) {
 	if s.Line.Drag == mt5LineDragSL {
 		slNotes = append(slNotes, lang.T("松开放下，Esc 放回原位"))
 	}
-	// A line the pane does not show has no tag: the tag is the line's reading,
-	// and one held at the edge of the chart would name a price that is not on
-	// it. Nothing is drawn at the edge in its place.
-	if s.Line.SLOff == 0 {
-		tag("mt5-line-sl", s.Line.SLY, k.down, slTip, slNotes, slText, riskText)
-	}
-	if !s.Line.NoTP && s.Line.TPOff == 0 {
+	tag("mt5-line-sl", k.down, slTip, slNotes, slText, riskText)
+	if !s.Line.NoTP {
 		var tpNotes []string
 		if s.Line.Drag == mt5LineDragTP {
 			tpNotes = append(tpNotes, lang.T("松开放下，Esc 放回原位"))
 		}
-		tag("mt5-line-tp", s.Line.TPY, k.up, lang.T("止盈线：先在信息条上解锁，再按住拖动，松手放下；要在现价的另一侧"), tpNotes, tpText, gainText, rrText)
+		tag("mt5-line-tp", k.up, lang.T("止盈线：先在信息条上解锁，再按住拖动，松手放下；要在现价的另一侧"), tpNotes, tpText, gainText, rrText)
 	}
 	// The tags have said where the pointer is, so this is the frame that can
 	// tell an open lock still being held from one nobody has touched: the
@@ -1093,8 +1185,25 @@ func (a *application) mt5LineOrderOverlay(t *ui.Theme, k palette) {
 	if s.Line.carried() {
 		ready, tip = false, lang.T("先松开鼠标，把这条线放下")
 	}
-	ui.Row().Key("mt5-line-order").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(place(s.Line.EY)), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center), mygostyle.Padding(3, 6), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.7))).
-		Label(lang.T("按画线下单")).Children(func() {
+	// The order's own tag, on the price it would fill at, out of the same
+	// column: it steps aside from the pair's two tags rather than printing on
+	// them.
+	if row, laid := s.mt5LineOf(mt5LinePend, "mt5-line-order"); laid && row.TagY >= 0 {
+		a.mt5TagRow(mt5TagRow{
+			Line: row, Y: row.TagY, PadY: 3, PadX: 6, Gap: 4,
+			Label: lang.T("按画线下单"), Bg: k.field, Border: tint.Alpha(0.7),
+			Build: func(func() float32) {
+				a.mt5LineOrderButtons(t, k, tint, ink, label, tip, ready)
+			},
+		})
+	}
+}
+
+// mt5LineOrderButtons is what the order's tag holds: what a press would do, and
+// the three presses it offers.
+func (a *application) mt5LineOrderButtons(t *ui.Theme, k palette, tint, ink mygostyle.Color, label, tip string, ready bool) {
+	s := a.mt5View()
+	{
 		// While the pair is still following the pointer the row says what
 		// a press does, since nothing is the trader's yet.
 		if s.Line.Placing {
@@ -1124,7 +1233,7 @@ func (a *application) mt5LineOrderOverlay(t *ui.Theme, k palette) {
 			defer a.publishUI()
 			s.Line = nil
 		})
-	})
+	}
 }
 
 // mt5LineStopsText says what an order carries, for a tooltip: the stop, and

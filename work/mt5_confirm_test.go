@@ -4,6 +4,8 @@ import (
 	"math"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"candle/lang"
 	"candle/mt5trade"
 )
@@ -41,7 +43,69 @@ func TestMT5TheConfirmDialogFitsItsBox(t *testing.T) {
 	shot(t, tt, "mt5-confirm")
 }
 
+// A dialog answered and asked again is asked at the button that sent the
+// order, not where the pointer dragged it the time before: the question comes
+// back with the press that made it, and a dialog left over the candles it was
+// answered against is one the trader has to move again.
+func TestMT5TheConfirmDialogOpensAtItsButtonAgain(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	a.reviewMT5Entry(mt5trade.Buy)
+	if s.Pending == nil {
+		t.Fatalf("no dialog to ask again: %s", s.Message)
+	}
+	tt.Frame()
+	tt.Frame()
+	first, ok := widestCopy(tt, "确认 MT5 下单")
+	if !ok {
+		t.Fatalf("the dialog was not drawn: %v", tt.Texts())
+	}
+	// The title is the dialog's own caption: a press on it is the panel's.
+	title, ok := tt.Find(lang.T("确认 MT5 下单"))
+	if !ok {
+		t.Fatalf("no title to take the dialog by: %v", tt.Texts())
+	}
+	x, y := title.X+title.W/2, title.Y+title.H/2
+	tt.MoveTo(testPoint(x, y))
+	tt.Frame()
+	tt.Press(testPoint(x, y), 0)
+	tt.Frame()
+	tt.MoveTo(testPoint(x-60, y+30))
+	tt.Frame()
+	tt.Frame()
+	tt.Release(testPoint(x-60, y+30))
+	tt.Frame()
+	tt.Frame()
+	if moved, _ := widestCopy(tt, "确认 MT5 下单"); moved == first {
+		t.Fatalf("the dialog did not move for the pointer: %+v", moved)
+	}
+	// Answered, and the same order asked again: the question stands where it
+	// was first put.
+	s.Pending = nil
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	a.reviewMT5Entry(mt5trade.Buy)
+	if s.Pending == nil {
+		t.Fatalf("the same order was not asked about again: %s", s.Message)
+	}
+	tt.Frame()
+	tt.Frame()
+	again, ok := widestCopy(tt, "确认 MT5 下单")
+	if !ok {
+		t.Fatalf("the question did not come back: %v", tt.Texts())
+	}
+	if again != first {
+		t.Fatalf("the dialog opened again at %.0f,%.0f; the button's place is %.0f,%.0f",
+			again.X, again.Y, first.X, first.Y)
+	}
+	if at := s.ConfirmAt; at != (ui.Point{}) {
+		t.Fatalf("the dialog kept the drag it was answered with: %+v", at)
+	}
+}
+
 // The confirmation is drawn over the chart, and it is a dialog the trader
+
 // reads against the candles behind it: the pointer moves it out of the way,
 // as it moves the 持仓管理 panel, and it stays where it is put.
 func TestMT5TheConfirmDialogIsDragged(t *testing.T) {

@@ -347,16 +347,17 @@ func panelCopies(tt *ui.Tester) map[string][]ui.Rect {
 }
 
 // checkPanelsInsideTheChart fails if a copy of a panel stands outside the
-// chart being worked in. The two panels that are the page's on a layout are
-// checked apart: 持仓管理 at 708 points and the account panel beside it do not
-// fit a quarter chart, and what a plot clips is the controls at their foot —
-// the panel whose own shape row cannot be pressed (see mt5PanelsPageWide).
+// chart being worked in. The three that are the page's on a layout are checked
+// apart: 持仓管理 at 708 points and the account panel beside it do not fit a
+// quarter chart, and neither does the confirmation — what a plot clips is the
+// controls at their foot, the panel whose own shape row cannot be pressed (see
+// mt5PanelsPageWide).
 func checkPanelsInsideTheChart(t *testing.T, what string, a *application, tt *ui.Tester) {
 	t.Helper()
 	in := a.activeCell().bounds
 	page := a.mt5PanelsPageWide()
 	for name, rects := range panelCopies(tt) {
-		if page && (name == lang.T("MT5 账户") || name == lang.T("持仓管理")) {
+		if page && (name == lang.T("MT5 账户") || name == lang.T("持仓管理") || name == lang.T("确认 MT5 下单")) {
 			continue
 		}
 		for _, r := range rects {
@@ -406,11 +407,11 @@ func checkThePositionsPanelIsThePages(t *testing.T, what string, tt *ui.Tester) 
 // opened. The three are guarded the same way now, and the guard is the chart
 // being worked in rather than the first one the layout laid out.
 //
-// The account panel and 持仓管理 have since been let out of the chart: at 380
-// points by some 470, and 708 for the positions, neither fits a quarter of the
-// window, and what a plot clips is the controls at their foot. Each is once on
-// screen still, standing where the page puts it, and the two check functions
-// above are what say so.
+// The account panel, 持仓管理 and the confirmation have since been let out of
+// the chart: at 380 points by some 470, 708 for the positions and 340 for the
+// question, none fits a quarter of the window, and what a plot clips is the
+// controls at their foot. Each is once on screen still, standing where the page
+// puts it, and the three check functions above are what say so.
 func TestMT5PanelsStayOnTheChartTheyWereOpenedOn(t *testing.T) {
 	// One chart: there is nowhere else for a panel to be, so these are the
 	// counts a chart of a layout has to keep.
@@ -471,7 +472,89 @@ func rowPixels(tt *ui.Tester, row ui.Rect) []byte {
 	return out
 }
 
-// The account panel sits over the chart, so the pointer moves it out of the
+// widestCopy is the panel itself rather than the bar's button of the same
+// name: a panel is the wide copy of the two.
+func widestCopy(tt *ui.Tester, name string) (ui.Rect, bool) {
+	var out ui.Rect
+	found := false
+	for _, r := range panelCopies(tt)[lang.T(name)] {
+		if !found || r.W > out.W {
+			out, found = r, true
+		}
+	}
+	return out, found
+}
+
+// A panel the pointer has moved out of its way is put back at the handle that
+// opened it the next time it is opened. What a trader shuts is not a place the
+// panel remembers: opened again where it was left, it covers the same candles
+// again, or is looked for in a corner the hand put it in hours ago.
+func TestMT5APanelOpenedAgainOpensAtItsHandle(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	s.Open = true
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	first, ok := widestCopy(tt, "MT5 账户")
+	if !ok {
+		t.Fatalf("the account panel was not drawn: %v", tt.Texts())
+	}
+	// A caption rather than a button: the press is the panel's, and the panel
+	// is what moves.
+	grip, ok := tt.Find(lang.T("下单前二次确认"))
+	if !ok {
+		t.Fatalf("no caption to take the panel by: %v", tt.Texts())
+	}
+	x, y := grip.X+grip.W/2, grip.Y+grip.H/2
+	tt.MoveTo(testPoint(x, y))
+	tt.Frame()
+	tt.Press(testPoint(x, y), 0)
+	tt.Frame()
+	tt.MoveTo(testPoint(x+60, y+40))
+	tt.Frame()
+	tt.Frame()
+	tt.Release(testPoint(x+60, y+40))
+	tt.Frame()
+	tt.Frame()
+	moved, ok := widestCopy(tt, "MT5 账户")
+	if !ok {
+		t.Fatalf("the panel went while it was dragged: %v", tt.Texts())
+	}
+	if moved == first {
+		t.Fatalf("the panel did not move for the pointer: %+v", moved)
+	}
+	s.Open = false
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	s.Open = true
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	again, ok := widestCopy(tt, "MT5 账户")
+	if !ok {
+		t.Fatalf("the panel did not come back: %v", tt.Texts())
+	}
+	if again != first {
+		// The edge nearest the pill is the one the panel is snapped by, and the
+		// far edge is the panel's own height: what a market does between the
+		// two opens is a row more or less, drawn upward from that edge.
+		near := func(x, y float32) bool { return x-y < 0.5 && y-x < 0.5 }
+		if !near(again.X, first.X) || !near(again.Y+again.H, first.Y+first.H) ||
+			!near(again.W, first.W) {
+			t.Fatalf("the panel opened again at %.0f..%.0f by %.0f; the pill's place is %.0f..%.0f by %.0f",
+				again.X, again.X+again.W, again.Y+again.H,
+				first.X, first.X+first.W, first.Y+first.H)
+		}
+	}
+	if at := s.AccountAt; at != (ui.Point{}) {
+		t.Fatalf("the panel kept the drag it was shut with: %+v", at)
+	}
+}
+
+// The account panel sits over the chart; so the pointer moves it out of the
+
 // way, as it moves the 持仓管理 panel: what it is set to is read off the
 // candles, and a panel that cannot be put aside covers them.
 func TestMT5AccountPanelIsDragged(t *testing.T) {

@@ -186,23 +186,14 @@ func TestMT5BarHandleCarriesTheCount(t *testing.T) {
 func TestMT5BarHasNoCloseButton(t *testing.T) {
 	for _, style := range []struct{ key, name string }{
 		{mt5BarStrip, "the strip"},
-		{mt5BarRail, "the rail"},
-		{mt5BarCard, "the card"},
+		{mt5BarTop, "the top band"},
 		{mt5BarBottom, "the bottom band"},
-		{mt5BarCapsule, "the capsule"},
 	} {
 		a, tt := mt5TestOpenIn(t, 1500, 900)
 		a.set.MT5Bar = style.key
 		a.publishUI()
 		tt.Frame()
 		tt.Frame()
-		if style.key == mt5BarCapsule {
-			if err := tt.Click(lang.T("更多下单设置")); err != nil {
-				t.Fatalf("%s: %v", style.name, err)
-			}
-			tt.Frame()
-			tt.Frame()
-		}
 		for _, gone := range []string{"关闭 MT5 下单", "显示 MT5 下单工具栏"} {
 			if _, ok := tt.Find(lang.T(gone)); ok {
 				t.Errorf("%s still offers %q: %v", style.name, gone, tt.Texts())
@@ -533,9 +524,8 @@ func TestMT5APanelIsNotBuiltAgainForBeingMeasured(t *testing.T) {
 func TestMT5HoveringAButtonDoesNotBuildThePanel(t *testing.T) {
 	for _, style := range []struct{ key, name string }{
 		{mt5BarStrip, "the strip"},
-		{mt5BarRail, "the rail"},
-		{mt5BarCard, "the card"},
-		{mt5BarCapsule, "the capsule"},
+		{mt5BarTop, "the top band"},
+		{mt5BarBottom, "the bottom band"},
 	} {
 		a, tt := mt5TestOpenIn(t, 1500, 900)
 		a.set.MT5Bar = style.key
@@ -544,13 +534,6 @@ func TestMT5HoveringAButtonDoesNotBuildThePanel(t *testing.T) {
 		s.Open = true
 		a.publishUI()
 		for i := 0; i < 3; i++ {
-			tt.Frame()
-		}
-		if style.key == mt5BarCapsule {
-			if err := tt.Click(lang.T("更多下单设置")); err != nil {
-				t.Fatalf("%s: %v", style.name, err)
-			}
-			tt.Frame()
 			tt.Frame()
 		}
 		var names []string

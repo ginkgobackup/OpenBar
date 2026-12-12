@@ -68,11 +68,11 @@ func mt5PinApp(t *testing.T) (*application, *ui.Tester) {
 		TickSize: 0.01, TickValue: 1,
 	}
 	a.publishUI()
-	// A shape that stands in the plot: the band spans every chart at once, so
-	// there is nothing about it to pin. This is the card's behaviour the pin
-	// is for — the bar stays on the chart that was worked in while the others
-	// are read.
-	a.set.MT5Bar = mt5BarCard
+	// The strip is asked for by name so that it stands in the plot: the band
+	// spans every chart at once, so there is nothing about it to pin. This is
+	// the strip's behaviour the pin is for — the bar stays on the chart that
+	// was worked in while the others are read.
+	a.set.MT5Bar = mt5BarStripAsked
 	a.publishUI()
 	s.Side, s.Volume = mt5trade.Buy, "0.01"
 	a.publishUI()
@@ -144,6 +144,38 @@ func TestMT5PinReadsTheMarketItIsOn(t *testing.T) {
 	}
 	if a.activeCell().symbol != "MT5:EURUSD" {
 		t.Fatalf("the active chart is %q, want MT5:EURUSD", a.activeCell().symbol)
+	}
+}
+
+// A pinned chart keeps its position lines while another chart is read: the
+// chart that was clicked draws none of the module, and it must not clear the
+// pills the pinned chart laid down. Cleared there, they came back on the next
+// paint and went again — a pill that shook for as long as another chart was
+// the active one.
+func TestMT5PinKeepsThePositionsOnTheirChart(t *testing.T) {
+	a, tt := mt5PinApp(t)
+	a.mt5View().Positions = []mt5trade.Position{{
+		Ticket: 776215821, Symbol: "XAUUSD", Side: mt5trade.Buy, Volume: 0.44,
+		PriceOpen: 78200, PriceNow: 78219.71, Profit: 8.67,
+	}}
+	a.mt5Pin = a.cells[0]
+	a.publishUI()
+	for i := 0; i < 3; i++ {
+		tt.Frame()
+	}
+	s := a.mt5View()
+	if len(s.Levels) == 0 {
+		t.Fatalf("the pinned chart drew no position lines")
+	}
+	a.setActive(1)
+	for i := 0; i < 6; i++ {
+		tt.Frame()
+		if len(s.Levels) == 0 {
+			t.Fatalf("frame %d: the other chart cleared the pinned chart's positions", i)
+		}
+	}
+	if !tt.HasText(mt5PillLabel(s.Positions[0])) {
+		t.Fatalf("the pill of the pinned chart is gone: %v", tt.Texts())
 	}
 }
 

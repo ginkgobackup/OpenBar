@@ -3,6 +3,8 @@ package main
 import (
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"candle/lang"
 	"candle/mt5trade"
 )
@@ -309,6 +311,8 @@ func TestMT5PendLineDropsWithoutSending(t *testing.T) {
 // line is moved by a drag: the press takes it, the pointer has to travel
 // before it follows, and the release puts it down. A press alone moves nothing.
 func TestMT5PendLineFollowsThePointerUntilStood(t *testing.T) {
+	testChartCanvas = true
+	defer func() { testChartCanvas = false }()
 	a, tt := mt5TestOpen(t)
 	s := a.mt5View()
 	mid := (a.shown.lo + a.shown.hi) / 2
@@ -323,10 +327,16 @@ func TestMT5PendLineFollowsThePointerUntilStood(t *testing.T) {
 	}
 	// It follows the pointer with no button down.
 	start := l.Price
-	tt.MoveTo(testPoint(300, a.mapper().y(start)+a.bounds.Y-60))
-	tt.Frame()
+	mt5TestFollowedByAFrame(t, a, tt, "a draft following the pointer", func() {
+		tt.MoveTo(testPoint(300, a.mapper().y(start)+a.bounds.Y-60))
+	})
 	if l.Price == start {
 		t.Fatal("the line did not follow the pointer")
+	}
+	// Its tag stands on the line it is being drawn on, rather than stepping
+	// aside from the tags drawn before it.
+	if line, ok := s.mt5LineOf(mt5LinePend, "mt5-pend-line"); ok && !line.Hold {
+		t.Fatal("the draft's tag is not held on its line")
 	}
 	// Nothing is sent while it is in the air, even from the keyboard.
 	a.reviewMT5PendLine()
@@ -521,6 +531,191 @@ func TestMT5PendStopChipsDrawAndClear(t *testing.T) {
 	}
 }
 
+// While a line is being drawn the bar sends that line and not an order at the
+// quote: the two buttons that fire at market are gone, and the press in their
+// place sends what is on the chart, in the colour of the side the line is drawn
+// for. A buy or a sell pressed there would be an order the trader is not
+// drawing, and the colour is the only thing on the bar that says which way the
+// press spends.
+func TestMT5TheBarSendsTheDrawnPendingOrder(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	count := func(s string) (n int) {
+		for _, tx := range tt.Texts() {
+			if tx == s {
+				n++
+			}
+		}
+		return n
+	}
+	if count(lang.T("MT5 买入")) == 0 || count(lang.T("MT5 卖出")) == 0 {
+		t.Fatalf("the bar has no send of its own to begin with: %v", tt.Texts())
+	}
+	a.toggleMT5PendLine()
+	if s.PendLine == nil {
+		t.Fatal("no line was drawn to send")
+	}
+	s.PendLine.Held, s.PendLine.Placing = false, false
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	if count(lang.T("MT5 买入")) > 0 || count(lang.T("MT5 卖出")) > 0 {
+		t.Fatalf("the bar still fires at the quote with a line being drawn: %v", tt.Texts())
+	}
+	req, err := a.mt5PendLineRequest()
+	if err != nil {
+		t.Fatalf("the drawn line cannot be sent: %v", err)
+	}
+	send, ok := tt.Find(lang.F("挂单 %s", mt5Num(req.Volume)))
+	if !ok {
+		t.Fatalf("the bar has no send for the line: %v", tt.Texts())
+	}
+	shot(t, tt, "mt5-pend-send-buy")
+	// The other side of the same line, and the same button in its colour.
+	s.PendLine.Side = mt5trade.Sell
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "mt5-pend-send-sell")
+	s.PendLine.Side = req.Side
+	a.publishUI()
+	tt.Frame()
+	clickAt(tt, send)
+	if !s.Writing {
+		t.Fatalf("the press did not send the line: %q", s.Message)
+	}
+	s.Writing, s.Message = false, ""
+}
+
+// A protective line dragged to the side the order could not be sent with is not
+// left standing there: it goes back to the price it was taken from, and the bar
+// says which rule it broke. A stop on the wrong side reads as a protection the
+// order does not have, and the grey button was its only other sign — which is
+// a sign the trader has to look away from the line to see.
+func TestMT5APendStopDraggedToTheWrongSideGoesBack(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	span := a.shown.hi - a.shown.lo
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
+	a.toggleMT5PendLine()
+	// A buy waiting under the price with its stop under the entry: the pair the
+	// tag's button sends.
+	s.PendLine.Price = mid - span*0.1
+	s.PendLine.Side = mt5trade.Buy
+	s.PendLine.Held, s.PendLine.Placing = false, false
+	s.PendLine.SL = mid - span*0.2
+	s.PendLine.TP = mid + span*0.05
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	kept := s.PendLine.SL
+	m := a.mapper()
+	x := 400 + a.bounds.X
+	start := testPoint(x, m.y(kept)+a.bounds.Y)
+	tt.Press(start, 0)
+	if s.PendLine.Carry != mt5StopSL {
+		t.Fatalf("the press did not take the stop: %+v", s.PendLine)
+	}
+	// Carried over the entry, where a buy's stop may not stand.
+	over := testPoint(x, m.y(s.PendLine.Price)-30+a.bounds.Y)
+	tt.MoveTo(over)
+	tt.Frame()
+	if s.PendLine.SL <= s.PendLine.Price {
+		t.Fatalf("the stop did not follow the pointer over the entry: %v, entry %v",
+			s.PendLine.SL, s.PendLine.Price)
+	}
+	// The line says why while the hand still holds it, in the words the bar
+	// uses, and the release puts it back.
+	if why := a.mt5PendStopWhy(s.PendLine, mt5StopSL); why != lang.T("止损在现价的错误一侧：多单的止损要低于现价，空单的止损要高于现价") {
+		t.Fatalf("the line says %q", why)
+	}
+	shot(t, tt, "mt5-pend-stop-wrong-side")
+	tt.Release(over)
+	tt.Frame()
+	if s.PendLine.SL != kept {
+		t.Fatalf("the stop was left at %v, want the %v it was taken from", s.PendLine.SL, kept)
+	}
+	if want := lang.T("止损在现价的错误一侧：多单的止损要低于现价，空单的止损要高于现价"); s.Message != want {
+		t.Fatalf("the bar says %q, want %q", s.Message, want)
+	}
+	// A drag that lands on the right side is left where it lands.
+	lower := testPoint(x, m.y(kept)+40+a.bounds.Y)
+	tt.Press(testPoint(x, m.y(s.PendLine.SL)+a.bounds.Y), 0)
+	tt.MoveTo(lower)
+	tt.Release(lower)
+	tt.Frame()
+	if s.PendLine.SL == kept {
+		t.Fatal("a stop dragged to the right side was put back")
+	}
+	if s.PendLine.SL >= s.PendLine.Price {
+		t.Fatalf("the stop landed at %v, over the entry at %v", s.PendLine.SL, s.PendLine.Price)
+	}
+}
+
+// The first stop a draft is given is drawn from the panel's chip and follows
+// the pointer with no button held, so the press is the moment it lands. A press
+// over the entry is not a place it may land at: the line goes back to the price
+// the chip gave, the bar says why, and the order is buildable again — the one
+// price an order may be without a stop is none at all, not a stop on the wrong
+// side of the entry.
+func TestMT5APendStopFirstSetIsNotStoodOnTheWrongSide(t *testing.T) {
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	span := a.shown.hi - a.shown.lo
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
+	a.toggleMT5PendLine()
+	s.PendLine.Price = mid - span*0.1
+	s.PendLine.Side = mt5trade.Buy
+	s.PendLine.Held, s.PendLine.Placing = false, false
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	chip, ok := tt.Find(lang.F("画一条%s线：点一下图表放下", lang.T("止损")))
+	if !ok {
+		t.Fatalf("the stop chip is not pressable: %v", tt.Texts())
+	}
+	clickAt(tt, chip)
+	if s.PendLine.Carry != mt5StopSL {
+		t.Fatalf("the chip did not put a stop line in hand: %+v", s.PendLine)
+	}
+	kept := s.PendLine.SL
+	m := a.mapper()
+	// The line follows the pointer, and over the entry is where a buy's stop
+	// may not be put down.
+	tt.MoveTo(testPoint(400, m.y(s.PendLine.SL)+a.bounds.Y))
+	tt.MoveTo(testPoint(400, m.y(s.PendLine.Price)-20+a.bounds.Y))
+	tt.Frame()
+	if s.PendLine.SL <= s.PendLine.Price {
+		t.Fatalf("the stop did not follow the pointer over the entry: %v, entry %v",
+			s.PendLine.SL, s.PendLine.Price)
+	}
+	over := testPoint(400, m.y(s.PendLine.Price)-20+a.bounds.Y)
+	tt.Press(over, 0)
+	tt.Release(over)
+	tt.Frame()
+	if s.PendLine.Carry != mt5StopNone {
+		t.Fatalf("the stop is still in hand: %+v", s.PendLine)
+	}
+	if s.PendLine.SL != kept {
+		t.Fatalf("the stop was stood at %v, want the %v the chip gave", s.PendLine.SL, kept)
+	}
+	if s.Message == "" {
+		t.Fatal("the bar says nothing about the stop that was put back")
+	}
+	if _, err := a.mt5PendLineRequest(); err != nil {
+		t.Fatalf("the order is not buildable again: %v", err)
+	}
+}
+
 // The draft speaks English with no Chinese left in it.
 func TestMT5PendLineSpeaksEnglish(t *testing.T) {
 	lang.Set("en")
@@ -541,5 +736,47 @@ func TestMT5PendLineSpeaksEnglish(t *testing.T) {
 		if han(text) {
 			t.Errorf("English 画线挂单 showed Chinese: %q", text)
 		}
+	}
+}
+
+// mt5TestDraftTag is a draft line stood on the chart, its tag built twice so
+// that what the frame laid out is there to be read.
+func mt5TestDraftTag(t *testing.T) (*application, *ui.Tester) {
+	t.Helper()
+	a, tt := mt5TestOpen(t)
+	s := a.mt5View()
+	mid := (a.shown.lo + a.shown.hi) / 2
+	s.Spec.Bid, s.Spec.Ask = mid, mid+0.30
+	a.publishUI()
+	a.toggleMT5PendLine()
+	s.PendLine.Held = false
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	if s.PendLine == nil {
+		t.Fatal("the line was not drawn")
+	}
+	return a, tt
+}
+
+// The draft's tag takes the pointer itself, so the chart never hears the hand
+// on it: its own hover has to say so, or every read of the terminal builds the
+// tag again under the hand and its buttons blink as they are made anew.
+func TestMT5TheDraftTagWaitsForTheHandOnIt(t *testing.T) {
+	a, tt := mt5TestDraftTag(t)
+	x, ok := tt.Find(lang.T("放弃挂单"))
+	if !ok {
+		t.Fatalf("no way out of the draft: %v", tt.Texts())
+	}
+	tt.MoveTo(testPoint(x.X+x.W/2, x.Y+x.H/2))
+	tt.Frame()
+	if !a.mt5PointerOnTags() {
+		t.Fatal("the pointer on the draft's tag is not the pointer on a tag")
+	}
+	built := a.mt5Tags.Get()
+	a.refreshMT5View()
+	tt.Frame()
+	if got := a.mt5Tags.Get(); got != built {
+		t.Fatalf("a read built the draft's tag under the hand again: %d -> %d", built, got)
 	}
 }

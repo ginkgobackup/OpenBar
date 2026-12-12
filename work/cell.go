@@ -33,31 +33,35 @@ type cell struct {
 	boxH             float32 // the whole chart, the time axis too
 	dpi              float32 // the device pixels a DIP is, as the last frame drew it
 	bounds           ui.Rect // the chart in the window, as the last frame had it
-	ptrX, ptrY       float32 // the pointer in the chart, as the last event had it
-	ptrIn            bool    // whether that pointer is over the chart at all
-	gen              int
-	ctx              context.Context
-	stop             context.CancelFunc
-	share            *sharedFeed // the feed bringing its bars
-	loading          bool        // the first page is on its way
-	older            bool        // a page further back is on its way
-	olderAsks        int         // the requests one fill has asked for
-	olderWant        int         // how many bars it asked for, a page or the plot's worth
-	atStart          bool        // the market's first bar is loaded
-	olderFailed      time.Time
-	err              string
-	stream           int
-	drag             int // dragNone, dragChart…
-	dragX, dragY     float32
-	dragPane         int64  // the indicator whose pane, or its price axis, is dragged
-	sep              int    // the pane whose top line is dragged
-	scale            prices // the price axis as set: automatic unless scaled by hand
-	shown            prices // the prices the last frame showed
-	axis             axis   // how the last frame laid them out
-	scaleMode        string // the scale the prices were set by hand on
-	homeShown        float32
-	funding          market.Funding // the perpetual on the chart's, once in
-	fundingOf        string         // whose funding is in funding
+	// The y the painter's rect starts at: the box's top drawn straight into the
+	// window, 0 drawn into a layer of its own. What a painter measures for an
+	// overlay, which is laid out against the box, is measured against this.
+	baseY        float32
+	ptrX, ptrY   float32 // the pointer in the chart, as the last event had it
+	ptrIn        bool    // whether that pointer is over the chart at all
+	gen          int
+	ctx          context.Context
+	stop         context.CancelFunc
+	share        *sharedFeed // the feed bringing its bars
+	loading      bool        // the first page is on its way
+	older        bool        // a page further back is on its way
+	olderAsks    int         // the requests one fill has asked for
+	olderWant    int         // how many bars it asked for, a page or the plot's worth
+	atStart      bool        // the market's first bar is loaded
+	olderFailed  time.Time
+	err          string
+	stream       int
+	drag         int // dragNone, dragChart…
+	dragX, dragY float32
+	dragPane     int64  // the indicator whose pane, or its price axis, is dragged
+	sep          int    // the pane whose top line is dragged
+	scale        prices // the price axis as set: automatic unless scaled by hand
+	shown        prices // the prices the last frame showed
+	axis         axis   // how the last frame laid them out
+	scaleMode    string // the scale the prices were set by hand on
+	homeShown    float32
+	funding      market.Funding // the perpetual on the chart's, once in
+	fundingOf    string         // whose funding is in funding
 
 	// The drawing being drawn and the point it is at, the one selected and
 	// the point of it being dragged.

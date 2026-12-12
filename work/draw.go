@@ -677,6 +677,7 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 	mainH, panes := a.layout(r.H - timeH)
 	plot := ui.Rect{X: r.X, Y: r.Y, W: r.W - axisW, H: mainH}
 	a.plotW, a.plotH, a.boxH = plot.W, plot.H, r.H
+	a.baseY = r.Y
 	s := p.Scale()
 	a.dpi = s
 	px := 1 / s
@@ -948,6 +949,9 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 		a.drawRealTrading(p, plot, y, k)
 		a.drawMT5Positions(p, plot, y, k)
 		a.drawMT5LineOrder(p, plot, y, k)
+		// The module's tags are one column, laid out after the last of its
+		// painters has added to it.
+		a.mt5LineColumn()
 	})
 
 	drawTags(p, plot.X+plot.W, tags, size+0.5) // under the last price's label

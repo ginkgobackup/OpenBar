@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -11,6 +12,17 @@ import (
 	"candle/lang"
 	"candle/mt5trade"
 )
+
+// mt5TestPillY is where the frame put a position's pill: the place the paint
+// worked out, stepped aside from the tags laid out before it by the one pass a
+// frame lays its tags out with (mt5LinePass).
+func mt5TestPillY(a *application, ticket int64) (float32, bool) {
+	line, ok := a.mt5View().mt5LineOf(mt5LineEntry, fmt.Sprintf("mt5-pill-%d", ticket))
+	if !ok || line.TagY < 0 {
+		return 0, false
+	}
+	return line.TagY, true
+}
 
 // A position's own stops, drawn on the chart and carried by the pointer: a
 // press takes one, it follows with no button held, and the next press puts it
@@ -684,13 +696,14 @@ func TestMT5StopTagTakesTheStopOffTheServer(t *testing.T) {
 func hoverPill(t *testing.T, tt *ui.Tester, a *application) {
 	t.Helper()
 	s := a.mt5View()
-	if len(s.TagYs) == 0 {
-		t.Fatal("no pill was drawn")
-	}
 	if len(s.Positions) == 0 {
 		t.Fatal("no position to put the pointer on")
 	}
-	tt.MoveTo(testPoint(chartLeft(a)+a.plotW-60, a.bounds.Y+s.TagYs[0]+11))
+	pill, ok := mt5TestPillY(a, s.Positions[0].Ticket)
+	if !ok {
+		t.Fatal("no pill was drawn")
+	}
+	tt.MoveTo(testPoint(chartLeft(a)+a.plotW-60, a.bounds.Y+pill+11))
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText(lang.F("平仓 #%d", s.Positions[0].Ticket)) {
@@ -773,6 +786,108 @@ func TestMT5PillOffersItsActionsOnHover(t *testing.T) {
 		}
 	}
 	shot(t, tt, "mt5-pill-hover")
+}
+
+// The pill under the hand is not built again, and it still follows its line.
+// The tags are asked for on every read of the terminal — several times a second
+// while the market moves — and a pill built again is a pill whose buttons are
+// new elements: the hover that lit them goes with the frame they were built in
+// and comes back on the one after, so the strip opens and shuts under a hand
+// that can never press it. What a pill is not built for is where it stands; the
+// paint says that, and the row is given it again every time the paint moves.
+func TestMT5APillUnderThePointerIsNotBuiltAgain(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	hoverPill(t, tt, a)
+	pill, ok := tt.Find(lang.F("#%d %s %s", p.Ticket, lang.T("多"), mt5Num(p.Volume)))
+	if !ok {
+		t.Fatalf("no pill drawn for #%d: %v", p.Ticket, tt.Texts())
+	}
+	// The hand stays where it is and the line under it moves a little: a read
+	// lands with the entry six pixels lower, which the pill has to follow
+	// without being built for it.
+	m := a.mapper()
+	below := mt5LinePrice(s.Spec, m.sc.at(pill.Y+pill.H/2+6-a.bounds.Y, m.ax))
+	built := a.mt5Tags.Peek()
+	s.Positions[0].PriceOpen = below
+	a.publishUI()
+	for i := 0; i < 3; i++ {
+		tt.Frame()
+	}
+	if now := a.mt5Tags.Peek(); now != built {
+		t.Fatalf("the strip was built %d times with the hand on it", now-built)
+	}
+	if a.mt5BumpHeld == 0 {
+		t.Fatal("nothing was published for the hand to hold: the read is not landing")
+	}
+	if !tt.HasText(lang.F("平仓 #%d", p.Ticket)) {
+		t.Fatalf("the pill shut under a hand that did not move: %v", tt.Texts())
+	}
+	moved, ok := tt.Find(lang.F("#%d %s %s", p.Ticket, lang.T("多"), mt5Num(p.Volume)))
+	if !ok {
+		t.Fatalf("the pill is gone: %v", tt.Texts())
+	}
+	if math.Abs(float64(moved.Y-pill.Y)) < 3 {
+		t.Fatalf("the pill stayed at %v while its line went to %v", pill.Y, moved.Y)
+	}
+	// Off it, and the read it held is made.
+	tt.MoveTo(testPoint(chartLeft(a)+a.plotW/2, a.bounds.Y+a.plotH/2))
+	tt.Frame()
+	if a.mt5BumpHeld != 0 {
+		t.Fatalf("the hand left the strip and it is still held: held=%d", a.mt5BumpHeld)
+	}
+	if a.mt5Tags.Peek() == built {
+		t.Fatal("the read held for the hand was never built")
+	}
+}
+
+// And a stop's tag is the same bargain: it is where its line is, the paint is
+// what says where that is, and the hand on it is not a reason to build it
+// again — the ✕ under the pointer has to be the button the press will reach.
+func TestMT5AStopTagUnderThePointerIsNotBuiltAgain(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	m := a.mapper()
+	// The stop is put well clear of the entry so its tag stands on its own
+	// line rather than stepping aside from the pill over it.
+	far := p
+	far.SL = mt5LinePrice(s.Spec, m.sc.at(80, m.ax))
+	s.Positions = []mt5trade.Position{far}
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	name := lang.F("%s #%d %s", lang.T("止损"), far.Ticket, mt5PriceText(far.SL, s.Spec.Digits))
+	tag, ok := tt.Find(name)
+	if !ok {
+		t.Fatalf("no tag drawn for the stop: %v", tt.Texts())
+	}
+	tt.MoveTo(testPoint(tag.X+tag.W-12, tag.Y+tag.H/2))
+	tt.Frame()
+	tt.Frame()
+	off := lang.F("把 #%d 的%s从服务器上删掉", far.Ticket, lang.T("止损"))
+	if !tt.HasText(off) {
+		t.Fatalf("the tag has no ✕ under the pointer: %v", tt.Texts())
+	}
+	built := a.mt5Tags.Peek()
+	// The hand stays, the stop moves six pixels down.
+	s.Positions[0].SL = mt5LinePrice(s.Spec, m.sc.at(tag.Y+tag.H/2+6-a.bounds.Y, m.ax))
+	a.publishUI()
+	for i := 0; i < 3; i++ {
+		tt.Frame()
+	}
+	if now := a.mt5Tags.Peek(); now != built {
+		t.Fatalf("the tag was built %d times with the hand on it", now-built)
+	}
+	if !tt.HasText(off) {
+		t.Fatalf("the tag shut under a hand that did not move: %v", tt.Texts())
+	}
+	moved, ok := tt.Find(name)
+	if !ok {
+		t.Fatalf("the tag is gone: %v", tt.Texts())
+	}
+	if math.Abs(float64(moved.Y-tag.Y)) < 3 {
+		t.Fatalf("the tag stayed at %v while its stop went to %v", tag.Y, moved.Y)
+	}
 }
 
 // The rail says which of the two protective prices the server holds, in the
@@ -957,6 +1072,62 @@ func TestMT5PlacedLineIsTheSideItLandsOn(t *testing.T) {
 	}
 	tt.Frame()
 	shot(t, tt, "mt5-line-placing-short")
+}
+
+// A trade that has run into profit leaves a band between where it was opened
+// and where the price is now, and the one line a trader drags into that band
+// is the stop that locks the trade in at the entry. It is a stop: a line is
+// read against the quote the server acts on, the same quote the refusal is
+// read against. Read from the opening price instead, every price in that band
+// is a target set under the market, which nothing accepts — the band takes no
+// line at all, and the stop a position most needs is the one it cannot be
+// given.
+func TestMT5ALineInTheBandBetweenEntryAndPriceIsAStop(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Spec.StopsLevel = 0
+	m := a.mapper()
+	// An entry a hand's width under the price: the trade has run, and the band
+	// between the two is wide enough to aim at.
+	run := p
+	run.PriceOpen = mt5LinePrice(s.Spec, m.sc.at(m.y(s.Spec.Bid)+120, m.ax))
+	run.SL, run.TP = 0, 0
+	s.Positions = []mt5trade.Position{run}
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	if run.PriceOpen <= 0 || run.PriceOpen >= s.Spec.Bid {
+		t.Fatalf("the fixture is not a long in profit: opened at %v, price %v", run.PriceOpen, s.Spec.Bid)
+	}
+	mark, ok := tt.Find(mt5Protection(run))
+	if !ok {
+		t.Fatalf("the pill offers no rail to draw a line with: %v", tt.Texts())
+	}
+	tt.Press(testPoint(mark.X+mark.W/2, mark.Y+mark.H/2), 0)
+	tt.Release(testPoint(mark.X+mark.W/2, mark.Y+mark.H/2))
+	if s.StopCarry == nil || !s.StopCarry.Fresh {
+		t.Fatalf("a press on the mark drew %+v", s.StopCarry)
+	}
+	x := chartLeft(a) + a.plotW*0.3
+	// Under the quote and well over the entry: nothing here is a target, and
+	// nothing here may be refused as one.
+	for _, dy := range []float32{40, 80} {
+		tt.MoveTo(testPoint(x, a.bounds.Y+m.y(s.Spec.Bid)+dy))
+		if s.StopCarry == nil {
+			t.Fatalf("%v px into the band lost the line", dy)
+		}
+		if s.StopCarry.Price >= s.Spec.Bid || s.StopCarry.Price <= run.PriceOpen {
+			t.Fatalf("%v px into the band put the line at %v, outside %v..%v",
+				dy, s.StopCarry.Price, run.PriceOpen, s.Spec.Bid)
+		}
+		if got := s.StopCarry.Which; got != mt5StopSL {
+			t.Fatalf("a line at %v in the band is a %s, want the stop",
+				s.StopCarry.Price, mt5StopName(got))
+		}
+		if why := a.mt5StopRefusal(run, s.StopCarry.Which, s.StopCarry.Price); why != "" {
+			t.Fatalf("the stop at %v in the band is refused: %s", s.StopCarry.Price, why)
+		}
+	}
 }
 
 // The two-step actions on the pill are armed once and run on the second press:
@@ -1237,7 +1408,7 @@ func TestMT5StopLockOpensOnItsTagAndTakesThePress(t *testing.T) {
 	a.publishUI()
 	m := a.mapper()
 	shut := lang.T("解锁：按下这把锁，之后才能拖动这条线")
-	open := lang.T("已解锁：可以拖动这条线；落线自动上锁，移开信息条也会上锁")
+	open := lang.T("已解锁：可以拖动这条线；落线自动上锁，放着不动一会儿也会上锁")
 	tagText := lang.F("%s #%d %s", lang.T("止损"), p.Ticket, mt5PriceText(p.SL, s.Spec.Digits))
 	r, ok := tt.Find(tagText)
 	if !ok {
@@ -1308,10 +1479,11 @@ func TestMT5StopLockHoldsOnlyItsOwnLine(t *testing.T) {
 		t.Fatalf("the target was taken by the stop's lock: %+v", s.StopCarry)
 	}
 	tt.Release(testPoint(x, y))
-	// The pointer on another line shuts the lock as surely as leaving does:
-	// an open line is the line the pointer is on, and nothing else.
-	if s.StopLock.Ticket != 0 {
-		t.Fatalf("the lock survived a pointer on the other line: %+v", s.StopLock)
+	// A press on another line does not shut the lock either: an open lock is
+	// the trader's until the clock takes it, and the press that finds another
+	// line is the press that pans.
+	if !s.StopLock.holds(p.Ticket, mt5StopSL) {
+		t.Fatalf("a press on the other line shut the lock: %+v", s.StopLock)
 	}
 	// Its own line is the one its own lock takes.
 	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
@@ -1324,13 +1496,17 @@ func TestMT5StopLockHoldsOnlyItsOwnLine(t *testing.T) {
 	tt.Release(testPoint(x, y))
 }
 
-// A pointer that walks off the tag and off the line it names shuts the lock: a
-// line left open is a line the next press near it moves. The tag is stepped
-// aside from a pill, so the distance is measured from both.
-func TestMT5StopLockShutsWhenThePointerLeaves(t *testing.T) {
+// A lock outlives the pointer leaving the tag: unlocking is the first half of a
+// drag, and the walk from the tag down to the line is the second. A lock shut
+// on the way folds the tag back and takes the line with it, so the trader opens
+// it again — several times for one drag.
+func TestMT5StopLockOutlivesThePointerLeaving(t *testing.T) {
 	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	s.Spec.StopsLevel = 0
+	a.publishUI()
 	m := a.mapper()
-	tagText := lang.F("%s #%d %s", lang.T("止损"), p.Ticket, mt5PriceText(p.SL, a.mt5View().Spec.Digits))
+	tagText := lang.F("%s #%d %s", lang.T("止损"), p.Ticket, mt5PriceText(p.SL, s.Spec.Digits))
 	r, ok := tt.Find(tagText)
 	if !ok {
 		t.Fatalf("the stop's tag, %q, is not drawn", tagText)
@@ -1340,14 +1516,25 @@ func TestMT5StopLockShutsWhenThePointerLeaves(t *testing.T) {
 	tt.Frame()
 	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
 	tt.Frame()
-	// The first move away still reads the last frame's hover, which said the
-	// pointer was on the tag: the second is the one that has read it gone.
+	tt.Frame()
+	// Off the tag, onto the line it names: still the line's.
 	tt.MoveTo(testPoint(m.w-300+a.bounds.X, a.plotH/2))
 	tt.Frame()
-	tt.MoveTo(testPoint(m.w-200+a.bounds.X, a.plotH/2))
-	if a.mt5View().StopLock.Ticket != 0 {
-		t.Fatalf("the lock stayed open after the pointer left the line: %+v", a.mt5View().StopLock)
+	tt.Frame()
+	if !s.StopLock.holds(p.Ticket, mt5StopSL) {
+		t.Fatalf("the lock shut with the pointer off the tag: %+v", s.StopLock)
 	}
+	if _, ok := tt.Find(lang.T("已解锁：可以拖动这条线；落线自动上锁，放着不动一会儿也会上锁")); !ok {
+		t.Fatalf("the tag folded back with its lock still open: %v", tt.Texts())
+	}
+	// And the line is still the pointer's press.
+	tt.Advance(time.Second)
+	x, y := m.w*0.35+a.bounds.X, m.y(p.SL)+a.bounds.Y
+	tt.Press(testPoint(x, y), 0)
+	if s.StopCarry == nil || s.StopCarry.Which != mt5StopSL {
+		t.Fatalf("the line opened away from the tag took no press: %+v", s.StopCarry)
+	}
+	tt.Release(testPoint(x, y))
 }
 
 // A lock left alone shuts itself. A drag takes seconds, so the clock is a
@@ -1434,4 +1621,226 @@ func TestMT5StopLockTakesThePressItIsDrawnUnder(t *testing.T) {
 	if !s.StopLock.holds(p.Ticket, mt5StopSL) {
 		t.Fatalf("the press on the padlock did not open the stop: %+v", s.StopLock)
 	}
+}
+
+// A stop's tag the column stepped aside from its line is a handle all the same:
+// the press on the number takes the line it names, wherever the line itself has
+// ended up. The stops have had that second handle from the start — this is what
+// says so for a tag that no longer stands on its own price.
+func TestMT5ASteppedAsideStopTagTakesItsLine(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	m := a.mapper()
+	s.Spec.StopsLevel = 0
+	// The target eight pixels under the stop: the two tags cannot both stand on
+	// their own lines, and the later one is stepped aside.
+	tp := mt5LinePrice(s.Spec, m.sc.at(m.y(p.SL)+8, m.ax))
+	s.Positions[0].TP = tp
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	tagText := lang.F("%s #%d %s", lang.T("止盈"), p.Ticket, mt5PriceText(tp, s.Spec.Digits))
+	tag, ok := tt.Find(tagText)
+	if !ok {
+		t.Fatalf("the target's tag, %q, is not drawn: %v", tagText, tt.Texts())
+	}
+	// The tag is the fixture only if it really was stepped aside: a press on it
+	// must be further from the price than the line's own reach.
+	if d := tag.Y + tag.H/2 - (m.y(tp) + a.bounds.Y); math.Abs(float64(d)) <= hitTolerance {
+		t.Fatalf("the two tags both stand on their own lines (%v pixels apart): nothing was stepped aside", d)
+	}
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopTP)
+	x, y := tag.X+tag.W*0.7, tag.Y+tag.H/2
+	tt.MoveTo(testPoint(x, y))
+	tt.Frame()
+	tt.Press(testPoint(x, y), 0)
+	if s.StopCarry == nil || s.StopCarry.Which != mt5StopTP {
+		t.Fatalf("a press on the stepped-aside tag took %+v", s.StopCarry)
+	}
+	tt.Release(testPoint(x, y))
+}
+
+// A pill is not shut by a read that found nothing: the column the pointer is
+// read against is the last paint's, and a build landing between a move and the
+// paint under it drops the pill's box for that frame (mt5DropPointerBoxes).
+// Read as a hand that has gone, the pill was built collapsed, and built the
+// frame after with its buttons — the pill shimmered under a pointer that never
+// moved, once for every read the market sent.
+func TestMT5PillIsNotShutByAReadThatFoundNothing(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	s := a.mt5View()
+	hoverPill(t, tt, a)
+	if s.HoverPill != p.Ticket {
+		t.Fatalf("the pointer on the pill named %d, want #%d", s.HoverPill, p.Ticket)
+	}
+	key := fmt.Sprintf("mt5-pill-%d", p.Ticket)
+	if _, ok := a.mt5Boxes[key]; !ok {
+		t.Fatalf("the pill painted no box to read the pointer against")
+	}
+	// The box goes, the pointer does not: the read that follows must leave
+	// the pill as it is.
+	delete(a.mt5Boxes, key)
+	a.mt5UpdateHover()
+	tt.Frame()
+	if s.HoverPill != p.Ticket {
+		t.Fatalf("the pill was shut by a read that found no box: %d", s.HoverPill)
+	}
+	if !tt.HasText(lang.F("平仓 #%d", p.Ticket)) {
+		t.Fatal("the pill was built collapsed under a pointer that is still on it")
+	}
+	// And a pointer that has walked off it still shuts it.
+	tt.MoveTo(testPoint(chartLeft(a)+a.plotW-60, a.bounds.Y+a.plotH/2))
+	tt.Frame()
+	tt.Frame()
+	if s.HoverPill != 0 {
+		t.Fatalf("a pill is still named with the pointer off it: %d", s.HoverPill)
+	}
+}
+
+// A second chart of a layout builds the same overlay and lays none of it out,
+// and it must not take the pill's hover away from the chart the bar stands on.
+// The hover is one figure for the whole app, and cleared by every cell that
+// drew nothing it was the pointer on: a cell cleared it on every build, so the
+// pill under a hand that never moved was built collapsed once per read of the
+// terminal — the strip opened and shut for as long as the pointer rested on it.
+func TestMT5SecondChartDoesNotShutThePillsHover(t *testing.T) {
+	a, tt, p := mt5TestStopLines(t)
+	a.set.Layout = "2v"
+	other := newCell(a.cells[0].saved(), a.set.Chart)
+	other.symbol = "BTCUSDT"
+	other.bars = a.bars
+	a.cells = append(a.cells, other)
+	a.spawn = func(func()) {}
+	a.setActive(0)
+	tt.Frame()
+	tt.Frame()
+
+	s := a.mt5View()
+	pill, ok := tt.Find(lang.F("#%d %s %s", p.Ticket, lang.T("多"), mt5Num(p.Volume)))
+	if !ok {
+		t.Fatalf("no pill on the chart the bar stands on: %v", tt.Texts())
+	}
+	tt.MoveTo(testPoint(pill.X+pill.W/2, pill.Y+pill.H/2))
+	tt.Frame()
+	tt.Frame()
+	closing := lang.F("平仓 #%d", p.Ticket)
+	if s.HoverPill != p.Ticket || !tt.HasText(closing) {
+		t.Fatalf("the pointer on the pill named %d and offered %v", s.HoverPill, tt.Texts())
+	}
+	// The terminal's read lands with the hand still on the pill, and the other
+	// chart builds the overlay to lay nothing out.
+	for i := 0; i < 20; i++ {
+		a.post(func() {})
+		tt.Frame()
+		if s.HoverPill != p.Ticket {
+			t.Fatalf("read %d shut the pill: %d", i, s.HoverPill)
+		}
+		if !tt.HasText(closing) {
+			t.Fatalf("read %d took the pill's actions away: %v", i, tt.Texts())
+		}
+	}
+}
+
+// The chart is drawn straight into the window while it is dragged and into a
+// layer of its own while it is at rest, and that layer counts from its own top
+// rather than from the window's. A tag placed against the window stood a
+// chart's height above its line in the layer: it sat on the line while a
+// button was held down and jumped off it as soon as it came up.
+func TestMT5TagsFollowTheirLinesInTheChartLayer(t *testing.T) {
+	for _, layer := range []bool{false, true} {
+		name := "straight"
+		if layer {
+			name = "layer"
+		}
+		t.Run(name, func(t *testing.T) {
+			testChartCanvas = layer
+			defer func() { testChartCanvas = false }()
+			a, tt, _ := mt5TestStopLines(t)
+			defer tt.Close()
+			if layer && a.renderState().paints == 0 {
+				t.Fatal("the chart was never drawn into its layer")
+			}
+			m := a.mapper()
+			s := a.mt5View()
+			seen := 0
+			for _, lv := range s.Levels {
+				if lv.Off != 0 {
+					continue
+				}
+				seen++
+				if want := m.y(lv.Price) - 11; math.Abs(float64(lv.Y-want)) > 0.5 {
+					t.Fatalf("the pill of #%d stands at %v, its line at %v", lv.Ticket, lv.Y, want+11)
+				}
+			}
+			for _, lv := range s.StopLevels {
+				if lv.Off != 0 {
+					continue
+				}
+				seen++
+				if want := m.y(lv.Price) - 11; math.Abs(float64(lv.Y-want)) > 0.5 {
+					t.Fatalf("stop #%d %d stands at %v, its line at %v", lv.Ticket, lv.Which, lv.Y, want+11)
+				}
+			}
+			if seen < 2 {
+				t.Fatalf("%d of the position's lines reached the pane, want the pill and both stops", seen)
+			}
+		})
+	}
+}
+
+// 拖拽中的止损线每一帧都要跟着手走：价格写进状态之后要有帧把它画出来，否则
+// 线停在终端上一次读取的位置上，一秒跳一次；而标签要站在线上，不能为了给旁边
+// 的信息条让位而一格一格地跳，那是另一种抖动。
+func TestMT5StopLineFollowsTheHandFrameByFrame(t *testing.T) {
+	testChartCanvas = true
+	defer func() { testChartCanvas = false }()
+	a, tt, p := mt5TestStopLines(t)
+	defer tt.Close()
+	s := a.mt5View()
+	s.Spec.StopsLevel = 0
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	state := a.renderState()
+	if !state.active {
+		t.Fatal("图表的保留层没有启用")
+	}
+	m := a.mapper()
+	x, y := m.w*0.3+a.bounds.X, m.y(p.SL)+a.bounds.Y
+	mt5TestStopOpen(t, a, p.Ticket, mt5StopSL)
+	tt.Press(testPoint(x, y), 0)
+	tt.Frame()
+	key := fmt.Sprintf("mt5-stop-%d-%d", p.Ticket, mt5StopSL)
+	last, paints := float32(-1), state.paints
+	for i := 1; i <= 8; i++ {
+		tt.MoveTo(testPoint(x, y+float32(i*7)))
+		tt.Frame()
+		painted := paints != state.paints
+		paints = state.paints
+		if !painted {
+			t.Fatalf("第 %d 次移动之后基图没有重画：手上的止损是 %v，画上的是上一次的 %v",
+				i, s.StopCarry.Price, s.StopLevels[0].Price)
+		}
+		var lv mt5PosStop
+		for _, q := range s.StopLevels {
+			if q.Which == mt5StopSL {
+				lv = q
+			}
+		}
+		if !closeEnough(lv.Price, s.StopCarry.Price) {
+			t.Fatalf("画上的止损在 %v，手上的是 %v", lv.Price, s.StopCarry.Price)
+		}
+		line, ok := s.mt5LineOf(mt5LineStop, key)
+		if !ok || line.TagY < 0 {
+			t.Fatalf("第 %d 次移动之后这条线没有标签", i)
+		}
+		if math.Abs(float64(line.TagY-line.Y)) > 0.5 {
+			t.Fatalf("第 %d 次移动：标签站在 %v，线在 %v —— 标签给旁边的信息条让位了", i, line.TagY, line.Y)
+		}
+		if last >= 0 && line.TagY <= last {
+			t.Fatalf("第 %d 次移动：线一直往下拖，标签却从 %v 跳到 %v", i, last, line.TagY)
+		}
+		last = line.TagY
+	}
+	tt.Release(testPoint(x, y+56))
 }

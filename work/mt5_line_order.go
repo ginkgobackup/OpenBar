@@ -137,11 +137,11 @@ func mt5ProfitAtChart(sp mt5trade.Spec, p mt5trade.Position, price float64) (flo
 	return mt5ProfitAt(sp, p, mt5ServerPrice(sp, p, price))
 }
 
-// mt5LineKind is the order a box's entry asks for: market where the entry
+// mt5LineOrderKind is the order a box's entry asks for: market where the entry
 // sits within the spread of the quote, a stop order beyond it, a limit order
 // short of it. entry is the price the server would fill at. False without a
 // quote to measure against.
-func mt5LineKind(sp mt5trade.Spec, side mt5trade.Side, entry float64) (mt5trade.Kind, bool) {
+func mt5LineOrderKind(sp mt5trade.Spec, side mt5trade.Side, entry float64) (mt5trade.Kind, bool) {
 	ref := sp.Bid
 	if side == mt5trade.Buy {
 		ref = sp.Ask
@@ -218,7 +218,7 @@ func (a *application) mt5LineRequest(d *drawing) (mt5trade.Request, error) {
 	}
 	entry, sl, tp = mt5LinePrices(s.Spec, side, entry, sl, tp)
 	entry, sl, tp = mt5LinePrice(s.Spec, entry), mt5LinePrice(s.Spec, sl), mt5LinePrice(s.Spec, tp)
-	kind, quoted := mt5LineKind(s.Spec, side, entry)
+	kind, quoted := mt5LineOrderKind(s.Spec, side, entry)
 	if !quoted {
 		return mt5trade.Request{}, errors.New(lang.T("还没有行情报价，无法判断画线入场价的委托类型"))
 	}

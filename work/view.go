@@ -172,6 +172,11 @@ func (a *application) bumpMT5Tags() {
 	if a.mt5Tags == nil {
 		return
 	}
+	// The rows are about to be made anew, so whatever the pointer was in is
+	// made anew with them: the hover it had goes with the elements it was on,
+	// and the one it is on next says so again (mt5TagButtons). A hold left over
+	// a build would hold every build after it.
+	a.mt5View().HoverButtons = false
 	a.mt5Tags.Update(func(v int) int { return v + 1 })
 }
 
@@ -241,7 +246,34 @@ func (a *application) postBumpMT5(m mt5Bump) {
 // mt5HoldsBump is whether what the panel owes waits for the pointer rather
 // than being built on the next frame.
 func (a *application) mt5HoldsBump() bool {
-	return a.mt5PanelHeld() || (a.mt5PointerOnPanel() && !a.mt5BumpForced && !a.ptrPanelTouched) || (a.ptrDown && !a.ptrChart)
+	if a.mt5BumpForced || a.ptrPanelTouched {
+		return a.mt5PanelHeld() || (a.ptrDown && !a.ptrChart)
+	}
+	// A hand on the panel and a hand on a tag are the same hand: what either
+	// is pressing is the element of the build it was made in, and a build
+	// under it is a press the release never finds. A tag is the one that can
+	// be held, since where it stands is the paint's to say — the row follows
+	// it through mt5FollowsPaint rather than being built where it stood — so
+	// a tag whose build waits is still a tag that follows its line.
+	return a.mt5PanelHeld() || a.mt5PointerOnPanel() || a.mt5PointerOnTags() || (a.ptrDown && !a.ptrChart)
+}
+
+// mt5PointerOnTags is whether the pointer is reading a tag laid over the
+// market — a pill, a stop's, a pair's, a reduce line's, or the buttons under
+// one of them: the things that offer something to press, and let the presses
+// through to the chart so that the lines under them can be taken.
+func (a *application) mt5PointerOnTags() bool {
+	s := a.mt5View()
+	return s.HoverTag || s.HoverButtons || s.HoverPill != 0 || s.HoverStop != 0
+}
+
+// mt5TagButtons is the pointer of the engine entering and leaving the row of
+// buttons under a tag. It is not a read of the chart's pointer: the buttons
+// take the pointer themselves, and the chart stops hearing it the moment the
+// hand is on one — so this is the only thing that says where the hand is, and
+// a build asked for by the market waits for it to leave (mt5PointerOnTags).
+func (a *application) mt5TagButtons(in bool) {
+	a.mt5View().HoverButtons = in
 }
 
 // postBumpMT5Forced asks for a build the pointer's being on the panel does not
@@ -318,6 +350,9 @@ func (a *application) render() {
 	}
 	if a.mt5Tags == nil {
 		a.mt5Tags = ui.NewSignal(0)
+	}
+	if a.mt5Places == nil {
+		a.mt5Places = ui.NewSignal(0)
 	}
 	ui.Watch(func() float32 { return c.Size().Get().Width }, func(w, _ float32) { a.winW = w })
 	ui.Watch(func() float32 { return float32(styleSignal.Get().Zoom) }, func(_, _ float32) { c.SetZoom(float32(a.uiZoom())) })
@@ -811,7 +846,7 @@ func (a *application) streamState(t *ui.Theme, k palette) (string, mygostyle.Col
 // all, the order bar when it is the page's row rather than a chart's.
 func (a *application) chartArea(t *ui.Theme, k palette) {
 	area := ui.Box().Key("chart-area").Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(0))
-	ui.Watch(area.Size().Get, func(_, _ ui.Size) { a.area = a.chartAreaOf(area.Bounds()) })
+	ui.Watch(area.Size().Get, func(_, _ ui.Size) { a.setArea(a.chartAreaOf(area.Bounds())) })
 	// The pointer is over the charts only with nothing on top of them: a
 	// dialog's backdrop takes the hover, though the pointer is inside them.
 	area.OnHover(func(in bool) { a.onCharts = in })
@@ -825,7 +860,13 @@ func (a *application) chartArea(t *ui.Theme, k palette) {
 			// Over all the charts, once: the bar of favorite tools and the
 			// notices of the indicators folder.
 			fav := modelValue(a, func() string { return strings.Join(a.set.FavTools, "|") + fmt.Sprint(a.favOn(), a.set.FavTop) })
-			ui.Dynamic(func() { fav.Get(); charts.Size().Get(); a.area = a.chartAreaOf(charts.Bounds()); a.favBar(t, k) })
+			// The charts' box is already the area with the bands taken off it
+			// (they are its siblings, not its content), so it is the area as it
+			// is: subtracting them again, as chartAreaOf does for the page it is
+			// given, would put every panel a band's height too low and cut the
+			// area short by the same — and the two answers would take turns,
+			// since both are written on a resize.
+			ui.Dynamic(func() { fav.Get(); charts.Size().Get(); a.setArea(charts.Bounds()); a.favBar(t, k) })
 			type notifications struct {
 				rows      [3]notice
 				saveError string
@@ -841,6 +882,9 @@ func (a *application) chartArea(t *ui.Theme, k palette) {
 			a.mt5Revision.Get()
 			a.mt5TopAccountPanel(t, k)
 			a.mt5TopReducePanel(t, k)
+			// The question last, over the panels it is about: the order is
+			// confirmed before the positions behind it are looked at again.
+			a.mt5TopConfirmPanel(t, k)
 		})
 	})
 }
@@ -859,6 +903,25 @@ func (a *application) chartAreaOf(r ui.Rect) ui.Rect {
 		r.H -= h
 	}
 	return r
+}
+
+// setArea records the area the charts were laid out in.
+//
+// A page built anew reports its boxes at no size before the frame gives them
+// one, and the bands are built from this area in that same build: a write of
+// nothing is a band of the page's width read as the narrowest width there is,
+// three rows of controls tall. It then stands over the chart the press was on,
+// the pointer at the maximize button falls inside it, and the build that would
+// have put it right is held for as long as the hand is on it (mt5HoldsBump) —
+// the band stays three rows tall until the pointer is taken off the band that
+// was never that tall. So the last area a frame did lay out stands until the
+// next one is known, which is the area every reader between two frames already
+// reads the boxes of (postBumpMT5).
+func (a *application) setArea(r ui.Rect) {
+	if r.W <= 0 || r.H <= 0 {
+		return
+	}
+	a.area = r
 }
 
 // cellBox is a chart of the layout, in its box: the chart drawn by

@@ -66,8 +66,10 @@ func init() {
 		"没有止损止盈":                 "No stops",
 
 		// The lines drawn on the chart for the next order: the stop says
-		// which way it goes, and the target stands on the other side.
+		// which way it goes, and the target stands on the other side. The bar
+		// names them in one word, 画线.
 		"画线下单":           "Draw order lines",
+		"画线|Draw line":   "Draw line",
 		"取消画线":           "Cancel the lines",
 		"按画线下单":          "Send the drawn order",
 		"还没有行情报价，无法画线":   "No quote yet, so there is nothing to draw the lines around",
@@ -76,7 +78,7 @@ func init() {
 		"止损线：先在信息条上解锁，再按住拖动，松手放下；在现价下方是买多，在上方是卖空": "Stop line: unlock it on the info tag first, then hold and drag it, letting go to put it down; under the price it is a long, over it a short",
 		"止盈线：先在信息条上解锁，再按住拖动，松手放下；要在现价的另一侧":        "Target line: unlock it on the info tag first, then hold and drag it, letting go to put it down; it belongs on the other side of the price",
 		"解锁：按下这把锁，之后才能拖动这条线":                      "Unlock: press this padlock, and the line can then be dragged",
-		"已解锁：可以拖动这条线；落线自动上锁，移开信息条也会上锁":            "Unlocked: the line can be dragged; dropping it locks it again, so does moving the pointer off the tag",
+		"已解锁：可以拖动这条线；落线自动上锁，放着不动一会儿也会上锁":          "Unlocked: the line can be dragged; dropping it locks it again, and so does leaving it alone for a moment",
 		"止损 %s":    "Stop %s",
 		"止盈 %s":    "Target %s",
 		"盈亏比 1:%s": "R:R 1:%s",
@@ -120,6 +122,11 @@ func init() {
 		"已平仓 #%d，成交价 %s":                    "Closed #%d at %s",
 		"#%d 只平掉了 %s 手，还剩 %s 手":             "#%d: only %s lots closed, %s lots still open",
 		"%s 离现价不足 %d 点，本品种要求至少这么远":          "%s is closer than %d points to the quote, which this market does not allow",
+		// A waiting order is filled at its own price, so its stop and target
+		// are judged against that price rather than the quote.
+		"%s 要高于挂单价 %s":   "%s has to be above the order's price of %s",
+		"%s 要低于挂单价 %s":   "%s has to be below the order's price of %s",
+		"%s 离挂单价不足 %d 点": "%s is closer than %d points to the order's price",
 
 		// Which position a close shuts is the whole of what the trader picks:
 		// the list names each by its ticket, and the pill's ✕ asks twice.
@@ -437,8 +444,10 @@ func init() {
 		"改挂单的止损止盈时出错，详见 crash.log": "#%d's stops could not be changed; see crash.log",
 		"这张挂单已经不在了":                "That pending order is gone",
 
-		// 画线挂单: one line becomes a real pending order at its price.
+		// 画线挂单: one line becomes a real pending order at its price. The
+		// bar names it in one word, 挂单.
 		"画线挂单":          "Pending line",
+		"挂单|Pending":    "Pending",
 		"取消挂单":          "Cancel the line",
 		"放弃挂单":          "Drop the order",
 		"挂单 %s":         "Order %s",
@@ -490,15 +499,10 @@ func init() {
 		"下单工具栏":     "Order toolbar",
 		"下单栏形态":     "Order bar shape",
 		"MT5 下单栏形态": "MT5 order bar shape",
-		"换了就是换了，不用确认。浮在图上的一种都能按住拖走；顶部通栏和底部通栏各占页面一行、横跨所有图表；窗格放不下时按横条画，控件一个不少。": "The press is the change — nothing to confirm. Every shape that floats over the chart can be dragged aside; the top and bottom bands each take a row of the page and span every chart; one the pane has no room for is drawn as the strip, with no control missing.",
-		"横条":         "Strip",
-		"顶部通栏":       "Top band",
-		"底部通栏":       "Bottom band",
-		"竖排导轨":       "Rail",
-		"订单卡片":       "Ticket card",
-		"边缘胶囊":       "Capsule",
-		"更多下单设置":     "More order settings",
-		"手数、画线、持仓管理": "Size, line orders, positions",
+		"换了就是换了，不用确认。横条浮在图上，按住可以拖走；顶部通栏和底部通栏各占页面一行、横跨所有图表。": "The press is the change — nothing to confirm. The strip floats over the chart and can be dragged aside; the top and bottom bands each take a row of the page and span every chart.",
+		"横条":   "Strip",
+		"顶部通栏": "Top band",
+		"底部通栏": "Bottom band",
 
 		// A send that timed out may have been taken.
 		"下单结果未知（%v）：服务器可能已经收到，先看持仓和挂单，不要直接重发": "The order's outcome is unknown (%v): the server may already have it — check the positions and pending orders before sending again",

@@ -53,7 +53,7 @@ func TestMT5LineKindFollowsTheEntry(t *testing.T) {
 		{"a sell over it", mt5trade.Sell, 2001.00, mt5trade.Limit},
 		{"a sell under it", mt5trade.Sell, 1999.00, mt5trade.Stop},
 	} {
-		got, ok := mt5LineKind(sp, tc.side, tc.entry)
+		got, ok := mt5LineOrderKind(sp, tc.side, tc.entry)
 		if !ok {
 			t.Errorf("%s: no kind worked out", tc.name)
 			continue
@@ -62,7 +62,7 @@ func TestMT5LineKindFollowsTheEntry(t *testing.T) {
 			t.Errorf("%s: kind %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	if _, ok := mt5LineKind(sp, mt5trade.Buy, 0); ok {
+	if _, ok := mt5LineOrderKind(sp, mt5trade.Buy, 0); ok {
 		t.Error("a kind was worked out without a quote or an entry")
 	}
 }

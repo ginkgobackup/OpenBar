@@ -21,7 +21,6 @@ type mt5BarLayout struct {
 	Split   bool // even that row is too narrow for the buttons that send: they take a row of their own under the fields
 	Compact bool // the two 画线 switches are their icons alone
 	Brief   bool // the account and the order give up their extra words
-	Fill    bool // the order's field takes the whole row, for the shape that gives it one
 }
 
 // The widths are the strip's own figures, measured on it: 900 points hold
@@ -142,30 +141,21 @@ func (a *application) mt5TradingBar(t *ui.Theme, k palette) {
 		a.mt5NoticeAt(t, k, box)
 		return
 	}
-	// The shape the settings ask for, or the strip where the plot has no room
-	// for it: every shape is the same ten controls, so a chart too small
-	// for the one chosen still has all of them. The two bands are not among
-	// them: each is drawn once by the page, along its own edge, so no chart
-	// draws either.
+	// The shape the settings ask for: the strip in the plot, or the band the
+	// page draws along its own edge, which no chart draws. The two bands are
+	// the page's own rows — each spans every chart at once — so a chart has
+	// nothing to draw when one is chosen.
 	if a.mt5BarPageOn() {
 		return
 	}
-	switch style, box := a.mt5BarShown(); style {
-	case mt5BarRail:
-		a.mt5BarRailDraw(t, k, box)
-	case mt5BarCard:
-		a.mt5BarCardDraw(t, k, box)
-	case mt5BarCapsule:
-		a.mt5BarCapsuleDraw(t, k, box)
-	default:
-		a.mt5BarStripDraw(t, k, box)
-	}
+	_, box := a.mt5BarShown()
+	a.mt5BarStripDraw(t, k, box)
 }
 
 // mt5BarStripDraw is the strip: one row of controls, two when the plot is too
 // narrow for one, three when it is too narrow for the buttons that send as
-// well. It is the shape every other one falls back to, and the one whose
-// widths the others' were measured against.
+// well. It is the shape a layout of one chart keeps in the plot, and the one
+// whose widths the bands' were measured against.
 func (a *application) mt5BarStripDraw(t *ui.Theme, k palette, box mt5BarBox) {
 	width := box.W
 	l := mt5BarLayoutFor(width)
@@ -174,7 +164,7 @@ func (a *application) mt5BarStripDraw(t *ui.Theme, k palette, box mt5BarBox) {
 	if h <= 0 {
 		h = box.H
 	}
-	left, top := a.mt5BarDrag(panel, box, h, "strip")
+	left, top := a.mt5BarDrag(panel, box, h)
 	panel.Style(mygostyle.Left(left), mygostyle.Top(top)).Children(func() {
 		a.mt5BarStripRows(t, k, l)
 	})
@@ -247,12 +237,10 @@ func (a *application) mt5PositionHandles(t *ui.Theme, k palette) {
 // promise, on a bar that spans the page, that the strip makes inside a plot.
 func (a *application) mt5BarSwitches(t *ui.Theme, k palette, l mt5BarLayout) {
 	replayDivider(k, l.Compact)
-	// The pin is left off the bands: a band is the page's row and spans every
-	// chart already, so there is no place for it to stay — pinning it could
-	// only change which market 买入 sends to, and the chart being worked in
-	// says that on its own. The pin belongs to the shapes that stand in one
-	// plot, where being carried off to the next chart is what it prevents.
-	if a.shownCells() > 1 && !a.mt5BarPageOn() {
+	// The pin is on every shape, the bands included: a band is the page's row,
+	// so pinning it does not move it, but the market it reads and orders is one
+	// chart's, and a press on another chart is what the pin holds it against.
+	if a.shownCells() > 1 {
 		a.mt5BarPin(t, k, 28)
 	}
 	a.mt5BarIcon(t, k, "mt5-bar-hide", lang.T("隐藏工具条"),
@@ -311,6 +299,7 @@ func (a *application) mt5ReduceOpenButton(t *ui.Theme, k palette) {
 		defer a.publishUI()
 		a.mt5ReduceOpen(!s.Reduce.Open)
 	})
+	a.mt5AnchorOn(mt5PanelReduce, m)
 }
 
 // mt5BarIcon is one of the bar's square handles: quiet at rest, a soft wash
@@ -420,9 +409,9 @@ var (
 // not given this time: those are the words the next press is made against.
 const mt5NoticeFor = 8 * time.Second
 
-// The notice itself is drawn by mt5NoticeAt, which knows the box the shape
-// left for it: a rail says its words beside it and a docked row says them
-// under it, so where they go is the shape's to decide and not the strip's.
+// The notice itself is drawn by mt5NoticeAt, which knows the box the bar leaves
+// for it: the strip's words stand over it, and a band's under or over its own
+// row, so where they go is the shape's to decide and not the notice's.
 
 // mt5AccountPill names the account an order goes to and opens the account
 // panel. The money is not printed here: it moves while it is read, it is in
@@ -480,6 +469,7 @@ func (a *application) mt5AccountPill(t *ui.Theme, k palette, l mt5BarLayout) {
 			a.refreshMT5()
 		}
 	})
+	a.mt5AnchorOn(mt5PanelAccount, b)
 }
 
 // mt5AccountDot is the account's own color: the demo's up, the live account's
@@ -544,6 +534,15 @@ func (a *application) mt5OrderSends(t *ui.Theme, k palette, l mt5BarLayout) {
 		// and what is sent for it are in one place.
 		a.mt5LineTPSwitch(t, k, "mt5-line-tp-bar", 28, padX, 12.5)
 		a.mt5LineSendButton(t, k, padX)
+		return
+	}
+	if s.PendLine != nil {
+		// A line being drawn is the order: a buy or a sell pressed at the quote
+		// would send an order the trader is not drawing, and the press the hand
+		// is looking for is the one that sends the line on the chart. So the
+		// bar sends the draft in the place the two stood, and the two are not
+		// drawn while it does.
+		a.mt5PendLineSendButton(t, k, padX, l.Split)
 		return
 	}
 	// A size worked out from a risk or a leverage is written on the button
@@ -733,15 +732,347 @@ func (a *application) mt5PanelHand(key string, at ui.Point) *mt5PanelHand {
 // the frame lays it out, so the height a place is worked out from has to be
 // kept.
 //
-// The measure is kept for the panel's name, and the bar's shapes go by a name
-// each: the strip's row is nothing the card can be bounded by, and a height
-// carried from one shape to another is a bound the other is put outside of.
+// The measure is kept for the panel's name: the strip's row is nothing the
+// account panel can be bounded by, and a height carried from one panel to
+// another is a bound the other is put outside of.
 func (a *application) mt5PanelHeight(key string, panel ui.Element, at ui.Point) float32 {
 	hand := a.mt5PanelHand(key, at)
 	if h := panel.Bounds().H; h > 0 {
 		hand.H = h
 	}
 	return hand.H
+}
+
+// The panels the bar opens, by the name their place and their drag are kept
+// under: the account's window, the one that acts on what is open, and the
+// order's confirmation.
+const (
+	mt5PanelAccount = "mt5-account"
+	mt5PanelReduce  = "mt5-reduce"
+	mt5PanelConfirm = "mt5-confirm"
+)
+
+// mt5PanelOrder is the panels in the order they are put: the one being opened
+// steps aside for the ones before it, so that two open at once are two panels
+// and not one over the other.
+var mt5PanelOrder = [...]string{mt5PanelAccount, mt5PanelReduce, mt5PanelConfirm}
+
+// mt5PanelOpened says whether a panel is being drawn now and was not drawn on
+// the frame before: the frame it is opened on, which is the one that puts it
+// back at the handle that opened it rather than where the pointer left it the
+// time before. A panel that remembered a drag is a panel that opens somewhere
+// the trader never looked for it.
+func (a *application) mt5PanelOpened(key string, shown bool) bool {
+	if a.mt5PanelOn == nil {
+		a.mt5PanelOn = make(map[string]bool, len(mt5PanelOrder))
+	}
+	was := a.mt5PanelOn[key]
+	a.mt5PanelOn[key] = shown
+	return shown && !was
+}
+
+// mt5PanelReopen drops the pointer's hold on a panel's place, so the panel
+// opens at its handle again. All three are dropped — the place it was snapped
+// to, the offset the place is worked out from, and the pose the panel is
+// painted at — since a panel left with any of them remembers the drag.
+func (a *application) mt5PanelReopen(key string, at *ui.Point) {
+	*at = ui.Point{}
+	delete(a.mt5Snap, key)
+	if hand := a.panelAt[key]; hand != nil {
+		hand.Off.Set(ui.Point{})
+	}
+}
+
+// mt5AnchorOn keeps the box a handle of the bar was drawn in, for the panel it
+// opens to stand at: the handle moves with the shape's own drag and with the
+// page's band, and where it stands is the shape's to say rather than the
+// layout's.
+func (a *application) mt5AnchorOn(key string, el ui.Element) ui.Element {
+	return el.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		if a.mt5Anchors == nil {
+			a.mt5Anchors = make(map[string]ui.Rect, 4)
+		}
+		_, known := a.mt5Anchors[key]
+		a.mt5Anchors[key] = r
+		if !known {
+			// The frame that first measures a handle is the frame before the
+			// one that can put a panel beside it: the panel built before the
+			// bar was ever painted has no handle to stand at, and it is asked
+			// for again rather than waiting for the next press.
+			a.postBumpMT5(mt5BumpBar)
+		}
+	})
+}
+
+// mt5AnchorOf is the handle a panel stands at: the account's pill, the door of
+// the positions panel, and the button that sent the order being confirmed —
+// 买 or 卖, whichever side the order is.
+func (a *application) mt5AnchorOf(panel string) string {
+	if panel != mt5PanelConfirm {
+		return panel
+	}
+	if s := a.mt5View(); s.Pending != nil && s.Pending.Request.Side == mt5trade.Sell {
+		return "mt5-sell"
+	}
+	return "mt5-buy"
+}
+
+// mt5PanelOff is how far the pointer has taken a panel from the place the
+// layout gives it.
+func (a *application) mt5PanelOff(key string) ui.Point {
+	s := a.mt5View()
+	switch key {
+	case mt5PanelAccount:
+		return s.AccountAt
+	case mt5PanelReduce:
+		return s.Reduce.PanelAt
+	case mt5PanelConfirm:
+		return s.ConfirmAt
+	}
+	return ui.Point{}
+}
+
+// mt5PanelIsOpen is whether a panel is on screen, asked of the state rather
+// than of the frame: what is open is what the place of the next one keeps clear
+// of.
+func (a *application) mt5PanelIsOpen(key string) bool {
+	s := a.mt5View()
+	switch key {
+	case mt5PanelAccount:
+		return s.Open
+	case mt5PanelReduce:
+		return s.Reduce.Open
+	case mt5PanelConfirm:
+		return s.Pending != nil
+	}
+	return false
+}
+
+// mt5PanelTall is how tall a panel was drawn the last time it was: the height a
+// place has to be worked out from before the panel that answers it is built.
+func (a *application) mt5PanelTall(key string, at ui.Point) float32 {
+	return a.mt5PanelHand(key, at).H
+}
+
+// mt5PanelSize is how big one of the panels comes to in a room roomW across:
+// its own width where the room holds it and the room less a little air where it
+// does not, and as tall as it was drawn the last time it was. It is the box a
+// panel opening beside it steps aside for, near enough that the air is counted
+// once.
+func (a *application) mt5PanelSize(key string, roomW float32) (float32, float32) {
+	own := float32(380)
+	switch key {
+	case mt5PanelReduce:
+		own = mt5ReducePanelWidth
+	case mt5PanelConfirm:
+		own = 340
+	}
+	return min(own, roomW-16), a.mt5PanelTall(key, a.mt5PanelOff(key))
+}
+
+// mt5PanelSpace is the room the panels that hang over the charts are placed in:
+// how wide and tall it is, and where its own zero stands in the window. The
+// page for a panel over a layout, the plot for one that stands on a chart of
+// its own — the two are also the difference of the points a panel's Left and
+// its Top are read in, which is why a box the paint measured has to be brought
+// back to them.
+func (a *application) mt5PanelSpace(pageWide bool) (ox, oy, w, h float32) {
+	if pageWide {
+		// The page's own box begins a band above the charts when the bar is the
+		// top one: the panels hang under that row rather than under the first
+		// candle, and the row is where their room begins.
+		var bandH float32
+		if a.mt5TopBandOn() {
+			bandH = mt5BandH(a.area.W)
+		}
+		return a.area.X, a.area.Y - bandH, a.area.W, a.area.H + bandH + a.mt5BottomBandRoom()
+	}
+	if cl := a.cell; cl != nil && cl.chartEl.Valid() {
+		// The chart's own box, which is the box the panel is drawn in: its foot
+		// is the chart's edge, and the time axis is a wall inside it. A panel
+		// set from the plot's foot instead would have to be moved down by the
+		// axis's own height, which is a number the paint does not give.
+		r := cl.chartEl.Bounds()
+		return r.X, r.Y, a.plotW, r.H
+	}
+	return 0, 0, a.plotW, a.plotH
+}
+
+// mt5PanelWalls is where the panels may not go: the page's own rows where the
+// bar is one of them, the time axis of the plot where it is the plot's, and the
+// room's edges either way.
+func (a *application) mt5PanelWalls(pageWide bool, roomH float32) (top, bottom float32) {
+	top, bottom = 8, roomH-8
+	if !pageWide {
+		return top, max(bottom-float32(timeH), top)
+	}
+	if a.mt5TopBandOn() {
+		top = mt5BandH(a.area.W) + 8
+	}
+	if a.mt5BottomBandOn() {
+		bottom = roomH - mt5BandH(a.area.W) - 8
+	}
+	return top, max(bottom, top)
+}
+
+// mt5BarRow is the toolbar's own row, in the points the panels are placed in:
+// where its top edge is and where its bottom edge is. A band is the page's row
+// and its edges are the page's; a shape that floats in a plot is where that
+// shape was left, which is the only place that keeps a panel off the toolbar it
+// hangs from.
+func (a *application) mt5BarRow(pageWide bool, oy, roomH float32) (top, bottom float32) {
+	bandH := mt5BandH(a.area.W)
+	switch {
+	case pageWide && a.mt5TopBandOn():
+		return 0, bandH
+	case pageWide && a.mt5BottomBandOn():
+		return roomH - bandH, roomH
+	}
+	_, box := a.mt5BarShown()
+	y := box.Y + a.mt5View().BarAt.Y
+	if pageWide {
+		// The shape's box is in the chart's own points and the panel is placed
+		// in the page's: the chart the bar stands on is the difference.
+		if cl := a.mt5BarCell(); cl != nil && cl.chartEl.Valid() {
+			y += cl.chartEl.Bounds().Y - oy
+		}
+	}
+	return y, y + box.H
+}
+
+// mt5MagnetAt is where a panel stands with nothing to step aside for: across,
+// the middle of the handle that opened it — a panel opened beside the press
+// that opened it is one whose next press is under the hand that made it; down,
+// on the side of the toolbar's row that has the room for it, 6 points off that
+// row — over the row for a shape at the pane's foot, under it for a page band.
+func (a *application) mt5MagnetAt(key string, w, h, ox, roomW, roomH, wallTop, wallBot, barTop, barBot float32) mt5Stand {
+	x := (roomW - w) / 2
+	if box, ok := a.mt5Anchors[a.mt5AnchorOf(key)]; ok && box.W > 0 {
+		x = box.X - ox + box.W/2 - w/2
+	}
+	x = min(max(x, 8), max(roomW-w-8, 8))
+	// Over the row where the room over it holds a panel at all, under it where
+	// it does not: a page's top band has nothing above it, and a shape at the
+	// pane's foot has the whole plot above it.
+	if barTop-6 >= wallTop {
+		// The near edge is the row's, whatever the panel's height: a panel
+		// taller than the room over the row reaches out of it and is clipped
+		// there, rather than being pushed down over the toolbar by a height it
+		// only knows after the frame that draws it.
+		foot := roomH - (barTop - 6)
+		return mt5Stand{X: x, Foot: max(foot, 8), Top: roomH - foot - h}
+	}
+	top := barBot + 6
+	if h > 0 {
+		top = min(top, wallBot-h)
+	}
+	return mt5Stand{X: x, Top: max(top, wallTop)}
+}
+
+// mt5Stand is where a panel stands: across, and either the room's foot or its
+// top, whichever edge the toolbar's row leaves it hanging from.
+type mt5Stand struct {
+	X, Top, Foot float32
+}
+
+// place is the panel's place as a style. The edge nearest the row is the one
+// the panel is set by, since that is the edge its own height cannot move: the
+// frame that draws it is the frame that first finds out how tall it is, and a
+// panel set from its far edge would be drawn in the wrong place until the
+// height came back.
+func (s mt5Stand) place() mygostyle.Attr {
+	if s.Foot > 0 {
+		return mygostyle.Bottom(s.Foot)
+	}
+	return mygostyle.Top(s.Top)
+}
+
+// mt5SnapPlace is where a panel was snapped to, and which room it was snapped
+// in: a place worked out over a layout is not a place in one chart's plot, so a
+// panel that changes rooms is snapped again.
+type mt5SnapPlace struct {
+	At   ui.Point
+	Foot float32
+	Page bool
+}
+
+// mt5Place is where one of the panels the bar opens stands while it is open:
+// beside the handle that opened it, clear of the page's own rows and of a panel
+// already open. It is worked out once, on the frame it is opened on, and kept
+// until it is shut.
+//
+// Once and not every frame: a panel hangs off the toolbar's row, which moves
+// when the row moves, but the panel's own height moves the far edge of it —
+// and the frame that draws a panel is the frame that first finds out how tall
+// it is. Snapped once, a panel does not slide under the pointer when it grows
+// a row.
+func (a *application) mt5Place(key string, w, h float32) mt5Stand {
+	pageWide := a.mt5PanelsPageWide()
+	ox, oy, roomW, roomH := a.mt5PanelSpace(pageWide)
+	wallTop, wallBot := a.mt5PanelWalls(pageWide, roomH)
+	keep := func(s mt5Stand) mt5Stand {
+		s.X = min(max(s.X, 8), max(roomW-w-8, 8))
+		if s.Foot > 0 {
+			s.Top = roomH - s.Foot - h
+		}
+		s.Top = min(max(s.Top, wallTop), max(wallBot-h, wallTop))
+		return s
+	}
+	if p, ok := a.mt5Snap[key]; ok && p.Page == pageWide {
+		return keep(mt5Stand{X: p.At.X, Top: p.At.Y, Foot: p.Foot})
+	}
+	barTop, barBot := a.mt5BarRow(pageWide, oy, roomH)
+	if _, ok := a.mt5Anchors[a.mt5AnchorOf(key)]; !ok {
+		// No handle has been drawn yet, so there is nothing to stand beside:
+		// the panel is put at the top of the room and snapped on the frame the
+		// handle is measured on. Nothing is written down, so nothing sticks.
+		return keep(mt5Stand{X: (roomW - w) / 2, Top: wallTop})
+	}
+	st := a.mt5MagnetAt(key, w, h, ox, roomW, roomH, wallTop, wallBot, barTop, barBot)
+	// Clear of what is already open: the panel being opened steps aside, and
+	// never the ones the trader is reading.
+	for _, name := range mt5PanelOrder {
+		if name == key || !a.mt5PanelIsOpen(name) {
+			continue
+		}
+		pw, ph := a.mt5PanelSize(name, roomW)
+		if pw <= 0 || ph <= 0 {
+			continue
+		}
+		other := mt5Stand{}
+		if p, ok := a.mt5Snap[name]; ok && p.Page == pageWide {
+			other = mt5Stand{X: p.At.X, Top: p.At.Y, Foot: p.Foot}
+		} else {
+			other = a.mt5MagnetAt(name, pw, ph, ox, roomW, roomH, wallTop, wallBot, barTop, barBot)
+		}
+		at := a.mt5PanelOff(name)
+		other.X, other.Top = other.X+at.X, other.Top+at.Y
+		other.Foot = 0
+		if !mt5RectsCross(st.X, st.Top, w, h, ui.Rect{X: other.X, Y: other.Top, W: pw, H: ph}) {
+			continue
+		}
+		if other.Top+ph+8+h <= wallBot {
+			st = mt5Stand{X: st.X, Top: other.Top + ph + 8}
+		} else {
+			st = mt5Stand{X: st.X, Top: max(other.Top-h-8, wallTop)}
+		}
+	}
+	st = keep(st)
+	if a.mt5Snap == nil {
+		a.mt5Snap = make(map[string]mt5SnapPlace, len(mt5PanelOrder))
+	}
+	a.mt5Snap[key] = mt5SnapPlace{At: ui.Point{X: st.X, Y: st.Top}, Foot: st.Foot, Page: pageWide}
+	return st
+}
+
+// mt5RectsCross is whether a panel at x, y of w by h and a box r share any of
+// the room.
+func mt5RectsCross(x, y, w, h float32, r ui.Rect) bool {
+	return w > 0 && h > 0 && r.W > 0 && r.H > 0 &&
+		x < r.X+r.W && r.X < x+w && y < r.Y+r.H && r.Y < y+h
 }
 
 // mt5PanelHeld is whether the pointer has hold of one of the panels. A panel
@@ -777,46 +1108,61 @@ func (a *application) mt5PanelLetGo() {
 // It is the bar's orders that are asked about: a position is closed from its
 // pill, which asks with its own second press.
 //
-// It is drawn on the chart the order belongs to, which is the active one: a
-// dialog on all eight charts of a layout is eight dialogs to press in, and one
-// of them sends the order twice.
+// It is drawn once: on the chart the order belongs to where the bar is that
+// chart's, and over the page where the panels are the page's — a dialog on all
+// eight charts of a layout is eight dialogs to press in, and one of them sends
+// the order twice.
 func (a *application) mt5ConfirmDialog(t *ui.Theme, k palette) {
-	s := a.mt5View()
-	if s.Pending == nil || a.cell != a.mt5BarCell() {
+	// The page's dialog is the page's, as the account panel is: one order asked
+	// about once, and a dialog is no more the chart's than the order is.
+	if a.mt5PanelsPageWide() {
 		return
 	}
+	s := a.mt5View()
+	if s.Pending == nil || a.cell != a.mt5BarCell() {
+		a.mt5PanelOpened(mt5PanelConfirm, false)
+		return
+	}
+	// Asked again, it is asked at the button that sent it rather than wherever
+	// it was dragged to the time before.
+	if a.mt5PanelOpened(mt5PanelConfirm, true) {
+		a.mt5PanelReopen(mt5PanelConfirm, &s.ConfirmAt)
+	}
+	w := min(float32(340), a.plotW-16)
+	a.mt5ConfirmCard(t, k, w, a.mt5Place(mt5PanelConfirm, w, a.mt5PanelTall(mt5PanelConfirm, s.ConfirmAt)), a.plotW, a.plotH)
+}
+
+// mt5TopConfirmPanel is the dialog when the panels are the page's: the same
+// question, in the page's own room, standing beside the button that sent the
+// order on the page's own row.
+func (a *application) mt5TopConfirmPanel(t *ui.Theme, k palette) {
+	if !a.mt5PanelsPageWide() {
+		return
+	}
+	s := a.mt5View()
+	if s.Pending == nil {
+		a.mt5PanelOpened(mt5PanelConfirm, false)
+		return
+	}
+	if a.mt5PanelOpened(mt5PanelConfirm, true) {
+		a.mt5PanelReopen(mt5PanelConfirm, &s.ConfirmAt)
+	}
+	w := min(float32(340), a.area.W-24)
+	_, _, roomW, roomH := a.mt5PanelSpace(true)
+	a.mt5ConfirmCard(t, k, w, a.mt5Place(mt5PanelConfirm, w, a.mt5PanelTall(mt5PanelConfirm, s.ConfirmAt)), roomW, roomH)
+}
+
+// mt5ConfirmCard is the dialog itself, at w across and set at x and y: every
+// field the server will be told, and the two buttons that answer it. Where it
+// stands is the caller's, since a dialog over a chart and one over a layout are
+// measured in different points.
+func (a *application) mt5ConfirmCard(t *ui.Theme, k palette, w float32, st mt5Stand, roomW, roomH float32) {
+	s := a.mt5View()
 	p := s.Pending
 	title, sendLabel := lang.T("确认 MT5 下单"), lang.T("确认下单")
-	w := min(float32(340), a.plotW-16)
-	x := max((a.plotW-w)/2, 8)
-	// Anchored to the bar's own top rather than to the plot's middle: the
-	// dialog grew a row when the money joined it, and a dialog placed by a
-	// guess at its height is a dialog that runs under the bar the moment a
-	// row is added. From the bottom it can only grow upwards.
-	//
-	// The pointer moves it, and its drag is an offset on that same bottom
-	// edge for the same reason: the frame that draws it has no height yet,
-	// and one guessed to place it from the top is the guess this anchoring
-	// exists to avoid.
-	// The dialog stands over the bar the shape left, not over where the strip
-	// would have been: a docked row at the pane's lower edge and a rail at its
-	// left are different places to stay clear of.
-	_, bar := a.mt5BarShown()
-	bottom := a.plotH - bar.Y + float32(timeH) + 6
-	panel := ui.Column().Key("mt5-confirm").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Bottom(bottom), mygostyle.Width(w), mygostyle.Padding(16), mygostyle.Gap(6), mygostyle.Radius(10), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.7)), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.32)})).Label(title)
-	// Its height is the previous frame's, which is what the drag's bounds are
-	// held with: where it is drawn from follows the bottom edge either way.
-	h := a.mt5PanelHeight("mt5-confirm", panel, s.ConfirmAt)
-	// A dialog taller than the room the bar leaves goes up against the top of
-	// the plot rather than over it. Placed from the bottom edge alone it grows
-	// upwards past the chart it belongs to, and what a chart of a layout clips
-	// is the whole of the head — the line naming the order, which is the one
-	// thing here that is read rather than pressed.
-	if h > 0 {
-		bottom = min(bottom, max(a.plotH-8-h, 8))
-		panel.Style(mygostyle.Bottom(bottom))
-	}
-	left, _ := a.mt5PanelDrag("mt5-confirm", panel, &s.ConfirmAt, x, a.plotH-bottom-h, w, h, a.plotW, a.plotH)
+	panel := ui.Column().Key(mt5PanelConfirm).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(st.X), mygostyle.Width(w), mygostyle.Padding(16), mygostyle.Gap(6), mygostyle.Radius(10), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.accent.Alpha(0.7)), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.32)})).Label(title)
+	panel.Style(st.place())
+	left, _ := a.mt5PanelDrag(mt5PanelConfirm, panel, &s.ConfirmAt, st.X, st.Top, w, panel.Bounds().H, roomW, roomH)
 	panel.Style(mygostyle.Left(left)).Children(func() {
 		ui.Text(title).Style(mygostyle.FontSize(14), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
 		// The dialog is where the press happens, so it is where the account
@@ -933,22 +1279,33 @@ func (a *application) mt5AccountPanel(t *ui.Theme, k palette) {
 	// The page's panel is drawn by the page: a panel squeezed into one chart of
 	// a layout is the thing the band exists to stop, and it is no smaller for
 	// the shapes that still stand in a plot.
-	if !s.Open || a.cell != a.mt5BarCell() || a.mt5PanelsPageWide() {
+	if a.mt5PanelsPageWide() {
+		return
+	}
+	if !s.Open || a.cell != a.mt5BarCell() {
+		a.mt5PanelOpened(mt5PanelAccount, false)
 		return
 	}
 	if _, ok := mt5SymbolOf(a.symbol); !ok {
+		a.mt5PanelOpened(mt5PanelAccount, false)
 		return
+	}
+	// Opened again, it opens at the pill that opened it rather than where the
+	// pointer left it: the pill is what the press after it looks for.
+	if a.mt5PanelOpened(mt5PanelAccount, true) {
+		a.mt5PanelReopen(mt5PanelAccount, &s.AccountAt)
 	}
 	// The panel fits the chart it stands on rather than the window: a chart of
 	// a layout of eight is 287 points across, and a 380-point panel over it
 	// ends under the price axis.
 	w := min(float32(380), a.plotW-16)
-	x := min(float32(60), a.plotW-w-10)
 	panel := mt5AccountCard(k, w)
 	// The panel stands over the candles it is set against, so the pointer
-	// moves it, as it moves the 持仓管理 panel.
-	left, top := a.mt5PanelDrag("mt5-account", panel, &s.AccountAt, max(x, 8), 60, w, panel.Bounds().H, a.plotW, a.plotH)
-	panel.Style(mygostyle.Left(left), mygostyle.Top(top)).Children(func() {
+	// moves it, as it moves the 持仓管理 panel. It begins beside the pill that
+	// opened it, clear of the toolbar's own row.
+	st := a.mt5Place(mt5PanelAccount, w, a.mt5PanelTall(mt5PanelAccount, s.AccountAt))
+	left, _ := a.mt5PanelDrag(mt5PanelAccount, panel, &s.AccountAt, st.X, st.Top, w, panel.Bounds().H, a.plotW, a.plotH)
+	panel.Style(mygostyle.Left(left), st.place()).Children(func() {
 		a.mt5AccountPanelBody(t, k, w)
 	})
 }
@@ -971,27 +1328,26 @@ func (a *application) mt5PanelsPageWide() bool {
 // 380-point panel, and its rows of words wrap in what is left.
 func (a *application) mt5TopAccountPanel(t *ui.Theme, k palette) {
 	s := a.mt5View()
-	if !s.Open || !a.mt5PanelsPageWide() {
+	if !a.mt5PanelsPageWide() {
 		return
 	}
+	if !s.Open {
+		a.mt5PanelOpened(mt5PanelAccount, false)
+		return
+	}
+	// As on a chart of its own: opened again, it opens at the pill.
+	if a.mt5PanelOpened(mt5PanelAccount, true) {
+		a.mt5PanelReopen(mt5PanelAccount, &s.AccountAt)
+	}
 	w := min(float32(380), a.area.W-24)
-	// Under the band's own row, or at the page's top when a shape of the
-	// chart's is asked for and the bar stands in the plot.
-	var bandH float32
-	if a.mt5TopBandOn() {
-		bandH = mt5BandH(a.area.W)
-	}
-	top := bandH + 6
-	if bandH == 0 {
-		top = 6
-	}
 	panel := mt5AccountCard(k, w)
 	// Its place is the page's, so the room the pointer drags it in is the
-	// page's too: the band's own row is where it may not go, and the charts
-	// under it are where it stands.
-	left, y := a.mt5PanelDrag("mt5-account", panel, &s.AccountAt, 12, top, w, panel.Bounds().H,
-		a.area.W, a.area.H+bandH+a.mt5BottomBandRoom())
-	panel.Style(mygostyle.Left(left), mygostyle.Top(y)).Children(func() {
+	// page's too: the page's own rows are where it may not go, and the charts
+	// under them are where it stands.
+	_, _, roomW, roomH := a.mt5PanelSpace(true)
+	st := a.mt5Place(mt5PanelAccount, w, a.mt5PanelTall(mt5PanelAccount, s.AccountAt))
+	left, _ := a.mt5PanelDrag(mt5PanelAccount, panel, &s.AccountAt, st.X, st.Top, w, panel.Bounds().H, roomW, roomH)
+	panel.Style(mygostyle.Left(left), st.place()).Children(func() {
 		a.mt5AccountPanelBody(t, k, w)
 	})
 }
@@ -1075,7 +1431,7 @@ func (a *application) mt5AccountPanelBody(t *ui.Theme, k palette, w float32) {
 	replayDivider(k, false)
 	ui.Text(lang.T("下单栏形态")).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))
 	a.mt5BarShapeRow(t, k)
-	ui.Text(lang.T("换了就是换了，不用确认。浮在图上的一种都能按住拖走；顶部通栏和底部通栏各占页面一行、横跨所有图表；窗格放不下时按横条画，控件一个不少。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(w-28))
+	ui.Text(lang.T("换了就是换了，不用确认。横条浮在图上，按住可以拖走；顶部通栏和底部通栏各占页面一行、横跨所有图表。")).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.MaxWidth(w-28))
 }
 
 // mt5LiveRow is the account panel's answer about a real account: locked,

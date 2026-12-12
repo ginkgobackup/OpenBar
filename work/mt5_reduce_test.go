@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 	"testing"
@@ -226,6 +227,53 @@ func TestMT5ReducePanelListsEveryPosition(t *testing.T) {
 	a.publishUI()
 	if got := a.mt5ReducePositions(); len(got) != 2 {
 		t.Fatalf("%d positions listed, want the two of this market", len(got))
+	}
+}
+
+// The band of lines under a position's row is as wide as the panel, and the
+// panel as wide as the chart it stands on: a chart of four in a window leaves
+// a third of one, and the lines do not fit in a row of it. So the band wraps —
+// each line's chip, its wait and its cancel being one block that is never cut
+// in two — rather than running out of the panel and over the chart behind it.
+func TestMT5ReduceChipsWrapInsideThePanel(t *testing.T) {
+	a, tt, own, _ := mt5TestReduce(t)
+	s := a.mt5View()
+	s.Reduce.Lines = nil
+	for i := 0; i < 6; i++ {
+		s.Reduce.Lines = append(s.Reduce.Lines, mt5ReduceLine{
+			Key: fmt.Sprintf("wrap-%d", i), Ticket: own.Ticket, Symbol: own.Symbol,
+			Price: own.PriceNow - float64(i)*0.5, Above: false,
+			IsPercent: true, Volume: float64(50 + i),
+		})
+	}
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	card, ok := tt.Find(lang.T("持仓管理"))
+	if !ok {
+		t.Fatal("the panel is not on the chart")
+	}
+	chip := func(l mt5ReduceLine) ui.Rect {
+		t.Helper()
+		text := lang.F("%s %s @ %s", mt5ReduceLineName(l), mt5ReduceLineSize(l),
+			mt5PriceText(l.Price, s.Spec.Digits))
+		r, ok := tt.Find(text)
+		if !ok {
+			t.Fatalf("the line's chip %q is not in the panel: %v", text, tt.Texts())
+		}
+		return r
+	}
+	first := chip(s.Reduce.Lines[0])
+	last := chip(s.Reduce.Lines[len(s.Reduce.Lines)-1])
+	if last.X+last.W > card.X+card.W+0.5 {
+		t.Fatalf("the last line's chip reaches %.1f, and the panel ends at %.1f", last.X+last.W, card.X+card.W)
+	}
+	if last.Y+last.H > card.Y+card.H+0.5 {
+		t.Fatalf("the last line's chip reaches %.1f, and the panel ends at %.1f", last.Y+last.H, card.Y+card.H)
+	}
+	if last.Y <= first.Y {
+		t.Fatalf("six lines stand in one row of %.1f: the first at %.1f, the last at %.1f",
+			card.W, first.Y, last.Y)
 	}
 }
 
@@ -563,7 +611,10 @@ func TestMT5ReducePanelMovesWhatIsPinnedToIt(t *testing.T) {
 		t.Fatalf("no count of positions to take the panel by: %v", tt.Texts())
 	}
 	x, y := count.X+count.W/2, count.Y+count.H/2
-	const dx, dy = 40.0, 16.0
+	// Leftward: the panel opens beside 持仓管理, which stands at the bar's
+	// right-hand end, so a panel 708 points wide in a plot of 800 has no room
+	// to be put down further right than it opens.
+	const dx, dy = -40.0, 16.0
 	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
 	tt.Press(testPoint(x, y), 0)

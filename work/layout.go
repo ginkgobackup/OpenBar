@@ -133,7 +133,7 @@ func (a *application) charts(t *ui.Theme, k palette, area ui.Element) {
 	root, n := layoutOf(a.set.Layout)
 	n = min(n, len(a.cells))
 	ui.Watch(area.Size().Get, func(_, _ ui.Size) {
-		a.area = area.Bounds()
+		a.setArea(area.Bounds())
 		a.publishUI()
 	})
 	leaf := func(i int, box ui.Element) { a.cellBox(t, k, i, box) }

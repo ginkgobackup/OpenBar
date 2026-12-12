@@ -96,46 +96,59 @@ func (a *application) mt5ReducePanel(t *ui.Theme, k palette) {
 	}
 	r := &a.mt5View().Reduce
 	if !r.Open || a.cell != a.mt5BarCell() {
+		a.mt5PanelOpened(mt5PanelReduce, false)
 		return
 	}
 	if _, ok := mt5SymbolOf(a.symbol); !ok {
+		a.mt5PanelOpened(mt5PanelReduce, false)
 		return
 	}
 	pos, ok := a.mt5ReduceShown()
 	if !ok {
+		a.mt5PanelOpened(mt5PanelReduce, false)
 		return
 	}
+	// Opened again, it opens beside the 持仓管理 button that opened it rather
+	// than where the pointer left it.
+	if opened := a.mt5PanelOpened(mt5PanelReduce, true); opened {
+		a.mt5PanelReopen(mt5PanelReduce, &r.PanelAt)
+	}
 	w := min(float32(mt5ReducePanelWidth), a.plotW-16)
-	x := max((a.plotW-w)/2, 8)
-	a.mt5ReduceCard(t, k, pos, w, x, 56, a.plotW, a.plotH)
+	h := mt5ReducePanelHeight(len(pos), len(r.Lines), r.legacyStops > 0)
+	st := a.mt5Place(mt5PanelReduce, w, h)
+	a.mt5ReduceCard(t, k, pos, w, st, a.plotW, a.plotH)
 }
 
 // mt5TopReducePanel is the panel when it is the page's: as wide as the panel
 // is rather than as wide as whichever chart of the layout the bar stands on,
-// and set from the page's own top — under the band's row where the bar is the
-// top band — so that every column of it is on screen at once.
+// and set beside the handle that opened it in the page's own room, so that
+// every column of it is on screen at once.
 func (a *application) mt5TopReducePanel(t *ui.Theme, k palette) {
 	if !a.mt5PanelsPageWide() {
 		return
 	}
 	r := &a.mt5View().Reduce
 	if !r.Open {
+		a.mt5PanelOpened(mt5PanelReduce, false)
 		return
 	}
 	if _, ok := mt5SymbolOf(a.mt5BarCell().symbol); !ok {
+		a.mt5PanelOpened(mt5PanelReduce, false)
 		return
 	}
 	pos, ok := a.mt5ReduceShown()
 	if !ok {
+		a.mt5PanelOpened(mt5PanelReduce, false)
 		return
 	}
-	w := min(float32(mt5ReducePanelWidth), a.area.W-24)
-	x := max((a.area.W-w)/2, 12)
-	top := float32(6)
-	if a.mt5TopBandOn() {
-		top += mt5BandH(a.area.W)
+	if opened := a.mt5PanelOpened(mt5PanelReduce, true); opened {
+		a.mt5PanelReopen(mt5PanelReduce, &r.PanelAt)
 	}
-	a.mt5ReduceCard(t, k, pos, w, x, top, a.area.W, a.area.H+a.mt5BottomBandRoom())
+	w := min(float32(mt5ReducePanelWidth), a.area.W-24)
+	h := mt5ReducePanelHeight(len(pos), len(r.Lines), r.legacyStops > 0)
+	st := a.mt5Place(mt5PanelReduce, w, h)
+	_, _, roomW, roomH := a.mt5PanelSpace(true)
+	a.mt5ReduceCard(t, k, pos, w, st, roomW, roomH)
 }
 
 // mt5ReduceShown is what the panel draws, and whether it draws at all: the
@@ -170,18 +183,19 @@ func (a *application) mt5ReduceShown() ([]mt5trade.Position, bool) {
 // wide, set at x and top and dragged from there, kept within roomW by roomH —
 // the plot for a panel on a chart, the page for one over a layout.
 func (a *application) mt5ReduceCard(t *ui.Theme, k palette, pos []mt5trade.Position,
-	w, x, top, roomW, roomH float32) {
+	w float32, st mt5Stand, roomW, roomH float32) {
 	r := &a.mt5View().Reduce
 	h := mt5ReducePanelHeight(len(pos), len(r.Lines), r.legacyStops > 0)
-	panel := ui.Column().Key("mt5-reduce").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Width(w), mygostyle.Padding(12), mygostyle.Gap(6), mygostyle.Radius(10), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.3)})).
+	panel := ui.Column().Key("mt5-reduce").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(st.X), mygostyle.Width(w), mygostyle.Padding(12), mygostyle.Gap(6), mygostyle.Radius(10), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: mygostyle.RGBA(0, 0, 0, 0.3)})).
 		Label(lang.T("持仓管理"))
+	panel.Style(st.place())
 	// The panel is moved by these numbers rather than by the transform the
 	// runtime puts on a Draggable as it paints: a tip is anchored to the
 	// box a button was laid out in, and a transform moves the button
 	// without moving that box, which left the tips of a moved panel
 	// standing where the panel had opened.
-	left, y := a.mt5PanelDrag("mt5-reduce", panel, &r.PanelAt, x, top, w, h, roomW, roomH)
-	panel.Style(mygostyle.Left(left), mygostyle.Top(y)).Children(func() {
+	left, _ := a.mt5PanelDrag("mt5-reduce", panel, &r.PanelAt, st.X, st.Top, w, h, roomW, roomH)
+	panel.Style(mygostyle.Left(left)).Children(func() {
 		a.mt5ReduceHeader(t, k, pos)
 		if r.legacyStops > 0 {
 			a.mt5ReduceLegacyStops(t, k)
@@ -597,59 +611,68 @@ func (a *application) mt5ReduceChips(t *ui.Theme, k palette, ticket int64) {
 	if len(lines) == 0 {
 		return
 	}
-	ui.Row().Key(fmt.Sprintf("mt5-reduce-chips-%d", ticket)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center), mygostyle.Padding(0, 4)).Children(func() {
+	// The band is as wide as the panel, and the panel is as wide as the chart
+	// it stands on — a chart of four in a window is a third of one. So the
+	// bands wrap: each line's chip, its wait and its cancel are one block, and
+	// a block that does not fit starts the next row rather than running out of
+	// the panel onto the chart behind it.
+	ui.Row().Key(fmt.Sprintf("mt5-reduce-chips-%d", ticket)).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(4), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Padding(0, 4)).Children(func() {
 		mt5ReduceCell("", 16, 11, 400, t.TextMuted)
 		for _, l := range lines {
 			line := l
-			col := k.amber
-			if line.IsStop {
-				col = k.accent
-			}
-			size := mt5ReduceLineSize(line)
-			text := lang.F("%s @ %s", mt5ReduceLineName(line), mt5PriceText(line.Price, s.Spec.Digits))
-			if size != "" {
-				text = lang.F("%s %s @ %s", mt5ReduceLineName(line), size,
-					mt5PriceText(line.Price, s.Spec.Digits))
-			}
-			// A line drawn on another bar size is not on this chart, and the
-			// size is why: the list names it, so a line the chart cannot show
-			// is still read here as a line on another size rather than lost.
-			if line.Interval != "" && line.Interval != a.interval {
-				text += " · " + line.Interval
-			}
-			if line.Dead != "" {
-				text += lang.T("（不会触发）")
-			} else if line.Armed {
-				text += lang.F("（已确认，等 %s）", mt5PriceText(line.Extreme, s.Spec.Digits))
-			}
-			a.mt5ReduceButton(t, k, line.Key+"-chip", text,
-				lang.T("在图上点这条线可以移动它；下面两个按钮是让它等收盘，和取消"),
-				col, t.Text, 20, true, false, func() {})
-			on := line.OnClose
-			waitCol, icon := t.TextMuted, closeIcon
-			if on {
-				waitCol, icon = col, checkIcon
-			}
-			w := ui.ButtonBase().Key(line.Key+"-wait").Style(mygostyle.Height(20), mygostyle.PaddingX(5), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("收盘后平")).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(waitCol.Alpha(0.45))).
-				Tooltip(lang.T("收盘后平仓：K 线收盘越过这条线才确认，之后触及该 K 线的极值即平；关掉则触线即平")).
-				Style(mygostyle.Hover(mygostyle.Background(k.hover)))
-			w.Children(func() {
-				fixedText(ui.Span{Text: lang.T("收盘"), Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(waitCol))})
-				ui.Icon(icon).Style(mygostyle.Width(10.5), mygostyle.Height(10.5), mygostyle.TextColor(waitCol))
-			}).OnClick(func() {
-				defer a.publishUI()
-				key := line.Key
-				a.mt5ReduceLineToggleClose(key)
-			})
-			no := ui.ButtonBase().Key(line.Key+"-cancel").Style(mygostyle.Height(20), mygostyle.PaddingX(5), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("取消这条线")).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).
-				Tooltip(lang.T("取消这条线：不再监控")).
-				Style(mygostyle.Hover(mygostyle.Background(k.hover)))
-			no.Children(func() {
-				fixedText(ui.Span{Text: lang.T("取消"), Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))})
-			}).OnClick(func() {
-				defer a.publishUI()
-				key := line.Key
-				a.mt5ReduceLineCancel(key)
+			// One block per line: the numbers, then what can be done to it.
+			// A block is never cut in two by the row ending.
+			ui.Row().Key(fmt.Sprintf("%s-block", line.Key)).Style(mygostyle.Gap(4), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center)).Children(func() {
+				col := k.amber
+				if line.IsStop {
+					col = k.accent
+				}
+				size := mt5ReduceLineSize(line)
+				text := lang.F("%s @ %s", mt5ReduceLineName(line), mt5PriceText(line.Price, s.Spec.Digits))
+				if size != "" {
+					text = lang.F("%s %s @ %s", mt5ReduceLineName(line), size,
+						mt5PriceText(line.Price, s.Spec.Digits))
+				}
+				// A line drawn on another bar size is not on this chart, and the
+				// size is why: the list names it, so a line the chart cannot show
+				// is still read here as a line on another size rather than lost.
+				if line.Interval != "" && line.Interval != a.interval {
+					text += " · " + line.Interval
+				}
+				if line.Dead != "" {
+					text += lang.T("（不会触发）")
+				} else if line.Armed {
+					text += lang.F("（已确认，等 %s）", mt5PriceText(line.Extreme, s.Spec.Digits))
+				}
+				a.mt5ReduceButton(t, k, line.Key+"-chip", text,
+					lang.T("在图上点这条线可以移动它；下面两个按钮是让它等收盘，和取消"),
+					col, t.Text, 20, true, false, func() {})
+				on := line.OnClose
+				waitCol, icon := t.TextMuted, closeIcon
+				if on {
+					waitCol, icon = col, checkIcon
+				}
+				w := ui.ButtonBase().Key(line.Key+"-wait").Style(mygostyle.Height(20), mygostyle.PaddingX(5), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("收盘后平")).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(waitCol.Alpha(0.45))).
+					Tooltip(lang.T("收盘后平仓：K 线收盘越过这条线才确认，之后触及该 K 线的极值即平；关掉则触线即平")).
+					Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+				w.Children(func() {
+					fixedText(ui.Span{Text: lang.T("收盘"), Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(waitCol))})
+					ui.Icon(icon).Style(mygostyle.Width(10.5), mygostyle.Height(10.5), mygostyle.TextColor(waitCol))
+				}).OnClick(func() {
+					defer a.publishUI()
+					key := line.Key
+					a.mt5ReduceLineToggleClose(key)
+				})
+				no := ui.ButtonBase().Key(line.Key+"-cancel").Style(mygostyle.Height(20), mygostyle.PaddingX(5), mygostyle.Shrink(0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("取消这条线")).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line)).
+					Tooltip(lang.T("取消这条线：不再监控")).
+					Style(mygostyle.Hover(mygostyle.Background(k.hover)))
+				no.Children(func() {
+					fixedText(ui.Span{Text: lang.T("取消"), Style: mygostyle.Of(mygostyle.FontSize(10.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))})
+				}).OnClick(func() {
+					defer a.publishUI()
+					key := line.Key
+					a.mt5ReduceLineCancel(key)
+				})
 			})
 		}
 	})

@@ -77,8 +77,39 @@ func (a *application) mt5PaintStamp() int64 {
 	return s.Drawn
 }
 
-// mt5Levels is every position of this chart's market, oldest ticket first,
-// each at the price it was opened at.
+// mt5FollowsPaint makes a place on the chart one an element moves to without
+// being built for it: place is read against the paint's own revision, so the
+// element is given a new place every time the paint writes a new one.
+//
+// A style given a plain function runs it once, when the element is made: a
+// style that read only the state would be a place frozen at the build. Read
+// through a signal it runs again on each write of it, which is what the paint
+// does — so a tag whose build waits for the hand (mt5HoldsBump) still follows
+// its line, and the hand that is on it keeps the buttons it reached for.
+func (a *application) mt5FollowsPaint(place func() float32) func() float32 {
+	return func() float32 {
+		if a.mt5Places != nil {
+			a.mt5Places.Get()
+		}
+		return place()
+	}
+}
+
+// mt5FollowsPaintDelta is mt5FollowsPaint for a row that follows its line by a
+// pose rather than by being laid out again: was is where the layout put it, and
+// what comes back is how far the paint moves it from there.
+//
+// A row moved by a layout write is a row measured again, and everything in it
+// with it: the buttons are laid out anew under the hand that reached for one,
+// and the pointer is read against a box that has moved. A pose is the paint's
+// (mt5PanelDrag says the same of the panel): it repaints the row where it
+// stands and lays out nothing. The same delta is what the pointer box is
+// recorded with, since a painted box is the laid-out one moved by the pose.
+func (a *application) mt5FollowsPaintDelta(place func() float32, was float32) func() float32 {
+	now := a.mt5FollowsPaint(place)
+	return func() float32 { return now() - was }
+}
+
 func (a *application) mt5Levels() []mt5Level {
 	code, ok := mt5SymbolOf(a.symbol)
 	if !ok {
@@ -106,13 +137,31 @@ func (a *application) mt5Levels() []mt5Level {
 // can never pull a line off its price.
 func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float64) float32, k palette) {
 	s := a.mt5View()
+	// This frame's lines, in the order they are drawn: the entries here, and
+	// the orders, the pending entry, the protective prices and the closes of a
+	// position added to it by the paints below, before the tags are laid out
+	// once for all of them (mt5LinePass).
+	//
+	// The list is this market's, and it is the bar's cell that resets it: a
+	// second chart laid beside the first draws none of the module's lines,
+	// and one that cleared the list on its way through would leave the first
+	// one's tags with nothing to stand on.
 	if !a.mt5ChartVisible() {
-		if a.cell == a.activeCell() {
+		// The cell that resets the list is the bar's own: a chart laid beside
+		// it draws none of the module's lines, and it must not take the ones
+		// the bar's chart laid down away from it. Pinned, the active chart is
+		// not the bar's, and a reset there left the pinned chart's pills
+		// flickering between its paint and this one's clear.
+		if a.cell == a.mt5BarCell() {
 			s.Levels = nil
+		}
+		if a.mt5LinesHidden() {
+			s.Lines = s.Lines[:0]
 		}
 		s.Painted = s.Drawn
 		return
 	}
+	s.Lines = s.Lines[:0]
 	levels := a.mt5Levels()
 	// The lines the switch puts away. Where each of them sits is still worked
 	// out, since the pill is laid out over it; only the paint is skipped.
@@ -141,7 +190,17 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 		// The tag is an overlay, laid out against the window rather than the
 		// plot, and it is drawn only for a line the pane shows: it sits on
 		// its line.
-		lv.Y = a.mt5TagTop(yy - a.bounds.Y - 11)
+		lv.Y = a.mt5TagTop(yy - a.baseY - 11)
+		// A pill is drawn for a line the pane shows and a position the panel
+		// still reads: one for a position that is gone would be a handle on
+		// nothing, and one held at the edge of a pane that does not show its
+		// price would name a price the chart is not showing.
+		s.Lines = append(s.Lines, mt5Line{
+			Kind: mt5LineEntry, Key: fmt.Sprintf("mt5-pill-%d", lv.Ticket),
+			Y: lv.Y, Off: int8(lv.Off),
+			Line: lv.Off == 0 && !hide,
+			Tag:  !hide && lv.Off == 0 && a.mt5TagHolds(*lv),
+		})
 	}
 	s.Levels = levels
 	// The orders this market is waiting for, drawn in the same frame and with
@@ -155,6 +214,21 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 	// And the lines that close a position when the price gets there, drawn
 	// in the same frame and with the same map.
 	a.drawMT5ReduceLines(p, plot, y, k)
+}
+
+// mt5LineColumn lays the frame's tags out and writes down where they stand. It
+// is called once, after the last painter of the module's lines — the pair drawn
+// for an order fills in its three tags in a painter of its own (draw.go), and a
+// column taken before that one is a column with three tags missing from it.
+func (a *application) mt5LineColumn() {
+	if !a.mt5ChartVisible() {
+		return
+	}
+	s := a.mt5View()
+	// Where every tag of the frame stands, worked out once: the tags of the
+	// lines drawn before step aside from them, and the whole column is one
+	// column (mt5LinePass).
+	mt5LinePass(s.Lines, a.plotH)
 	a.mt5Painted()
 }
 
@@ -166,8 +240,25 @@ func (a *application) drawMT5Positions(p *ui.Painter, plot ui.Rect, y func(float
 func (a *application) mt5Painted() {
 	s := a.mt5View()
 	at := a.mt5PaintedAt()
+	shape := a.mt5PaintedShape()
 	stale := s.Painted != s.Drawn || at != s.PaintedAt
-	s.Painted, s.PaintedAt = s.Drawn, at
+	// Which tags there are is not a thing a row can follow: a tag that was not
+	// laid out a moment ago has no row to be moved, so it is built now, hand on
+	// the panel or not — what that hand is on is a tag of the last column, and
+	// it is the bar's own hover that a build under it would take away, not one
+	// of these.
+	grown := shape != s.PaintedShape
+	s.Painted, s.PaintedAt, s.PaintedShape = s.Drawn, at, shape
+	if stale {
+		// Where each tag stands is written down for the rows to follow.
+		if a.mt5Places != nil {
+			a.mt5Places.Update(func(v int) int { return v + 1 })
+		}
+	}
+	if grown {
+		a.postBumpMT5Forced(mt5BumpTags)
+		return
+	}
 	if stale {
 		// Asked for again at the start of the next frame, not written here:
 		// this runs in the paint, after the frame has laid out what it
@@ -224,6 +315,25 @@ func (a *application) mt5PaintedAt() uint64 {
 		fold(float64(lv.Y))
 		fold(lv.Price)
 		fold(float64(lv.Which))
+	}
+	return h
+}
+
+// mt5PaintedShape folds which tags a frame laid out, apart from where they
+// stand: the keys of the column, and nothing else. Two paints that moved the
+// same tags are one figure here, and a paint that laid out a tag the last one
+// did not is another.
+func (a *application) mt5PaintedShape() uint64 {
+	s := a.mt5View()
+	h := uint64(14695981039346656037)
+	for _, l := range s.Lines {
+		if l.TagY < 0 {
+			continue
+		}
+		h = (h ^ uint64(l.Kind)) * 1099511628211
+		for i := 0; i < len(l.Key); i++ {
+			h = (h ^ uint64(l.Key[i])) * 1099511628211
+		}
 	}
 	return h
 }
@@ -550,20 +660,51 @@ func (a *application) mt5PosPill(t *ui.Theme, k palette, tg mt5TagText, y, gainW
 	if p.Side == mt5trade.Sell {
 		tint = k.down
 	}
-	row := ui.Row().Key(fmt.Sprintf("mt5-pill-%d", p.Ticket)).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(axisW+8), mygostyle.Top(y), mygostyle.Height(22), mygostyle.Padding(0, 7), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Background(k.field), mygostyle.BorderWidth(1), mygostyle.BorderColor(tint.Alpha(0.55))).
-		Label(lang.F("#%d %s %s", p.Ticket, tg.side, mt5Num(p.Volume))).
-		PassThrough(true).
-		// The pill lets the presses through to the chart under it, and an
-		// element the pointer passes through is one no hover reaches: the
-		// pointer is read against the box it paints in (mt5UpdateHover).
-		DrawOver(a.mt5KeepPointerBox(mt5PointerBox{Kind: mt5BoxPill, Key: fmt.Sprintf("mt5-pill-%d", p.Ticket), Ticket: p.Ticket}))
-	// The pointer names this position, so the stops drawn for it are what
-	// it is naming: the tags read this as they are built, off the state the
-	// pointer wrote when it came to the pill.
+	// Which position is being read, and by which of the two drawings: read
+	// before the row is made, since what it is built from is decided by it.
 	hover := s.HoverPill == p.Ticket
 	focus := mt5Named(s)
 	lit := focus == p.Ticket
 	dim := focus != 0 && !lit
+	// Read once for the mark: a write the server would refuse disables it, and
+	// the tip then says what would refuse it.
+	blocked := a.mt5WriteBlocked()
+	key := fmt.Sprintf("mt5-pill-%d", p.Ticket)
+	row := a.mt5TagRow(mt5TagRow{
+		Line: mt5Line{Kind: mt5LineEntry, Key: key},
+		Box:  mt5PointerBox{Ticket: p.Ticket},
+		Y:    y, Height: 22, PadX: 7, Gap: 6,
+		Label:  lang.F("#%d %s %s", p.Ticket, tg.side, mt5Num(p.Volume)),
+		Bg:     k.field,
+		Border: tint.Alpha(0.55),
+		Build: func(func() float32) {
+			if hover {
+				a.mt5PillActions(k, p)
+			}
+			// The readings are the chart's to be pressed through, as the row
+			// is: a word and the line under it are both the line's.
+			fixedText(span(tg.side, 11.5, mt5Dim(dim, tint), 650)).PassThrough(true)
+			fixedText(span(mt5Num(p.Volume), 11, mt5Dim(dim, t.Text), 400)).PassThrough(true)
+			mt5SteadyText(tg.gain, gainW, 11, 600, mt5Dim(dim, k.move(p.Profit))).PassThrough(true)
+			if hover || many {
+				fixedText(span(lang.F("#%d", p.Ticket), 10, mt5Dim(dim, t.TextMuted), 400)).PassThrough(true)
+			}
+			// The rail is the pill's last block, so it never moves when the
+			// actions arrive on the left of it: the state of the protection
+			// is what a trader glances at, and a mark that slid away from the
+			// glance would have to be hunted for.
+			lineTip := mt5LineMark(p)
+			if blocked != "" {
+				lineTip = blocked
+			}
+			b := mt5PillRail(t, k, p, lineTip, mt5PillPlacing(s, p), blocked != "", dim)
+			b.OnClick(func() {
+				defer a.publishUI()
+				picked := p
+				a.mt5StopPlace(picked)
+			})
+		},
+	})
 	switch {
 	case lit:
 		// A pill lit by its own stop's tag carries the side's colour at
@@ -579,36 +720,6 @@ func (a *application) mt5PosPill(t *ui.Theme, k palette, tg mt5TagText, y, gainW
 		// An arm given in the list is the list's to drop.
 		a.mt5ReduceDisarm()
 	}
-	// Read once for the mark: a write the server would refuse disables it, and
-	// the tip then says what would refuse it.
-	blocked := a.mt5WriteBlocked()
-	row.Children(func() {
-		if hover {
-			a.mt5PillActions(k, p)
-		}
-		// The readings are the chart's to be pressed through, as the row
-		// is: a word and the line under it are both the line's.
-		fixedText(span(tg.side, 11.5, mt5Dim(dim, tint), 650)).PassThrough(true)
-		fixedText(span(mt5Num(p.Volume), 11, mt5Dim(dim, t.Text), 400)).PassThrough(true)
-		mt5SteadyText(tg.gain, gainW, 11, 600, mt5Dim(dim, k.move(p.Profit))).PassThrough(true)
-		if hover || many {
-			fixedText(span(lang.F("#%d", p.Ticket), 10, mt5Dim(dim, t.TextMuted), 400)).PassThrough(true)
-		}
-		// The rail is the pill's last block, so it never moves when the
-		// actions arrive on the left of it: the state of the protection is
-		// what a trader glances at, and a mark that slid away from the
-		// glance would have to be hunted for.
-		lineTip := mt5LineMark(p)
-		if blocked != "" {
-			lineTip = blocked
-		}
-		b := mt5PillRail(t, k, p, lineTip, mt5PillPlacing(s, p), blocked != "", dim)
-		b.OnClick(func() {
-			defer a.publishUI()
-			picked := p
-			a.mt5StopPlace(picked)
-		})
-	})
 }
 
 // mt5PositionOverlay is the pill of each position on the chart: the line
@@ -621,16 +732,25 @@ func (a *application) mt5PosPill(t *ui.Theme, k palette, tg mt5TagText, y, gainW
 func (a *application) mt5PositionOverlay(t *ui.Theme, k palette) {
 	s := a.mt5View()
 	if !a.mt5ChartVisible() {
-		s.HoverPill, s.HoverStop = 0, 0
+		// A cell that draws none of the module takes nothing of it away: the
+		// hover is the pointer on a pill of the chart the bar stands on, and
+		// every other cell of a layout builds this overlay too. Cleared there,
+		// it was cleared on every build — the pill was shut and opened again
+		// for as long as the hand rested on it, once per read of the terminal
+		// (mt5UpdateHover). Only the chart the bar would stand on, the one that
+		// draws the pills when it can, may let them go.
+		if a.cell == a.mt5BarCell() {
+			s.HoverPill, s.HoverStop = 0, 0
+		}
 		return
 	}
 	// Everything a position draws is put away, the pill with it: a chart the
 	// trader cleared is cleared, and what brings it back is the switch on the
 	// bar. Nothing here keeps a handle — a pill still laid out would be
-	// pressed on a chart that has nothing on it.
+	// pressed on a chart that has nothing on it. And the chart lays none of
+	// them out either: a tag with no place is a tag nothing can be pressed on.
 	if s.HideLines {
 		s.HoverPill, s.HoverStop = 0, 0
-		s.TagYs = s.TagYs[:0]
 		return
 	}
 	var tags []mt5TagText
@@ -664,26 +784,21 @@ func (a *application) mt5PositionOverlay(t *ui.Theme, k palette) {
 		s.Account.Currency))
 	gainW := mt5Widest(gains, 11, 600)
 
-	used := []float32{}
-	// Where the pills were put, for the ones drawn after these: a stop's tag
-	// steps aside from a position's rather than printing over its buttons.
-	s.TagYs = s.TagYs[:0]
 	// Which position is being read is the pointer's, written when it moved
 	// (mt5UpdateHover) rather than read as this frame is built: the panel is
 	// built again as its state changes, not on every frame.
 	a.mt5DropPointerBoxes(mt5BoxPill)
+	// Where each pill stands is the paint's to say, not this build's: one list
+	// of lines laid out once per frame (mt5LinePass) means the row is laid out
+	// where it is drawn, and the pose that follows the market only has the
+	// distance a tick has moved it to cover. Two step-aside passes, one here
+	// and one in the paint, were two answers to the same question.
 	for _, tg := range tags {
-		y := tg.lv.Y
-		// Pills step aside from one another: several positions of one market
-		// can sit within a few points of each other.
-		for _, previous := range used {
-			if math.Abs(float64(y-previous)) < 25 {
-				y = previous + 26
-			}
+		line, ok := s.mt5LineOf(mt5LineEntry, fmt.Sprintf("mt5-pill-%d", tg.lv.Ticket))
+		if !ok || line.TagY < 0 {
+			continue
 		}
-		used = append(used, y)
-		s.TagYs = append(s.TagYs, y)
-		a.mt5PosPill(t, k, tg, y, gainW, len(tags) > 1)
+		a.mt5PosPill(t, k, tg, line.TagY, gainW, len(tags) > 1)
 	}
 	// The stops of the same positions, which are carried on the chart rather
 	// than typed into the dialog, and the entries for the ones they lack.

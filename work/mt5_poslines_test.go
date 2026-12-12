@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -64,8 +66,8 @@ func TestMT5PosLinesSwitchClearsTheChart(t *testing.T) {
 	}
 	// The pill went with the lines: it is part of what the position draws,
 	// and a chart cleared of a position is cleared of all of it.
-	if len(s.TagYs) != 0 {
-		t.Fatalf("a pill is still laid out: %v", s.TagYs)
+	if _, laid := mt5TestPillY(a, p.Ticket); laid {
+		t.Fatalf("a pill is still laid out: %+v", s.Lines)
 	}
 	if _, still := tt.Find(mt5Protection(p)); still {
 		t.Fatalf("the pill is still on the chart: %v", tt.Texts())
@@ -194,8 +196,12 @@ func TestMT5PosLinesSwitchPutsAwayEveryLineOfTheModule(t *testing.T) {
 	if s.Line.SLY != sentinel || s.Line.TPY != sentinel || s.Line.EY != sentinel {
 		t.Fatalf("the pair is still painted at %v/%v/%v", s.Line.SLY, s.Line.TPY, s.Line.EY)
 	}
-	if n := len(s.TagYs); n != 0 {
-		t.Fatalf("%d tags are still laid out: %v", n, s.TagYs)
+	// No tag of any kind is laid out: the column is one frame's, and a frame
+	// with the module's lines put away has no column at all.
+	for _, l := range s.Lines {
+		if l.TagY >= 0 {
+			t.Fatalf("%s is still laid out at %v: %+v", l.Key, l.TagY, s.Lines)
+		}
 	}
 	for what, name := range mt5TestEveryTag(p) {
 		if mt5TestShown(tt, name) {
@@ -422,5 +428,101 @@ func TestPosLinesKeyLeavesTheChartAlone(t *testing.T) {
 	tt.Frame()
 	if s.HideLines {
 		t.Fatal("Ctrl+H cleared the chart, and the switch has no key")
+	}
+}
+
+// A tag of the pair drawn for an order stands in the frame's one column, with
+// the tags of every other line the module draws: a stop tag printed over a
+// position's pill is a handle nobody can read, and a press that lands on it is
+// a press on the wrong line. The pill is where it was; the pair steps aside.
+func TestMT5PairTagsJoinTheColumn(t *testing.T) {
+	a, tt, p := mt5TestEveryLine(t)
+	s := a.mt5View()
+	pill, ok := s.mt5LineOf(mt5LineEntry, fmt.Sprintf("mt5-pill-%d", p.Ticket))
+	if !ok || pill.TagY < 0 {
+		t.Fatalf("no pill was laid out: %+v", s.Lines)
+	}
+	// A pair drawn exactly on the pill: its stop at the position's own price,
+	// its target a point away, so the three tags would print on top of each
+	// other if each kind laid its own out.
+	s.Line = &mt5LineOrder{SL: p.PriceOpen, TP: p.PriceOpen + 1, Symbol: p.Symbol}
+	a.publishUI()
+	tt.Frame()
+	tt.Frame()
+	pill, ok = s.mt5LineOf(mt5LineEntry, fmt.Sprintf("mt5-pill-%d", p.Ticket))
+	if !ok || pill.TagY < 0 {
+		t.Fatalf("the pill was put away by the pair: %+v", s.Lines)
+	}
+	placed := []float32{pill.TagY}
+	for _, key := range []string{"mt5-line-sl", "mt5-line-tp", "mt5-line-order"} {
+		l, laid := s.mt5LineOf(mt5LinePend, key)
+		if !laid || l.TagY < 0 {
+			t.Fatalf("%s was not laid out: %+v", key, s.Lines)
+		}
+		for _, at := range placed {
+			// A row and its gap are twenty-five points: two tags that
+			// stand no nearer than that do not print over each other,
+			// whatever their lines are — each steps aside from its own
+			// line, so the column is anchored to where the tags belong
+			// rather than to a grid.
+			if math.Abs(float64(l.TagY-at)) < mt5TagStep-1 {
+				t.Fatalf("%s prints over the tag at %v: %+v", key, at, s.Lines)
+			}
+		}
+		placed = append(placed, l.TagY)
+	}
+	shot(t, tt, "mt5-pair-tags-in-the-column")
+}
+
+// A tag that cannot stand on its line steps to the nearest free row, not to
+// the next one down. Stepping only downwards put the tag of a stop above the
+// entry under the pill — on the far side of the line it names — and hung six
+// tags on one price in a column a hundred points long.
+func TestMT5ATagStepsAsideToTheNearerRow(t *testing.T) {
+	lines := []mt5Line{
+		{Kind: mt5LineEntry, Key: "pill", Y: 300, Tag: true},
+		{Kind: mt5LineStop, Key: "above", Y: 296, Tag: true},
+		{Kind: mt5LineStop, Key: "below", Y: 304, Tag: true},
+	}
+	mt5LinePass(lines, 600)
+	if got := lines[0].TagY; got != 300 {
+		t.Fatalf("the tag the column is built around was moved off its line: %v", got)
+	}
+	if got := lines[1].TagY; got >= 300 {
+		t.Fatalf("the tag of a line above the pill was printed under it: %v", got)
+	}
+	if got := lines[2].TagY; got <= 300 {
+		t.Fatalf("the tag of a line below the pill was printed over it: %v", got)
+	}
+	for i := range lines {
+		for j := i + 1; j < len(lines); j++ {
+			if math.Abs(float64(lines[i].TagY-lines[j].TagY)) < mt5TagStep {
+				t.Fatalf("two tags print over each other: %v and %v", lines[i].TagY, lines[j].TagY)
+			}
+		}
+	}
+}
+
+// The column stays inside the pane: a tag for a line at the very edge is moved
+// in, rather than printed over the chart's header or under its time axis.
+func TestMT5ATagStaysInsideThePane(t *testing.T) {
+	lines := []mt5Line{
+		{Kind: mt5LineEntry, Key: "pill", Y: 590, Tag: true},
+		{Kind: mt5LineStop, Key: "stop", Y: 595, Tag: true},
+		{Kind: mt5LineReduce, Key: "reduce", Y: 2, Tag: true, Span: 2},
+	}
+	const pane = 600
+	mt5LinePass(lines, pane)
+	for _, l := range lines {
+		if l.TagY < 0 {
+			t.Fatalf("%s was laid out nowhere", l.Key)
+		}
+		span := max(l.Span, 1)
+		if l.TagY+float32(mt5TagStep*span) > pane+1 {
+			t.Fatalf("%s runs out of the pane: %v of %v", l.Key, l.TagY, pane)
+		}
+	}
+	if lines[0].TagY >= 590 {
+		t.Fatalf("the pill at the pane's edge was not moved in: %v", lines[0].TagY)
 	}
 }

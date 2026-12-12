@@ -5,3 +5,7 @@ outputs/
 work/candle
 .tools/gh_fork.py
 __pycache__/
+# Scratch from an agent's or a person's session: scripts, probe screenshots,
+# verify dumps. Never part of the tree — 422 of them were one `git add .` away
+# from a commit.
+tmp/

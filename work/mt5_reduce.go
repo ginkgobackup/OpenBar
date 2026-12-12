@@ -197,15 +197,6 @@ type mt5ReduceState struct {
 	// the pointer is actually on, and every press would open the wrong line.
 	Pads []mt5Pad
 
-	// TagRects is where the last frame laid out each line's tag, by the
-	// line's own key. The tag is a handle as well as a label: a tag stepped
-	// aside from a pill — or from another line's tag — stands a tag's height
-	// away from its line, and a press on it that the line's own six pixels
-	// cannot reach is a tag that names a price and answers nothing. The
-	// stops have had the same second handle from the start; this is it for
-	// the lines that close a position.
-	TagRects map[string]ui.Rect
-
 	// Activity is when the panel was last used, Had whether it has seen a
 	// position since it opened — a panel that had positions and has none is
 	// closed, rather than left showing an empty list over the chart.

@@ -149,12 +149,28 @@ type application struct {
 	// signal of its own so that the market moving builds the tags again and
 	// leaves the bar — the buttons and the field a hand is on — where it
 	// stands.
-	mt5Tags       *ui.Signal[int]
+	mt5Tags *ui.Signal[int]
+	// mt5Places is the paint's revision of where the tags stand. A tag's place
+	// on the chart is the paint's to say, and a row read against it follows its
+	// line without being built for it — which is what lets a build wait for the
+	// hand on it (mt5HoldsBump) and still follow the market (mt5FollowsPaint).
+	// A style given a plain function runs it once; given a function that reads
+	// a signal, it runs again each time the signal moves.
+	mt5Places     *ui.Signal[int]
 	mt5BumpPosted bool
 	mt5Boxes      map[string]mt5PointerBox
 	mt5BoxSeq     int
 	mt5BoxGen     map[int]int64
 	panelAt       map[string]*mt5PanelHand
+	// mt5Anchors is where the handles that open the panels were drawn, as the
+	// last frame left them, in the window's points: a panel opens beside the
+	// handle that opened it, and the box is the only thing that knows where
+	// that handle came to rest. mt5PanelOn is which panels were on screen on
+	// the frame before, which is what says that this one is being opened, and
+	// mt5Snap is where each open panel was snapped to.
+	mt5Anchors map[string]ui.Rect
+	mt5PanelOn map[string]bool
+	mt5Snap    map[string]mt5SnapPlace
 	// ptrPanel is which of the panel's panes the pointer is on, by name. It is
 	// what says a hand is reading one: a pane built again under the pointer is
 	// a pane whose buttons are new elements, and the one the pointer is on is

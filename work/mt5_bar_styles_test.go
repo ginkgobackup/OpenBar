@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -9,6 +10,34 @@ import (
 
 	"candle/lang"
 )
+
+// 面板和收藏栏摆在哪，是"图表从哪儿开始、到哪儿结束"这一个答案定的：页面去掉
+// 两条通栏就是图表区。这个答案只有一个，而且每条通栏只减一次——少减一次是面板
+// 压在通栏上，多减一次是面板浮在图表里 40 点，而两个答案轮流写的时候，面板就
+// 一来一回地跳。
+func TestMT5AreaIsTheChartsWithEachBandOffOnce(t *testing.T) {
+	for _, style := range []string{mt5BarTop, mt5BarBottom} {
+		a, tt := mt5TestOpenIn(t, 1500, 900)
+		a.set.MT5Bar = style
+		a.publishUI()
+		tt.Frame()
+		tt.Frame()
+		band, ok := tt.Find(lang.T("MT5 下单工具栏"))
+		if !ok {
+			t.Fatalf("%s: the band was not drawn: %v", style, tt.Texts())
+		}
+		switch style {
+		case mt5BarTop:
+			if math.Abs(float64(band.Y+band.H-a.area.Y)) > 0.5 {
+				t.Fatalf("the band ends at %.0f and the area begins at %.0f", band.Y+band.H, a.area.Y)
+			}
+		case mt5BarBottom:
+			if math.Abs(float64(band.Y-(a.area.Y+a.area.H))) > 0.5 {
+				t.Fatalf("the area ends at %.0f and the band begins at %.0f", a.area.Y+a.area.H, band.Y)
+			}
+		}
+	}
+}
 
 // The toolbar's shape is a setting, and every shape is the same ten
 // controls: a shape that lost one would be a shape the trader cannot trade
@@ -19,9 +48,6 @@ func TestMT5BarShapesDrawEveryControlInsideThePlot(t *testing.T) {
 		{mt5BarStrip, "the strip"},
 		{mt5BarTop, "the top band"},
 		{mt5BarBottom, "the bottom band"},
-		{mt5BarRail, "the rail"},
-		{mt5BarCard, "the card"},
-		{mt5BarCapsule, "the capsule"},
 	} {
 		a, tt := mt5TestOpenIn(t, 1500, 900)
 		a.set.MT5Bar = style.key
@@ -30,16 +56,6 @@ func TestMT5BarShapesDrawEveryControlInsideThePlot(t *testing.T) {
 		tt.Frame()
 		if shown, _ := a.mt5BarShown(); shown != style.key {
 			t.Fatalf("%s: drawn as %q at %.0f × %.0f", style.name, shown, a.plotW, a.plotH)
-		}
-		// The capsule keeps the size, the two ways to draw an order and what
-		// is open behind its ⌃: the press is the shape's, and what it opens is
-		// the rest of the controls.
-		if style.key == mt5BarCapsule {
-			if err := tt.Click(lang.T("更多下单设置")); err != nil {
-				t.Fatalf("%s: %v", style.name, err)
-			}
-			tt.Frame()
-			tt.Frame()
 		}
 		cell := a.cells[a.active].bounds
 		// The shapes that float stand in the plot and are held to it. The two
@@ -84,10 +100,10 @@ func TestMT5BarShapesDrawEveryControlInsideThePlot(t *testing.T) {
 	}
 }
 
-// A plot with no room for the shape chosen is drawn as the strip, which is the
-// one shape that holds all ten controls at any size: a chart of eight is 287
-// points across, and a card or a rail there would put half the controls outside
-// it. The capsule is the exception — it is small enough for the narrowest pane.
+// A plot too narrow for anything but the strip is drawn as the strip, which
+// holds all ten controls at any size: a chart of eight is 287 points across.
+// The bands never fall back: they are the page's rows rather than the chart's,
+// and the page has room for them at any layout.
 func TestMT5BarShapeFallsBackToTheStripWhenThePlotIsSmall(t *testing.T) {
 	a, tt := mt5TestOpenIn(t, 1913, 966)
 	a.setLayout("8")
@@ -97,14 +113,8 @@ func TestMT5BarShapeFallsBackToTheStripWhenThePlotIsSmall(t *testing.T) {
 		// The strip is asked for by name here: nothing chosen is a layout of
 		// eight charts' band, which is the whole point of the band.
 		{mt5BarStripAsked, mt5BarStrip},
-		// The bands never fall back: they are the page's rows rather than the
-		// chart's, and the page has room for them at any layout. A shape that
-		// fits is a shape kept.
 		{mt5BarTop, mt5BarTop},
 		{mt5BarBottom, mt5BarBottom},
-		{mt5BarRail, mt5BarRail},
-		{mt5BarCard, mt5BarCard},
-		{mt5BarCapsule, mt5BarCapsule},
 	} {
 		a.set.MT5Bar = style.key
 		a.publishUI()
@@ -112,15 +122,6 @@ func TestMT5BarShapeFallsBackToTheStripWhenThePlotIsSmall(t *testing.T) {
 		tt.Frame()
 		if shown, _ := a.mt5BarShown(); shown != style.want {
 			t.Fatalf("a chart of eight drew %q for %q, want %q", shown, style.key, style.want)
-		}
-		// The capsule keeps the rest behind its ⌃: the press is the shape's,
-		// and what it opens is the controls it has no room for.
-		if style.key == mt5BarCapsule {
-			if err := tt.Click(lang.T("更多下单设置")); err != nil {
-				t.Fatalf("%q: %v", style.key, err)
-			}
-			tt.Frame()
-			tt.Frame()
 		}
 		// Whatever it was drawn as, every control is there: a shape that
 		// does not fit costs the shape, never a button.
@@ -132,22 +133,48 @@ func TestMT5BarShapeFallsBackToTheStripWhenThePlotIsSmall(t *testing.T) {
 	}
 }
 
-// A shape that stands over the candles is a shape the pointer moves: the card
-// covers the last bars of a chart read closely, and the trader who wants them
-// back drags it aside rather than shutting the panel.
+// A settings file written when the bar offered more shapes still names one of
+// them. A key this build no longer draws is the strip in a chart of one and
+// the page's band on a layout of several — a bar, never an empty corner.
+func TestMT5BarShapeFromAnOldFileStillDrawsABar(t *testing.T) {
+	for _, style := range []string{"rail", "card", "capsule"} {
+		a, tt := mt5TestOpenIn(t, 1500, 900)
+		a.set.MT5Bar = style
+		a.publishUI()
+		tt.Frame()
+		tt.Frame()
+		if shown, _ := a.mt5BarShown(); shown != mt5BarStrip {
+			t.Fatalf("%q on a chart of one is drawn as %q", style, shown)
+		}
+		if _, ok := tt.Find(lang.T("MT5 下单工具栏")); !ok {
+			t.Fatalf("%q left the chart with no bar: %v", style, tt.Texts())
+		}
+		a.setLayout("4")
+		for i := 0; i < 3; i++ {
+			tt.Frame()
+		}
+		if shown, _ := a.mt5BarShown(); shown != mt5BarTop {
+			t.Fatalf("%q on four charts is drawn as %q", style, shown)
+		}
+	}
+}
+
+// The strip stands over the candles, and the pointer moves it: it covers the
+// last bars of a chart read closely, and the trader who wants them back drags
+// it aside rather than shutting the panel.
 func TestMT5BarShapeCanBeDraggedOffTheCandles(t *testing.T) {
-	a, tt := mt5TestOpenIn(t, 1500, 900)
-	a.set.MT5Bar = mt5BarCard
+	a, tt := mt5TestOpenIn(t, 1913, 966)
+	a.set.MT5Bar = mt5BarStripAsked
 	a.publishUI()
 	tt.Frame()
 	tt.Frame()
 	bar, ok := tt.Find(lang.T("MT5 下单工具栏"))
 	if !ok {
-		t.Fatalf("the card was not drawn: %v", tt.Texts())
+		t.Fatalf("the strip was not drawn: %v", tt.Texts())
 	}
-	// The card's own corner, in its padding: the pointer is on the card and
+	// The strip's own corner, in its padding: the pointer is on the bar and
 	// not on one of the buttons that stand in it.
-	x, y := bar.X+4, bar.Y+4
+	x, y := bar.X+3, bar.Y+3
 	const dx, dy = 60.0, -80.0
 	tt.MoveTo(testPoint(x, y))
 	tt.Frame()
@@ -158,21 +185,21 @@ func TestMT5BarShapeCanBeDraggedOffTheCandles(t *testing.T) {
 	tt.Frame()
 	held, ok := tt.Find(lang.T("MT5 下单工具栏"))
 	if !ok {
-		t.Fatalf("the card went while it was dragged: %v", tt.Texts())
+		t.Fatalf("the strip went while it was dragged: %v", tt.Texts())
 	}
 	if gx, gy := float64(held.X-bar.X), float64(held.Y-bar.Y); gx != dx || gy != dy {
-		t.Fatalf("the card moved (%.1f, %.1f) for a drag of (%.0f, %.0f)", gx, gy, dx, dy)
+		t.Fatalf("the strip moved (%.1f, %.1f) for a drag of (%.0f, %.0f)", gx, gy, dx, dy)
 	}
 	tt.Release(testPoint(x+dx, y+dy))
 	tt.Frame()
 	s := a.mt5View()
 	if s.BarAt.X == 0 && s.BarAt.Y == 0 {
-		t.Fatal("the card did not keep where the pointer put it")
+		t.Fatal("the strip did not keep where the pointer put it")
 	}
-	shot(t, tt, "mt5-bar-card-dragged")
+	shot(t, tt, "mt5-bar-dragged")
 
 	// However far it is taken it stays inside the plot, where it can be
-	// caught again: a card dragged under the price axis is a card whose 卖出
+	// caught again: a strip dragged under the price axis is a strip whose 卖出
 	// cannot be pressed.
 	hold := func(px, py float32) {
 		tt.Press(testPoint(px, py), 0)
@@ -189,12 +216,12 @@ func TestMT5BarShapeCanBeDraggedOffTheCandles(t *testing.T) {
 		tt.Frame()
 	}
 	caught, _ := tt.Find(lang.T("MT5 下单工具栏"))
-	hold(caught.X+4, caught.Y+4)
+	hold(caught.X+3, caught.Y+3)
 	if r, ok := tt.Find(lang.T("MT5 下单工具栏")); ok {
 		cell := a.cells[a.active].bounds
 		if r.X < cell.X-0.5 || r.X+r.W > cell.X+a.plotW+0.5 ||
 			r.Y < cell.Y-0.5 || r.Y+r.H > cell.Y+a.plotH+0.5 {
-			t.Fatalf("the card left the plot: %.0f..%.0f × %.0f..%.0f, plot %.0f..%.0f × %.0f..%.0f",
+			t.Fatalf("the strip left the plot: %.0f..%.0f × %.0f..%.0f, plot %.0f..%.0f × %.0f..%.0f",
 				r.X, r.X+r.W, r.Y, r.Y+r.H, cell.X, cell.X+a.plotW, cell.Y, cell.Y+a.plotH)
 		}
 	}
@@ -225,21 +252,90 @@ func TestMT5BarShapeIsChosenFromTheAccountPanel(t *testing.T) {
 			t.Fatalf("no chip for %q: %v", mt5BarStyleName(style), tt.Texts())
 		}
 	}
-	if err := tt.Click(mt5BarStyleName(mt5BarCard)); err != nil {
-		t.Fatalf("the card's chip could not be pressed: %v", err)
+	// Three shapes and no more: the strip, the top band and the bottom band.
+	// The picker is the one place they are listed, so a shape left behind here
+	// is a shape still offered.
+	if len(mt5BarStyles) != 3 {
+		t.Fatalf("the panel offers %d shapes, want the strip and the two bands", len(mt5BarStyles))
+	}
+	for _, gone := range []string{"竖排导轨", "订单卡片", "边缘胶囊"} {
+		if _, ok := tt.Find(lang.T(gone)); ok {
+			t.Fatalf("%q is still offered: %v", gone, tt.Texts())
+		}
+	}
+	if err := tt.Click(mt5BarStyleName(mt5BarTop)); err != nil {
+		t.Fatalf("顶部通栏's chip could not be pressed: %v", err)
 	}
 	tt.Frame()
 	tt.Frame()
-	if a.set.MT5Bar != mt5BarCard {
+	if a.set.MT5Bar != mt5BarTop {
 		t.Fatalf("the chip did not take: %q", a.set.MT5Bar)
 	}
 	if a.dialog {
 		t.Fatal("the shape was chosen through a dialog")
 	}
-	if shown, _ := a.mt5BarShown(); shown != mt5BarCard {
+	if shown, _ := a.mt5BarShown(); shown != mt5BarTop {
 		t.Fatalf("the bar is drawn as %q after the press", shown)
 	}
 	shot(t, tt, "mt5-bar-shape-from-panel")
+}
+
+// 指针停在图表上按最大化（或还原）：页面整棵重建，重建的那一帧里盒子还没有
+// 尺寸，面积被读成零宽——零宽的通栏是最窄的那种，三行控件。三行的通栏长到指针
+// 底下，而指针在通栏上时它的重建被挂起（mt5HoldsBump），通栏就一直是大 的，
+// 直到手离开。面积只在真量出来之后才写（setArea），所以重建之后通栏仍是它应有
+// 的一行，指针在哪儿都一样。
+func TestMT5BandKeepsItsRowsWithThePointerOnAMaximize(t *testing.T) {
+	for _, style := range []string{mt5BarTop, mt5BarBottom} {
+		a, tt := mt5TestOpenIn(t, 1320, 820)
+		a.setLayout("4")
+		a.set.MT5Bar = style
+		a.publishUI()
+		for i := 0; i < 3; i++ {
+			tt.Frame()
+		}
+		want := mt5BandH(a.area.W)
+		c := a.cells[0].bounds
+		tt.MoveTo(testPoint(c.X+100, c.Y+100))
+		tt.Frame()
+		tt.Frame()
+		check := func(what string) {
+			t.Helper()
+			bar, ok := tt.Find(lang.T("MT5 下单工具栏"))
+			if !ok {
+				t.Fatalf("%s: %s: no band: %v", style, what, tt.Texts())
+			}
+			if math.Abs(float64(bar.H-want)) > 0.5 {
+				t.Fatalf("%s: %s: the band is %.0f tall, want %.0f: it was built at a width of nothing",
+					style, what, bar.H, want)
+			}
+			if a.mt5BumpHeld != 0 {
+				t.Fatalf("%s: %s: the hand holds the band's own rebuild: held=%d", style, what, a.mt5BumpHeld)
+			}
+			switch style {
+			case mt5BarTop:
+				if math.Abs(float64(bar.Y+bar.H-a.area.Y)) > 0.5 {
+					t.Fatalf("%s: %s: the band ends at %.0f and the area begins at %.0f", style, what, bar.Y+bar.H, a.area.Y)
+				}
+			case mt5BarBottom:
+				if math.Abs(float64(bar.Y-(a.area.Y+a.area.H))) > 0.5 {
+					t.Fatalf("%s: %s: the area ends at %.0f and the band begins at %.0f", style, what, a.area.Y+a.area.H, bar.Y)
+				}
+			}
+		}
+		if err := tt.Click(lang.T("最大化这个图表")); err != nil {
+			t.Fatalf("%s: %v", style, err)
+		}
+		for i := 0; i < 4; i++ {
+			tt.Frame()
+			check("after 最大化, frame " + strconv.Itoa(i))
+		}
+		click(t, tt, "还原布局")
+		for i := 0; i < 4; i++ {
+			tt.Frame()
+			check("after 还原布局, frame " + strconv.Itoa(i))
+		}
+	}
 }
 
 // A layout of four gives each chart a plot of its own, and a bar kept inside
@@ -300,7 +396,7 @@ func TestMT5TopBandSpansEveryChartOfTheLayout(t *testing.T) {
 // squeezed into one chart is what the band exists to stop. The measure is the
 // hint the panel ends with, whose width is the panel's own less its padding.
 func TestMT5TopBandKeepsTheAccountPanelWhole(t *testing.T) {
-	hint := lang.T("换了就是换了，不用确认。浮在图上的一种都能按住拖走；顶部通栏和底部通栏各占页面一行、横跨所有图表；窗格放不下时按横条画，控件一个不少。")
+	hint := lang.T("换了就是换了，不用确认。横条浮在图上，按住可以拖走；顶部通栏和底部通栏各占页面一行、横跨所有图表。")
 	a, tt := mt5TestOpenIn(t, 1500, 900)
 	a.setLayout("8")
 	a.set.MT5Bar = mt5BarTop
@@ -571,67 +667,6 @@ func TestMT5BarShapeSurvivesARestart(t *testing.T) {
 	}
 }
 
-// a row — three where the pin makes five — rather than a fixed row each: the
-// eye that ended the rail on a row of its own read as a handle left over. The
-// field stands the rail's whole width, as the blocks under it do: a 50-point
-// box among 62-point ones is a box that lost its right edge.
-func TestMT5RailPacksItsHandlesAndFillsItsField(t *testing.T) {
-	for _, layout := range []string{"1", "4"} {
-		a, tt := mt5TestOpenIn(t, 1500, 900)
-		a.setLayout(layout)
-		a.set.MT5Bar = mt5BarRail
-		a.publishUI()
-		tt.Frame()
-		tt.Frame()
-		if shown, _ := a.mt5BarShown(); shown != mt5BarRail {
-			t.Fatalf("%s charts: the rail is drawn as %q", layout, shown)
-		}
-		panel, _ := tt.Find(lang.T("MT5 下单工具栏"))
-		rowOf := func(name string) (ui.Rect, bool) { return tt.Find(lang.T(name)) }
-		eye, ok := rowOf("隐藏工具条")
-		if !ok {
-			t.Fatalf("%s charts: no eye: %v", layout, tt.Texts())
-		}
-		sameRow := false
-		for _, beside := range []string{"MT5 画线", "钉住下单栏", "画线下单", "画线挂单"} {
-			r, ok := rowOf(beside)
-			if !ok {
-				continue
-			}
-			if r.Y < eye.Y+eye.H && eye.Y < r.Y+r.H {
-				sameRow = true
-			}
-		}
-		if !sameRow {
-			t.Errorf("%s charts: the eye at %.0f..%.0f stands on a row of its own", layout, eye.Y, eye.Y+eye.H)
-		}
-		// The pin makes five handles for a row of 62 points: the three that
-		// share the row give their width up, and a handle squeezed past its
-		// icon is a press that misses.
-		for _, name := range []string{"画线下单", "画线挂单", "MT5 画线", "钉住下单栏", "隐藏工具条"} {
-			r, ok := rowOf(name)
-			if !ok {
-				continue
-			}
-			if r.X+r.W > panel.X+panel.W-5 {
-				t.Errorf("%s charts: %q runs out of the rail: %.0f > %.0f", layout, name, r.X+r.W, panel.X+panel.W-5)
-			}
-			if r.W < 18 {
-				t.Errorf("%s charts: %q is squeezed to %.0f across", layout, name, r.W)
-			}
-		}
-		field, ok := tt.Find(lang.T("MT5 下单手数"))
-		if !ok {
-			t.Fatalf("%s charts: no size field: %v", layout, tt.Texts())
-		}
-		buy, _ := tt.Find(lang.T("MT5 买入"))
-		if field.W < buy.W-0.5 {
-			t.Errorf("%s charts: the field is %.0f points across and the 买入 block %.0f", layout, field.W, buy.W)
-		}
-		shot(t, tt, "mt5-bar-rail-handles-"+layout)
-	}
-}
-
 // 底部通栏 is 顶部通栏 at the page's other edge: the same controls, the same
 // words in the same widths, the same height — one function draws both, and
 // this holds them to it. The words are the point: the in-plot dock this
@@ -744,39 +779,10 @@ func TestMT5BottomBandTakesTheRowsItsControlsNeed(t *testing.T) {
 	}
 }
 
-// The pin is the bar's own mark on a chart of several: a shape that leaves it
-// out is a shape that cannot be held to one chart while the others are read.
-func TestMT5BarShapesKeepThePin(t *testing.T) {
-	kept := 0
-	for _, key := range []string{mt5BarRail, mt5BarCard} {
-		a, tt := mt5TestOpenIn(t, 1500, 900)
-		a.setLayout("4")
-		a.set.MT5Bar = key
-		a.publishUI()
-		for i := 0; i < 3; i++ {
-			tt.Frame()
-		}
-		if shown, _ := a.mt5BarShown(); shown != key {
-			continue // no room here, and the strip keeps it
-		}
-		kept++
-		if _, ok := tt.Find(lang.T("钉住下单栏")); !ok {
-			t.Fatalf("%q has no pin: %v", key, tt.Texts())
-		}
-	}
-	// Nothing checked is nothing proved: both shapes are drawn at a quarter of
-	// this window, and a layout change that hid them would leave this test
-	// passing without a single press measured.
-	if kept == 0 {
-		t.Fatal("neither shape was drawn on four charts: no pin was looked for")
-	}
-}
-
-// The two bands are the shapes the pin is left off, and on purpose: a band
-// spans every chart already, so pinning it could only change which market 买入
-// sends to rather than where the bar stays, and the chart being worked in says
-// that on its own. It read as a control that did nothing.
-func TestMT5BandsHaveNoPin(t *testing.T) {
+// The bands carry the pin the strip has. A band spans every chart already, so
+// the pin does not keep it in place — but the market it reads and orders is one
+// chart's, and a click on another chart is what the pin holds it against.
+func TestMT5BandsCarryThePin(t *testing.T) {
 	for _, key := range []string{mt5BarTop, mt5BarBottom} {
 		a, tt := mt5TestOpenIn(t, 1500, 900)
 		a.setLayout("4")
@@ -788,14 +794,41 @@ func TestMT5BandsHaveNoPin(t *testing.T) {
 		if shown, _ := a.mt5BarShown(); shown != key {
 			t.Fatalf("%q is drawn as %q on four charts", key, shown)
 		}
-		// Only the pin went: the eye that hides the bar is still there, so a
-		// band that lost its whole right-hand cluster is not mistaken for
-		// this rule being met.
-		if _, ok := tt.Find(lang.T("隐藏工具条")); !ok {
-			t.Fatalf("%q lost its eye along with the pin: %v", key, tt.Texts())
+		// The pin stands on the band and inside it: a pin under the page's own
+		// edge is a bar that cannot be held.
+		band, ok := tt.Find(lang.T("MT5 下单工具栏"))
+		if !ok {
+			t.Fatalf("%q was not drawn: %v", key, tt.Texts())
 		}
-		if r, ok := tt.Find(lang.T("钉住下单栏")); ok {
-			t.Errorf("%q still offers the pin, at %v", key, r)
+		pin, ok := tt.Find(lang.T("钉住下单栏"))
+		if !ok {
+			t.Fatalf("%q has no pin: %v", key, tt.Texts())
+		}
+		if pin.X < band.X-0.5 || pin.X+pin.W > band.X+band.W+0.5 ||
+			pin.Y < band.Y-0.5 || pin.Y+pin.H > band.Y+band.H+0.5 {
+			t.Errorf("%q: the pin stands outside the band: pin %.0f..%.0f × %.0f..%.0f, band %.0f..%.0f × %.0f..%.0f",
+				key, pin.X, pin.X+pin.W, pin.Y, pin.Y+pin.H, band.X, band.X+band.W, band.Y, band.Y+band.H)
+		}
+		// The press holds the chart it was made on: a click on another chart
+		// leaves the band ordering the one it was pinned to.
+		if err := tt.Click(lang.T("钉住下单栏")); err != nil {
+			t.Fatalf("%q: the pin could not be pressed: %v", key, err)
+		}
+		for i := 0; i < 3; i++ {
+			tt.Frame()
+		}
+		if a.mt5Pin != a.cells[0] {
+			t.Fatalf("%q: the press did not hold the band to its chart", key)
+		}
+		a.setActive(1)
+		for i := 0; i < 3; i++ {
+			tt.Frame()
+		}
+		if a.mt5BarCell() != a.cells[0] {
+			t.Fatalf("%q: the band followed the click off the chart it was pinned to", key)
+		}
+		if _, ok := tt.Find(lang.T("钉住下单栏")); !ok {
+			t.Fatalf("%q: the pinned band went with the chart", key)
 		}
 	}
 }
@@ -810,7 +843,7 @@ func TestMT5BarShapesKeepClearOfTheBarsBeneathThem(t *testing.T) {
 		return a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H
 	}
 	for _, live := range []bool{false, true} {
-		for _, style := range []string{mt5BarStrip, mt5BarTop, mt5BarBottom, mt5BarRail, mt5BarCard, mt5BarCapsule} {
+		for _, style := range []string{mt5BarStrip, mt5BarTop, mt5BarBottom} {
 			a, tt := mt5TestOpenIn(t, 1500, 900)
 			a.set.MT5Bar = style
 			a.publishUI()
